@@ -128,6 +128,12 @@ class Fake:
         self.lost_options: set[str] = set()
         # The entity IDs whose state does not follow the display unit of the entity.
         self.fixed_units: set[str] = set()
+        # Helper names whose entity comes after the wait of flow_create.
+        self.late: set[str] = set()
+        # Entry ID to the entity ID of a late entry, until `arrive`.
+        self.pending: dict[str, str] = {}
+        # Helper names whose entity shows no state.
+        self.no_state: set[str] = set()
         for entity_id, platform, unique_id, more in REGISTERED:
             self.entries[entity_id] = {
                 **copy.deepcopy(BLAND),
@@ -199,17 +205,31 @@ class Fake:
         attributes = self.attributes.get(
             form["name"], {key: form[key] for key in engine.ATTRIBUTES if key in form}
         )
+        no_state = handler == "filter" or form["name"] in self.no_state
         self.states[entity_id] = {
-            "state": "unknown" if handler == "filter" else "1",
+            "state": "unknown" if no_state else "1",
             "attributes": attributes,
         }
         self.log.append(("create", handler, form["name"], form.get("entity_id")))
+        if form["name"] in self.late:
+            self.pending[entry_id] = self.helpers.pop(entry_id)
+            raise engine.EntryWithoutEntity(entry_id)
         return {"entry_id": entry_id, "entity_id": entity_id}
+
+    def arrive(self, entry_id: str) -> None:
+        """Give a late entry its entity."""
+        self.helpers[entry_id] = self.pending.pop(entry_id)
 
     def entry_entity(self, entry_id: str) -> str | None:
         return self.helpers.get(entry_id)
 
+    def has_entry(self, entry_id: str) -> bool:
+        return entry_id in self.helpers or entry_id in self.pending
+
     async def remove_entry(self, entry_id: str) -> None:
+        if entry_id not in self.helpers:
+            # Core raises UnknownEntry, which the real Api turns into an ApiError.
+            raise engine.ApiError(f"Config entry {entry_id} not found.")
         entity_id = self.helpers.pop(entry_id)
         self.entries.pop(entity_id)
         self.states.pop(entity_id, None)

@@ -193,15 +193,16 @@ class Api:
             if entity_id is not None:
                 return {"entry_id": entry_id, "entity_id": entity_id}
             await asyncio.sleep(ENTITY_WAIT)
-        raise engine.ApiError(
-            f"the new entry {entry_id} has no entity, or more than one"
-        )
+        raise engine.EntryWithoutEntity(entry_id)
 
     def entry_entity(self, entry_id: str) -> str | None:
         if self.hass.config_entries.async_get_entry(entry_id) is None:
             return None
         entries = er.async_entries_for_config_entry(self._registry, entry_id)
         return entries[0].entity_id if len(entries) == 1 else None
+
+    def has_entry(self, entry_id: str) -> bool:
+        return self.hass.config_entries.async_get_entry(entry_id) is not None
 
     async def remove_entry(self, entry_id: str) -> None:
         try:

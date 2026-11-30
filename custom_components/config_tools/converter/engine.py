@@ -81,6 +81,9 @@ class Api(Protocol):
     def entry_entity(self, entry_id: str) -> str | None:
         """Return the entity ID of the one entity of a config entry, or None."""
 
+    def has_entry(self, entry_id: str) -> bool:
+        """Return True while Home Assistant holds the config entry."""
+
     async def remove_entry(self, entry_id: str) -> None:
         """Delete a config entry."""
 
@@ -105,6 +108,14 @@ class Api(Protocol):
 
 class ApiError(Exception):
     """A call of Home Assistant failed."""
+
+
+class EntryWithoutEntity(ApiError):
+    """A flow made its entry, and the entry's one entity did not come in the wait."""
+
+    def __init__(self, entry_id: str) -> None:
+        super().__init__(f"the new entry {entry_id} has no entity, or more than one")
+        self.entry_id = entry_id
 
 
 class Stop(Exception):
@@ -303,7 +314,10 @@ class _Run:
     async def fail(self, step: str, check: str) -> NoReturn:
         if self._record is not None:
             self._record["failed"] = {"step": step, "check": check}
-            await self.save()
+            try:
+                await self.save()
+            except Exception as error:  # noqa: BLE001
+                check += f". The record could not take the fault: {error!r}"
         raise Stop(
             check,
             entity_id=self.entity_id,
@@ -327,14 +341,22 @@ class _Run:
                     entity_id=self.entity_id,
                     record=str(self.path),
                 )
+        else:
+            await self.resume_check()
         for step in STEPS[2:]:
             if self.record["steps"].get(step) == "ok":
                 continue
             action: Callable[[], Awaitable[None]] = getattr(self, step)
             try:
                 await action()
+            except Stop:
+                raise
             except ApiError as error:
                 await self.fail(step, f"Home Assistant refused the call: {error}")
+            except Exception as error:  # noqa: BLE001
+                # A file error or another fault leaves Home Assistant changed by the
+                # steps before. The record must say where the run stopped.
+                await self.fail(step, f"the step failed: {error!r}")
             self.record["steps"][step] = "ok"
             self.record.pop("failed", None)
             await self.save()
@@ -373,6 +395,26 @@ class _Run:
                 "precheck",
                 "the entity still has a state from its YAML definition. Reload the "
                 "YAML domain",
+            )
+
+    async def resume_check(self) -> None:
+        """Check a run that a record continues, before a helper is made.
+
+        After `free`, the old registry entry is gone. When its YAML definition came
+        back since, a reload made the entity again under its old ID, and a new helper
+        would get another ID. The record holds the old registry entry, so the YAML
+        lookup goes by its unique ID.
+        """
+        if self.record["steps"].get("make") == "ok":
+            return
+        still = plan.find_yaml(
+            self.entity_id, self.record.get("registry"), await self.api.load_entities()
+        )
+        if still is not None:
+            await self.fail(
+                "precheck",
+                f"the file {still['file']} still defines the entity at line "
+                f"{still['line']}. Remove the definition, and reload the YAML domain",
             )
 
     async def write_record(self) -> None:
@@ -434,15 +476,35 @@ class _Run:
                     made, entity_id=api.entry_entity(made["entry_id"])
                 )
                 continue
-            if last and stage is not None and f"proof:{self.entity_id}" in stages:
-                await api.remove_entry(stages[f"proof:{self.entity_id}"]["entry_id"])
+            if made is not None and api.has_entry(made["entry_id"]):
+                # A second entry would be a second helper with the same settings.
+                await self.fail(
+                    "make",
+                    f"the entry {made['entry_id']} of the helper {proposal['name']!r} "
+                    "still has no entity. Check the entry in the UI, and run the "
+                    "convert again",
+                )
+            proof = stages.get(f"proof:{self.entity_id}")
+            if last and stage is not None and proof is not None:
+                # The UI can delete the proof helper before the convert.
+                if api.has_entry(proof["entry_id"]):
+                    await api.remove_entry(proof["entry_id"])
                 await api.io(
                     storage.save_stage, api.config_dir, f"proof:{self.entity_id}", None
                 )
             source = None
             if stage is not None:
                 source = stage.get("source") or made_all[str(index - 1)]["entity_id"]
-            made = await api.flow_create(proposal["handler"], _steps(proposal, source))
+            try:
+                made = await api.flow_create(
+                    proposal["handler"], _steps(proposal, source)
+                )
+            except EntryWithoutEntity as error:
+                # The record keeps the entry, so a second run waits for its entity and
+                # makes no second entry.
+                made_all[str(index)] = {"entry_id": error.entry_id, "entity_id": None}
+                await self.save()
+                raise
             if api.entry_entity(made["entry_id"]) is None:
                 await self.fail(
                     "make",
@@ -496,19 +558,28 @@ class _Run:
     async def check(self) -> None:
         api, proposal = self.api, self.record["proposals"][-1]
         waited, state = 0, api.state(self.entity_id)
+        old = self.record.get("state")
         while state is None or state["state"] in NO_STATE:
             if waited >= self.timeout:
-                if proposal["handler"] != "filter":
-                    await self.fail("check", f"no state arrived in {self.timeout} s")
-                self.warnings.append(
-                    f"no state arrived in {self.timeout} s. A filter helper can stay "
-                    "unknown until its source changes"
-                )
-                return
+                if proposal["handler"] == "filter":
+                    self.warnings.append(
+                        f"no state arrived in {self.timeout} s. A filter helper can "
+                        "stay unknown until its source changes"
+                    )
+                    return
+                if old is None or old["state"] in NO_STATE:
+                    # The helper shows what the YAML entity showed: no state, such as
+                    # for a source that is unavailable now.
+                    self.warnings.append(
+                        f"no state arrived in {self.timeout} s, and the YAML entity "
+                        "had no state at the plan either. The unit and the classes "
+                        "are not compared"
+                    )
+                    return
+                await self.fail("check", f"no state arrived in {self.timeout} s")
             await api.sleep(1)
             waited += 1
             state = api.state(self.entity_id)
-        old = self.record.get("state")
         if old is None:
             self.warnings.append(
                 "the dry run saw no state, so the unit and the classes are not compared"
