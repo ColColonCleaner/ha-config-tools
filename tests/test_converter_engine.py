@@ -1,0 +1,597 @@
+"""The engine of the converter, against a stand-in for Home Assistant.
+
+`Fake` holds a registry, the states, the config entries and the YAML entities of now,
+all in memory. Each test runs the real engine against it, with the real loader, plan,
+mapping and storage, in a throwaway configuration folder.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from pathlib import Path
+import re
+import tempfile
+import textwrap
+from typing import Any
+import unittest
+
+from support import load
+
+loader = load("converter.loader")
+mapping = load("converter.mapping")
+storage = load("converter.storage")
+engine = load("converter.engine")
+
+CONFIG = """
+    template:
+      - sensor:
+          - name: Zero Reading
+            unique_id: zero_reading
+            state: "{{ 0.0 }}"
+            device_class: humidity
+            unit_of_measurement: "%"
+          - name: Water Units Per Minute
+            unique_id: water_per_minute
+            state: "{{ 1 }}"
+            device_class: water
+            unit_of_measurement: gal/min
+          - name: Problem codes
+            unique_id: codes
+            icon: mdi:car-wrench
+            state: "{{ 1 }}"
+    sensor:
+      - platform: filter
+        name: Temp - Node
+        unique_id: temp_node
+        entity_id: sensor.temp_raw_node
+        filters:
+          - {filter: outlier, window_size: 4, radius: 2.0}
+          - {filter: lowpass, time_constant: 10}
+          - {filter: time_simple_moving_average, window_size: "00:05", precision: 2}
+      - platform: filter
+        name: Temp - Node Smooth
+        unique_id: temp_node_smooth
+        entity_id: sensor.temp_raw_node
+        filters:
+          - {filter: outlier, window_size: 4, radius: 2.0}
+          - {filter: lowpass, time_constant: 10}
+          - {filter: time_simple_moving_average, window_size: "01:00", precision: 2}
+"""
+BLAND: dict[str, Any] = {
+    "name": None,
+    "original_name": None,
+    "config_entry_id": None,
+    "icon": None,
+    "area_id": None,
+    "labels": [],
+    "aliases": [],
+    "device_class": None,
+    "hidden_by": None,
+    "disabled_by": None,
+    "categories": {},
+    "options": {},
+}
+RESTORED: dict[str, Any] = {"state": "unavailable", "attributes": {"restored": True}}
+REGISTERED: tuple[tuple[str, str, str, dict[str, Any]], ...] = (
+    (
+        "sensor.zero_num",
+        "template",
+        "zero_reading",
+        {
+            "name": "My Zero",
+            "icon": "mdi:percent",
+            "area_id": "kitchen",
+            "labels": ["a"],
+            "options": {"sensor": {"display_precision": 1}},
+        },
+    ),
+    ("sensor.water_units_per_minute", "template", "water_per_minute", {}),
+    ("sensor.problem_codes", "template", "codes", {"disabled_by": "user"}),
+    ("sensor.temp_node", "filter", "temp_node", {}),
+    ("sensor.temp_node_smooth", "filter", "temp_node_smooth", {}),
+)
+
+
+def slug(domain: str, name: str) -> str:
+    """Return the entity ID that a name gives."""
+    return f"{domain}." + re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+class Fake:
+    """Home Assistant in memory, with each call of the form `engine.Api`."""
+
+    boot = "boot-1"
+
+    def __init__(self, config_dir: Path) -> None:
+        self.version = mapping.TESTED_VERSION
+        self.config_dir = config_dir
+        (config_dir / "configuration.yaml").write_text(
+            textwrap.dedent(CONFIG).lstrip("\n"), encoding="utf-8", newline="\n"
+        )
+        self.found = loader.entities(loader.load_config(config_dir))
+        self.memory: dict[Any, Any] = {}
+        self.entries: dict[str, dict[str, Any]] = {}
+        self.states: dict[str, dict[str, Any]] = {}
+        # Entry ID to entity ID.
+        self.helpers: dict[str, str] = {}
+        self.log: list[tuple[Any, ...]] = []
+        # Helper name to the faults of its form.
+        self.faults: dict[str, list[str]] = {}
+        # Helper names whose flow makes no entry.
+        self.broken: set[str] = set()
+        # Helper name to the attributes of its state.
+        self.attributes: dict[str, dict[str, Any]] = {}
+        for entity_id, platform, unique_id, more in REGISTERED:
+            self.entries[entity_id] = {
+                **copy.deepcopy(BLAND),
+                "entity_id": entity_id,
+                "platform": platform,
+                "unique_id": unique_id,
+                **copy.deepcopy(more),
+            }
+        self.states["sensor.zero_num"] = {
+            "state": "0.0",
+            "attributes": {"unit_of_measurement": "%", "device_class": "humidity"},
+        }
+        self.states["sensor.water_units_per_minute"] = {
+            "state": "1",
+            "attributes": {"unit_of_measurement": "gal/min", "device_class": "water"},
+        }
+
+    def unload(self, *entity_ids: str) -> None:
+        """Do what happens between a dry run and a convert.
+
+        The definition leaves the YAML file, and the reload leaves a restored state.
+        """
+        for entity_id in entity_ids:
+            unique_id = self.entries[entity_id]["unique_id"]
+            self.found = [e for e in self.found if e["unique_id"] != unique_id]
+            self.states[entity_id] = copy.deepcopy(RESTORED)
+
+    async def load_entities(self) -> list[dict[str, Any]]:
+        return self.found
+
+    def registry_entries(self) -> list[dict[str, Any]]:
+        return [copy.deepcopy(entry) for entry in self.entries.values()]
+
+    def registry_entry(self, entity_id: str) -> dict[str, Any] | None:
+        return copy.deepcopy(self.entries.get(entity_id))
+
+    def state(self, entity_id: str) -> dict[str, Any] | None:
+        return copy.deepcopy(self.states.get(entity_id))
+
+    async def statistics_meta(self, entity_id: str) -> dict[str, Any] | None:
+        return {"unit": "%"} if entity_id == "sensor.zero_num" else None
+
+    slug_id = staticmethod(slug)
+
+    async def flow_check(self, handler: str, steps: list[dict[str, Any]]) -> list[str]:
+        self.log.append(("check", handler, steps))
+        form = steps[1] if handler == "template" else steps[0]
+        return self.faults.get(form["name"], [])
+
+    async def flow_create(
+        self, handler: str, steps: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        form = steps[1] if handler == "template" else steps[0]
+        if form["name"] in self.broken:
+            raise engine.ApiError("the flow ended with abort: already_configured")
+        entry_id = f"entry-{len(self.helpers) + len(self.log) + 1}"
+        entity_id = slug("sensor", form["name"])
+        if entity_id in self.entries or entity_id in self.states:
+            entity_id += "_2"
+        self.entries[entity_id] = {
+            **copy.deepcopy(BLAND),
+            "entity_id": entity_id,
+            "platform": handler,
+            "unique_id": entry_id,
+            "config_entry_id": entry_id,
+        }
+        self.helpers[entry_id] = entity_id
+        attributes = self.attributes.get(
+            form["name"], {key: form[key] for key in engine.ATTRIBUTES if key in form}
+        )
+        self.states[entity_id] = {
+            "state": "unknown" if handler == "filter" else "1",
+            "attributes": attributes,
+        }
+        self.log.append(("create", handler, form["name"], form.get("entity_id")))
+        return {"entry_id": entry_id, "entity_id": entity_id}
+
+    def entry_entity(self, entry_id: str) -> str | None:
+        return self.helpers.get(entry_id)
+
+    async def remove_entry(self, entry_id: str) -> None:
+        entity_id = self.helpers.pop(entry_id)
+        self.entries.pop(entity_id)
+        self.states.pop(entity_id, None)
+        self.log.append(("remove_entry", entity_id))
+
+    def remove_entity(self, entity_id: str) -> None:
+        self.entries.pop(entity_id)
+        self.states.pop(entity_id, None)
+        self.log.append(("remove_entity", entity_id))
+
+    def rename_entity(self, entity_id: str, new_id: str) -> None:
+        if new_id in self.entries or new_id in self.states:
+            raise engine.ApiError(f"{new_id} is in use")
+        self.entries[new_id] = {**self.entries.pop(entity_id), "entity_id": new_id}
+        self.states[new_id] = self.states.pop(entity_id)
+        self.helpers[self.entries[new_id]["config_entry_id"]] = new_id
+        self.log.append(("rename", entity_id, new_id))
+
+    def apply_settings(self, entity_id: str, settings: dict[str, Any]) -> None:
+        self.entries[entity_id].update(copy.deepcopy(settings))
+
+    def read_settings(self, entity_id: str) -> dict[str, Any]:
+        return {key: self.entries[entity_id].get(key) for key in engine.SETTINGS}
+
+    async def sleep(self, seconds: float) -> None:
+        self.log.append(("sleep", seconds))
+
+    async def io(self, function: Any, *arguments: Any) -> Any:
+        return function(*arguments)
+
+    def made(self) -> list[tuple[Any, ...]]:
+        return [entry[1:] for entry in self.log if entry[0] == "create"]
+
+
+class EngineCase(unittest.TestCase):
+    """A test case with a stand-in for Home Assistant in a throwaway folder."""
+
+    def fake(self) -> Fake:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Fake(Path(folder.name))
+
+    def setUp(self) -> None:
+        self.api = self.fake()
+
+    def dry(self, *entity_ids: str) -> str:
+        document = asyncio.run(engine.dry_run(self.api, list(entity_ids)))
+        batch: str = document["batch"]
+        return batch
+
+    def stop(self, coroutine: Any) -> str:
+        with self.assertRaises(engine.Stop) as caught:
+            asyncio.run(coroutine)
+        return str(caught.exception)
+
+
+class DryRunTest(EngineCase):
+    """The dry run of a batch."""
+
+    IDS = ("sensor.zero_num", "sensor.temp_node_smooth")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.document = asyncio.run(engine.dry_run(self.api, list(self.IDS)))
+        self.zero, self.smooth = self.document["items"]
+
+    def test_dry_run_makes_nothing_and_changes_no_entry_and_no_state(self) -> None:
+        self.assertEqual(self.api.made(), [])
+        self.assertEqual(sorted(self.api.entries), sorted(self.fake().entries))
+        self.assertEqual(len(self.api.states), 2)
+
+    def test_dry_run_keeps_its_proposal_and_remembers_the_code(self) -> None:
+        batch = self.document["batch"]
+        stored = storage.read_json(storage.proposal_path(self.api.config_dir, batch))
+        self.assertEqual(stored, self.document)
+        self.assertEqual(len(batch), 8)
+        self.assertEqual(self.api.memory[("dry", frozenset(self.IDS))], batch)
+
+    def test_item_keeps_what_the_record_needs(self) -> None:
+        zero = self.zero
+        self.assertEqual(
+            (
+                zero["state"]["state"],
+                zero["registry"]["name"],
+                zero["statistics"],
+                zero["definition"]["unique_id"],
+            ),
+            ("0.0", "My Zero", {"unit": "%"}, "zero_reading"),
+        )
+
+    def test_dry_run_gives_the_entity_id_of_the_name_and_says_when_it_differs(
+        self,
+    ) -> None:
+        self.assertEqual(
+            (self.zero["new_id"], self.zero["rename"]), ("sensor.zero_reading", True)
+        )
+        self.assertEqual(
+            (self.smooth["new_id"], self.smooth["rename"]),
+            ("sensor.temp_node_smooth", False),
+        )
+
+    def test_each_form_is_checked_and_a_later_stage_on_the_source_of_the_chain(
+        self,
+    ) -> None:
+        checks = [entry for entry in self.api.log if entry[0] == "check"]
+        self.assertEqual(
+            [(handler, steps[0].get("entity_id")) for _, handler, steps in checks],
+            [
+                ("template", None),
+                ("filter", "sensor.temp_raw_node"),
+                ("filter", "sensor.temp_raw_node"),
+                ("filter", "sensor.temp_raw_node"),
+            ],
+        )
+
+    def test_summary_holds_no_definition_and_no_state(self) -> None:
+        row = engine.summary(self.document)["entities"][0]
+        self.assertEqual(
+            sorted(row),
+            [
+                "defined_at",
+                "entity_id",
+                "entity_id_from_name",
+                "helpers",
+                "kind",
+                "lost",
+                "needs_rename",
+                "notes",
+                "reason",
+                "status",
+            ],
+        )
+        self.assertEqual(row["helpers"], ["template: Zero Reading"])
+        self.assertEqual(row["defined_at"], "configuration.yaml:3")
+
+    def test_form_that_refuses_a_value_makes_the_item_refused(self) -> None:
+        self.api.faults["Zero Reading"] = ["unit_of_measurement: not a valid unit"]
+        document = asyncio.run(engine.dry_run(self.api, ["sensor.zero_num"]))
+        refused = document["items"][0]
+        self.assertEqual(refused["status"], "refused")
+        self.assertIn("not a valid unit", refused["reason"])
+
+    def test_accepted_loss_reaches_the_plan(self) -> None:
+        self.api.found[0]["definition"]["icon"] = "{{ 'mdi:a' }}"
+        refused = asyncio.run(engine.dry_run(self.api, ["sensor.zero_num"]))
+        self.assertEqual(refused["items"][0]["status"], "refused")
+        accepted = asyncio.run(
+            engine.dry_run(
+                self.api,
+                ["sensor.zero_num"],
+                {"sensor.zero_num": ["icon template"]},
+            )
+        )
+        self.assertEqual(accepted["items"][0]["status"], "ready")
+        self.assertEqual(
+            engine.summary(accepted)["entities"][0]["lost"], ["icon template"]
+        )
+
+
+class BatchCodeTest(EngineCase):
+    """The checks of a batch code, before a convert changes anything."""
+
+    IDS = ("sensor.zero_num",)
+
+    def convert(self, batch: str | None, entity_ids: Any = None) -> str:
+        ids = list(self.IDS if entity_ids is None else entity_ids)
+        return self.stop(engine.convert(self.api, ids, batch))
+
+    def test_each_wrong_code_stops_and_none_changes_home_assistant(self) -> None:
+        api = self.api
+        first = self.dry(*self.IDS)
+        self.assertIn("needs the batch code", self.convert(None))
+        self.assertIn("no dry run", self.convert("00000000"))
+        self.assertIn("other entities", self.convert(first, ["sensor.temp_node"]))
+
+        api.states["sensor.zero_num"]["state"] = "1.0"
+        second = self.dry(*self.IDS)
+        self.assertNotEqual(first, second)
+        self.assertIn("newest dry run", self.convert(first))
+
+        api.memory.clear()
+        self.assertIn("newest dry run", self.convert(second))
+
+        api.memory[("dry", frozenset(self.IDS))] = second
+        api.version = "2000.1.0"
+        self.assertIn("tested with", self.convert(second))
+        api.version = mapping.TESTED_VERSION
+
+        api.memory["running"] = True
+        self.assertIn("in progress", self.convert(second))
+        api.memory["running"] = False
+
+        api.faults["Zero Reading"] = ["a fault"]
+        self.assertIn("Take each one out", self.convert(self.dry(*self.IDS)))
+
+        self.assertEqual(api.made(), [])
+        self.assertIn("sensor.zero_num", api.entries)
+
+
+class ConvertTest(EngineCase):
+    """The steps of a convert, with a stop and a continuation."""
+
+    def test_one_entity_from_the_first_stop_to_the_last_step(self) -> None:
+        api, ids = self.api, ["sensor.zero_num"]
+        batch = self.dry(*ids)
+        path = storage.record_path(api.config_dir, batch, "sensor.zero_num")
+
+        text = self.stop(engine.convert(api, ids, batch))
+        self.assertIn("still defines the entity at line 3", text)
+        self.assertIn("Step precheck", text)
+        self.assertEqual(api.made(), [])
+        self.assertIn("sensor.zero_num", api.entries)
+        self.assertFalse(path.exists())
+
+        api.found = [e for e in api.found if e["unique_id"] != "zero_reading"]
+        self.assertIn("still has a state", self.stop(engine.convert(api, ids, batch)))
+        self.assertFalse(path.exists())
+
+        api.states["sensor.zero_num"] = copy.deepcopy(RESTORED)
+        api.attributes["Zero Reading"] = {
+            "unit_of_measurement": "°C",
+            "device_class": "humidity",
+        }
+        text = self.stop(engine.convert(api, ids, batch))
+        record = storage.read_json(path)
+        self.assertIn("Step check", text)
+        self.assertIn("unit_of_measurement", text)
+        self.assertIn(str(path), text)
+        self.assertEqual(record["failed"]["step"], "check")
+        self.assertEqual(
+            [record["steps"].get(step) for step in engine.STEPS],
+            ["ok", "ok", "ok", "ok", "ok", "ok", None],
+        )
+        self.assertEqual(
+            [e for e in api.log if e[0] in ("remove_entity", "create", "rename")],
+            [
+                ("remove_entity", "sensor.zero_num"),
+                ("create", "template", "Zero Reading", None),
+                ("rename", "sensor.zero_reading", "sensor.zero_num"),
+            ],
+        )
+        self.assertEqual(
+            {
+                key: api.entries["sensor.zero_num"][key]
+                for key in ("name", "icon", "area_id", "labels", "options")
+            },
+            {
+                "name": "My Zero",
+                "icon": "mdi:percent",
+                "area_id": "kitchen",
+                "labels": ["a"],
+                "options": {"sensor": {"display_precision": 1}},
+            },
+        )
+        self.assertEqual(
+            (
+                record["yaml"]["definition"]["state"],
+                record["yaml"]["file"],
+                record["registry"]["unique_id"],
+                record["state"]["state"],
+                record["statistics"],
+            ),
+            ("{{ 0.0 }}", "configuration.yaml", "zero_reading", "0.0", {"unit": "%"}),
+        )
+
+        api.states["sensor.zero_num"]["attributes"]["unit_of_measurement"] = "%"
+        result = asyncio.run(engine.convert(api, ids, batch))["converted"][0]
+        self.assertEqual(result["steps"], dict.fromkeys(engine.STEPS, "ok"))
+        self.assertEqual(result["helpers"], ["sensor.zero_num"])
+        self.assertEqual(len(api.made()), 1)
+        self.assertNotIn("failed", storage.read_json(path))
+
+    def test_flow_that_makes_no_entry_stops_the_batch_at_that_entity(self) -> None:
+        api = self.api
+        ids = ["sensor.water_units_per_minute", "sensor.problem_codes"]
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        api.broken.add("Problem codes")
+
+        text = self.stop(engine.convert(api, ids, batch))
+        self.assertIn("Entity sensor.problem_codes", text)
+        self.assertIn("Step make", text)
+        self.assertIn("already_configured", text)
+        self.assertEqual(api.made(), [("template", "Water Units Per Minute", None)])
+        self.assertNotIn("sensor.problem_codes", api.entries)
+
+        api.broken.clear()
+        results = asyncio.run(engine.convert(api, ids, batch))["converted"]
+        self.assertEqual([r["steps"]["check"] for r in results], ["ok", "ok"])
+        self.assertEqual(
+            [name for _, name, _ in api.made()],
+            ["Water Units Per Minute", "Problem codes"],
+        )
+        self.assertEqual(
+            api.states["sensor.water_units_per_minute"]["attributes"],
+            {"device_class": "volume_flow_rate", "unit_of_measurement": "gal/min"},
+        )
+        self.assertEqual(api.entries["sensor.problem_codes"]["icon"], "mdi:car-wrench")
+        disabled, no_state = results[1]["warnings"]
+        self.assertEqual(
+            disabled, "the YAML entity was disabled, and the helper is enabled"
+        )
+        self.assertEqual(
+            no_state,
+            "the dry run saw no state, so the unit and the classes are not compared",
+        )
+
+
+class CascadeTest(EngineCase):
+    """The proof of a filter cascade, and its convert."""
+
+    def test_proof_then_convert_of_two_sensors_that_share_two_stages(self) -> None:
+        api = self.api
+        batch = self.dry("sensor.temp_node")
+        rows = asyncio.run(engine.proof(api, ["sensor.temp_node"], batch))["proof"]
+        self.assertEqual(
+            rows, [{"entity_id": "sensor.temp_node", "proof": "sensor.temp_node_proof"}]
+        )
+        self.assertEqual(
+            api.made(),
+            [
+                ("filter", "Temp - Node - outlier", "sensor.temp_raw_node"),
+                ("filter", "Temp - Node - lowpass", "sensor.temp_node_outlier"),
+                ("filter", "Temp - Node proof", "sensor.temp_node_lowpass"),
+            ],
+        )
+        self.assertIn("sensor.temp_node", api.entries)
+
+        again = asyncio.run(engine.proof(api, ["sensor.temp_node"], batch))["proof"]
+        self.assertEqual(again, rows)
+        self.assertEqual(len(api.made()), 3)
+
+        zero = self.dry("sensor.zero_num")
+        text = self.stop(engine.proof(api, ["sensor.zero_num"], zero))
+        self.assertIn("filter sensors only", text)
+
+        api.unload("sensor.temp_node")
+        result = asyncio.run(
+            engine.convert(api, ["sensor.temp_node"], batch, timeout=2)
+        )
+        converted = result["converted"][0]
+        self.assertEqual(
+            [e for e in api.log if e[0] in ("remove_entry", "remove_entity")],
+            [
+                ("remove_entity", "sensor.temp_node"),
+                ("remove_entry", "sensor.temp_node_proof"),
+            ],
+        )
+        self.assertEqual(
+            api.made()[3:], [("filter", "Temp - Node", "sensor.temp_node_lowpass")]
+        )
+        self.assertEqual(
+            converted["helpers"],
+            [
+                "sensor.temp_node_outlier",
+                "sensor.temp_node_lowpass",
+                "sensor.temp_node",
+            ],
+        )
+        self.assertNotIn("sensor.temp_node_proof", api.entries)
+        self.assertEqual(converted["steps"]["check"], "ok")
+        self.assertEqual(len(converted["warnings"]), 1)
+        self.assertIn("stay unknown", converted["warnings"][0])
+        self.assertEqual(
+            sorted(
+                made["entity_id"]
+                for made in storage.read_stages(api.config_dir).values()
+            ),
+            ["sensor.temp_node_lowpass", "sensor.temp_node_outlier"],
+        )
+
+        batch = self.dry("sensor.temp_node_smooth")
+        api.unload("sensor.temp_node_smooth")
+        result = asyncio.run(
+            engine.convert(api, ["sensor.temp_node_smooth"], batch, timeout=1)
+        )
+        self.assertEqual(
+            api.made()[4:],
+            [("filter", "Temp - Node Smooth", "sensor.temp_node_lowpass")],
+        )
+        self.assertEqual(
+            result["converted"][0]["helpers"],
+            [
+                "sensor.temp_node_outlier",
+                "sensor.temp_node_lowpass",
+                "sensor.temp_node_smooth",
+            ],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

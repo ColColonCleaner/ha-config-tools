@@ -1,0 +1,571 @@
+"""The dry run, the proof and the steps of a convert, with no import from Home Assistant.
+
+This module decides what happens and in which order, and it checks the result of each
+step. It reaches Home Assistant only through an object of the form `Api`, so its tests
+run with a stand-in. The module api holds the real one. A call of that object that
+fails raises `ApiError`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any, NoReturn, Protocol
+
+from . import mapping, plan, storage
+
+STEPS: tuple[str, ...] = (
+    "precheck",
+    "record",
+    "free",
+    "make",
+    "keep_id",
+    "settings",
+    "check",
+)
+NO_STATE: tuple[str, ...] = ("unknown", "unavailable")
+SETTINGS: tuple[str, ...] = (
+    "name",
+    "icon",
+    "area_id",
+    "labels",
+    "aliases",
+    "device_class",
+    "hidden_by",
+    "categories",
+    "options",
+)
+ATTRIBUTES: tuple[str, ...] = ("unit_of_measurement", "state_class", "device_class")
+
+
+class Api(Protocol):
+    """Home Assistant, as the engine sees it."""
+
+    # The version of Home Assistant, and a text that changes at each of its starts.
+    version: str
+    boot: str
+    # The configuration folder, and a dict that lives as long as Home Assistant runs.
+    config_dir: Path
+    memory: dict[Any, Any]
+
+    async def load_entities(self) -> list[dict[str, Any]]:
+        """Return `loader.entities` of the YAML files of now."""
+
+    def registry_entries(self) -> list[dict[str, Any]]:
+        """Return each registry entry, in the form that the module plan takes."""
+
+    def registry_entry(self, entity_id: str) -> dict[str, Any] | None:
+        """Return one registry entry with its settings, or None."""
+
+    def state(self, entity_id: str) -> dict[str, Any] | None:
+        """Return `{"state": ..., "attributes": {...}}` of an entity, or None."""
+
+    async def statistics_meta(self, entity_id: str) -> dict[str, Any] | None:
+        """Return the statistics metadata of the entity ID, or None."""
+
+    def slug_id(self, domain: str, name: str) -> str:
+        """Return the entity ID that a name gives."""
+
+    async def flow_check(self, handler: str, steps: list[dict[str, Any]]) -> list[str]:
+        """Return the faults of the steps of a flow. The call makes nothing."""
+
+    async def flow_create(
+        self, handler: str, steps: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Make a helper, and return `{"entry_id": ..., "entity_id": ...}`."""
+
+    def entry_entity(self, entry_id: str) -> str | None:
+        """Return the entity ID of the one entity of a config entry, or None."""
+
+    async def remove_entry(self, entry_id: str) -> None:
+        """Delete a config entry."""
+
+    def remove_entity(self, entity_id: str) -> None:
+        """Remove a registry entry."""
+
+    def rename_entity(self, entity_id: str, new_id: str) -> None:
+        """Change an entity ID."""
+
+    def apply_settings(self, entity_id: str, settings: dict[str, Any]) -> None:
+        """Write settings into a registry entry."""
+
+    def read_settings(self, entity_id: str) -> dict[str, Any]:
+        """Return the settings of a registry entry."""
+
+    async def sleep(self, seconds: float) -> None:
+        """Wait."""
+
+    async def io(self, function: Callable[..., Any], *arguments: Any) -> Any:
+        """Run a function that reads or writes a file, and return its result."""
+
+
+class ApiError(Exception):
+    """A call of Home Assistant failed."""
+
+
+class Stop(Exception):
+    """A check failed, so the run stops. Nothing after it runs."""
+
+    def __init__(
+        self,
+        check: str,
+        *,
+        entity_id: str | None = None,
+        step: str | None = None,
+        record: str | None = None,
+    ) -> None:
+        where = "".join(
+            f"{label} {value}. "
+            for label, value in (("Entity", entity_id), ("Step", step))
+            if value
+        )
+        super().__init__(f"{where}{check}" + (f". Record: {record}" if record else ""))
+        self.check, self.entity_id, self.step, self.record = (
+            check,
+            entity_id,
+            step,
+            record,
+        )
+
+
+def _steps(proposal: Mapping[str, Any], source: str | None) -> list[dict[str, Any]]:
+    """Return the steps of a proposal. A filter stage gets them on its source entity."""
+    if "stage" in proposal:
+        steps: list[dict[str, Any]] = mapping.filter_proposal(
+            proposal["stage"], source
+        )["steps"]
+        return steps
+    return list(proposal["steps"])
+
+
+async def dry_run(
+    api: Api,
+    entity_ids: Sequence[str],
+    accept: Mapping[str, Sequence[str]] | None = None,
+) -> dict[str, Any]:
+    """Plan the batch, check each form with no entry made, and keep the proposal.
+
+    A later stage of a filter cascade does not exist yet, so its check reads the source
+    of the chain.
+    """
+    found = await api.load_entities()
+    items = plan.plan_batch(entity_ids, found, api.registry_entries(), accept)
+    for item in items:
+        entity_id = item["entity_id"]
+        item["state"] = api.state(entity_id)
+        item["registry"] = api.registry_entry(entity_id)
+        item["statistics"] = await api.statistics_meta(entity_id)
+        if item["status"] != "ready":
+            continue
+        faults: list[str] = []
+        for proposal in item["proposals"]:
+            source = (
+                item["proposals"][0]["stage"]["source"] if "stage" in proposal else None
+            )
+            faults += await api.flow_check(
+                proposal["handler"], _steps(proposal, source)
+            )
+        if faults:
+            item["status"] = "refused"
+            item["reason"] = "the form refuses the values: " + "; ".join(faults)
+            continue
+        item["new_id"] = api.slug_id(
+            entity_id.split(".")[0], item["proposals"][-1]["name"]
+        )
+        item["rename"] = item["new_id"] != entity_id
+    plain_items = storage.plain(items)
+    batch = mapping.batch_code(entity_ids, plain_items, api.boot)
+    document: dict[str, Any] = {
+        "batch": batch,
+        "version": api.version,
+        "entity_ids": list(entity_ids),
+        "items": plain_items,
+    }
+    await api.io(
+        storage.write_json, storage.proposal_path(api.config_dir, batch), document
+    )
+    api.memory[("dry", frozenset(entity_ids))] = batch
+    return document
+
+
+def summary(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the part of a dry run for a caller: no definition and no state."""
+    rows: list[dict[str, Any]] = []
+    for item in document["items"]:
+        proposals = item["proposals"]
+        rows.append(
+            {
+                "entity_id": item["entity_id"],
+                "status": item["status"],
+                "reason": item["reason"],
+                "kind": item["kind"],
+                "defined_at": f"{item['file']}:{item['line']}"
+                if item["file"]
+                else None,
+                "helpers": [f"{p['handler']}: {p['name']}" for p in proposals],
+                "lost": sorted({loss for p in proposals for loss in p.get("lost", [])}),
+                "notes": [note for p in proposals for note in p.get("notes", [])],
+                "entity_id_from_name": item.get("new_id"),
+                "needs_rename": item.get("rename"),
+            }
+        )
+    return {
+        "batch": document["batch"],
+        "home_assistant": document["version"],
+        "entities": rows,
+    }
+
+
+async def _document(
+    api: Api, entity_ids: Sequence[str], batch: str | None
+) -> dict[str, Any]:
+    """Return the proposal of a batch code, after the checks of the code."""
+    if not batch:
+        raise Stop("this call needs the batch code of a dry run")
+    document: dict[str, Any] | None = await api.io(
+        storage.read_json, storage.proposal_path(api.config_dir, batch)
+    )
+    if document is None:
+        raise Stop(f"no dry run has the batch code {batch}")
+    if sorted(document["entity_ids"]) != sorted(entity_ids):
+        raise Stop("the batch code belongs to a dry run of other entities")
+    started = await api.io(storage.batch_started, api.config_dir, batch)
+    if not started and api.memory.get(("dry", frozenset(entity_ids))) != batch:
+        raise Stop(
+            "the batch code is not from the newest dry run of these entities since the "
+            "last start of Home Assistant. Start the dry run again"
+        )
+    if api.version != mapping.TESTED_VERSION:
+        raise Stop(
+            f"the converter is tested with Home Assistant {mapping.TESTED_VERSION}, "
+            f"and this is {api.version}"
+        )
+    refused = [
+        item["entity_id"] for item in document["items"] if item["status"] != "ready"
+    ]
+    if refused:
+        raise Stop(
+            f"the dry run refused {', '.join(refused)}. Take each one out of the batch"
+        )
+    return document
+
+
+class _Run:
+    """The steps for one entity.
+
+    Each step checks its result, and a step that the record shows as passed does not
+    run again.
+    """
+
+    def __init__(
+        self, api: Api, batch: str, item: dict[str, Any], timeout: int
+    ) -> None:
+        self.api, self.batch, self.item, self.timeout = api, batch, item, timeout
+        self.entity_id: str = item["entity_id"]
+        self.path = storage.record_path(api.config_dir, batch, self.entity_id)
+        self._record: dict[str, Any] | None = None
+        self.warnings: list[str] = []
+
+    @property
+    def record(self) -> dict[str, Any]:
+        """Return the record of this entity, which exists from the step record on."""
+        assert self._record is not None
+        return self._record
+
+    async def save(self) -> None:
+        await self.api.io(storage.write_json, self.path, self._record)
+
+    async def fail(self, step: str, check: str) -> NoReturn:
+        if self._record is not None:
+            self._record["failed"] = {"step": step, "check": check}
+            await self.save()
+        raise Stop(
+            check,
+            entity_id=self.entity_id,
+            step=step,
+            record=str(self.path) if self._record is not None else None,
+        )
+
+    async def go(self) -> dict[str, Any]:
+        self._record = await self.api.io(storage.read_json, self.path)
+        if self._record is None:
+            await self.precheck()
+            await self.write_record()
+        for step in STEPS[2:]:
+            if self.record["steps"].get(step) == "ok":
+                continue
+            action: Callable[[], Awaitable[None]] = getattr(self, step)
+            try:
+                await action()
+            except ApiError as error:
+                await self.fail(step, f"Home Assistant refused the call: {error}")
+            self.record["steps"][step] = "ok"
+            self.record.pop("failed", None)
+            await self.save()
+        return {
+            "entity_id": self.entity_id,
+            "steps": dict(self.record["steps"]),
+            "helpers": [
+                made["entity_id"] for _, made in sorted(self.record["made"].items())
+            ],
+            "warnings": self.warnings,
+            "record": str(self.path),
+        }
+
+    async def precheck(self) -> None:
+        api, entry = self.api, self.api.registry_entry(self.entity_id)
+        still = plan.find_yaml(self.entity_id, entry, await api.load_entities())
+        if still is not None:
+            await self.fail(
+                "precheck",
+                f"the file {still['file']} still defines the entity at line "
+                f"{still['line']}. Remove the definition, and reload the YAML domain",
+            )
+        if entry is not None and entry.get("config_entry_id"):
+            await self.fail("precheck", "the entity belongs to a config entry already")
+        before = self.item.get("registry")
+        if (entry or {}).get("unique_id") != (before or {}).get("unique_id"):
+            await self.fail(
+                "precheck", "the registry entry of the entity changed after the dry run"
+            )
+        state = api.state(self.entity_id)
+        if state is not None and not (
+            state["state"] == "unavailable"
+            and state["attributes"].get("restored") is True
+        ):
+            await self.fail(
+                "precheck",
+                "the entity still has a state from its YAML definition. Reload the "
+                "YAML domain",
+            )
+
+    async def write_record(self) -> None:
+        item = self.item
+        self._record = storage.plain(
+            {
+                "entity_id": self.entity_id,
+                "batch": self.batch,
+                "yaml": {
+                    key: item.get(key)
+                    for key in ("kind", "file", "line", "unique_id", "definition")
+                },
+                "registry": item.get("registry"),
+                "state": item.get("state"),
+                "statistics": item.get("statistics"),
+                "proposals": item["proposals"],
+                "steps": {"precheck": "ok"},
+                "made": {},
+            }
+        )
+        await self.save()
+        if await self.api.io(storage.read_json, self.path) != self._record:
+            await self.fail("record", "the record does not read back equal")
+        self.record["steps"]["record"] = "ok"
+        await self.save()
+
+    async def free(self) -> None:
+        api, entry = self.api, self.api.registry_entry(self.entity_id)
+        if entry is not None:
+            if entry.get("config_entry_id"):
+                await self.fail(
+                    "free", "the entity ID belongs to a config entry, so it stays"
+                )
+            api.remove_entity(self.entity_id)
+        for _ in range(50):
+            if (
+                api.registry_entry(self.entity_id) is None
+                and api.state(self.entity_id) is None
+            ):
+                return
+            await api.sleep(0.1)
+        await self.fail(
+            "free",
+            "the old entity ID is still in use after the removal of its registry entry",
+        )
+
+    async def make(self) -> None:
+        api, proposals = self.api, self.record["proposals"]
+        made_all: dict[str, Any] = self.record["made"]
+        stages = await api.io(storage.read_stages, api.config_dir)
+        for index, proposal in enumerate(proposals):
+            last, stage = index == len(proposals) - 1, proposal.get("stage")
+            made = made_all.get(str(index))
+            if made is None and stage is not None and not last:
+                # A stage that an earlier entity made.
+                made = stages.get(stage["key"])
+            if made is not None and api.entry_entity(made["entry_id"]) is not None:
+                made_all[str(index)] = dict(
+                    made, entity_id=api.entry_entity(made["entry_id"])
+                )
+                continue
+            if last and stage is not None and f"proof:{self.entity_id}" in stages:
+                await api.remove_entry(stages[f"proof:{self.entity_id}"]["entry_id"])
+                await api.io(
+                    storage.save_stage, api.config_dir, f"proof:{self.entity_id}", None
+                )
+            source = None
+            if stage is not None:
+                source = stage.get("source") or made_all[str(index - 1)]["entity_id"]
+            made = await api.flow_create(proposal["handler"], _steps(proposal, source))
+            if api.entry_entity(made["entry_id"]) is None:
+                await self.fail(
+                    "make",
+                    f"the entry of the helper {proposal['name']!r} has no entity",
+                )
+            made_all[str(index)] = made
+            await self.save()
+            if stage is not None and not last:
+                await api.io(storage.save_stage, api.config_dir, stage["key"], made)
+
+    async def keep_id(self) -> None:
+        api = self.api
+        made = self.record["made"][str(len(self.record["proposals"]) - 1)]
+        current = api.entry_entity(made["entry_id"])
+        if current is None:
+            await self.fail("keep_id", "the entry of the helper has no entity")
+        if current != self.entity_id:
+            api.rename_entity(current, self.entity_id)
+        if api.entry_entity(made["entry_id"]) != self.entity_id:
+            await self.fail(
+                "keep_id",
+                f"the helper has the entity ID {api.entry_entity(made['entry_id'])}",
+            )
+        made["entity_id"] = self.entity_id
+
+    async def settings(self) -> None:
+        old = self.record.get("registry") or {}
+        wanted = {key: old[key] for key in SETTINGS if key in old}
+        icon = self.record["proposals"][-1].get("registry", {}).get("icon")
+        if icon and not wanted.get("icon"):
+            wanted["icon"] = icon
+        if old.get("disabled_by"):
+            self.warnings.append(
+                "the YAML entity was disabled, and the helper is enabled"
+            )
+        if not wanted:
+            return
+        self.api.apply_settings(self.entity_id, wanted)
+        now = storage.plain(self.api.read_settings(self.entity_id))
+        differ = [key for key in wanted if now.get(key) != storage.plain(wanted[key])]
+        if differ:
+            await self.fail(
+                "settings",
+                f"these settings do not read back equal: {', '.join(differ)}",
+            )
+
+    async def check(self) -> None:
+        api, proposal = self.api, self.record["proposals"][-1]
+        waited, state = 0, api.state(self.entity_id)
+        while state is None or state["state"] in NO_STATE:
+            if waited >= self.timeout:
+                if proposal["handler"] != "filter":
+                    await self.fail("check", f"no state arrived in {self.timeout} s")
+                self.warnings.append(
+                    f"no state arrived in {self.timeout} s. A filter helper can stay "
+                    "unknown until its source changes"
+                )
+                return
+            await api.sleep(1)
+            waited += 1
+            state = api.state(self.entity_id)
+        old = self.record.get("state")
+        if old is None:
+            self.warnings.append(
+                "the dry run saw no state, so the unit and the classes are not compared"
+            )
+            return
+        form = proposal["steps"][1] if proposal["handler"] == "template" else {}
+        differ = []
+        for key in ATTRIBUTES:
+            want = form[key] if key in form else old["attributes"].get(key)
+            if state["attributes"].get(key) != want:
+                differ.append(
+                    f"{key} is {state['attributes'].get(key)!r}, and the record "
+                    f"gives {want!r}"
+                )
+        if differ:
+            await self.fail("check", "; ".join(differ))
+
+
+async def _locked(
+    api: Api, action: Callable[[], Awaitable[dict[str, Any]]]
+) -> dict[str, Any]:
+    if api.memory.get("running"):
+        raise Stop("a run of the converter is in progress")
+    api.memory["running"] = True
+    try:
+        return await action()
+    finally:
+        api.memory["running"] = False
+
+
+async def convert(
+    api: Api, entity_ids: Sequence[str], batch: str | None, timeout: int = 120
+) -> dict[str, Any]:
+    """Make the helpers of a batch.
+
+    The run stops at the first check that fails, and it undoes nothing. A second call
+    with the same batch code continues from the records.
+    """
+
+    async def action() -> dict[str, Any]:
+        document = await _document(api, entity_ids, batch)
+        assert batch is not None
+        results = [
+            await _Run(api, batch, item, timeout).go() for item in document["items"]
+        ]
+        return {"batch": batch, "converted": results}
+
+    return await _locked(api, action)
+
+
+async def proof(
+    api: Api, entity_ids: Sequence[str], batch: str | None
+) -> dict[str, Any]:
+    """Make the cascade of each filter sensor beside its YAML chain.
+
+    The last stage gets the entity ID `<old ID>_proof`. A convert later deletes that
+    stage, and keeps the other stages.
+    """
+
+    async def action() -> dict[str, Any]:
+        document = await _document(api, entity_ids, batch)
+        for item in document["items"]:
+            if "stage" not in item["proposals"][-1]:
+                raise Stop(
+                    "a proof takes filter sensors only", entity_id=item["entity_id"]
+                )
+        rows: list[dict[str, Any]] = []
+        for item in document["items"]:
+            stages = await api.io(storage.read_stages, api.config_dir)
+            previous: dict[str, Any] | None = None
+            for index, proposal in enumerate(item["proposals"]):
+                last = index == len(item["proposals"]) - 1
+                stage = proposal["stage"]
+                key = f"proof:{item['entity_id']}" if last else stage["key"]
+                made = stages.get(key)
+                if made is None or api.entry_entity(made["entry_id"]) is None:
+                    shown = (
+                        dict(proposal, stage=dict(stage, name=stage["name"] + " proof"))
+                        if last
+                        else proposal
+                    )
+                    source = stage.get("source")
+                    if source is None and previous is not None:
+                        source = previous["entity_id"]
+                    made = await api.flow_create("filter", _steps(shown, source))
+                    target = item["entity_id"] + "_proof"
+                    if last and made["entity_id"] != target:
+                        api.rename_entity(made["entity_id"], target)
+                        made["entity_id"] = target
+                    await api.io(storage.save_stage, api.config_dir, key, made)
+                else:
+                    made = dict(made, entity_id=api.entry_entity(made["entry_id"]))
+                previous = made
+            assert previous is not None
+            rows.append(
+                {"entity_id": item["entity_id"], "proof": previous["entity_id"]}
+            )
+        return {"batch": batch, "proof": rows}
+
+    return await _locked(api, action)
