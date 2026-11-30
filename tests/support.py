@@ -172,6 +172,31 @@ async def _get_integration(hass: Any, domain: str) -> Any:
     return SimpleNamespace(integration_type=hass.integration_types[domain])
 
 
+EXPOSED_KEY = "homeassistant.exposed_entities"
+
+
+class Exposure:
+    """Stand-in for the object that holds the exposure of entities to assistants.
+
+    An entity with no stored value is not exposed. `ignores` names the entity IDs
+    whose exposure a write does not change.
+    """
+
+    def __init__(self) -> None:
+        self.values: dict[tuple[str, str], bool] = {}
+        self.ignores: set[str] = set()
+
+    def async_get_should_expose(self, assistant: str, entity_id: str) -> bool:
+        return self.values.get((assistant, entity_id), False)
+
+
+def _expose_entity(hass: Any, assistant: str, entity_id: str, expose: bool) -> None:
+    """Stand-in for exposed_entities.async_expose_entity."""
+    held = hass.data[EXPOSED_KEY]
+    if entity_id not in held.ignores:
+        held.values[(assistant, entity_id)] = expose
+
+
 class ConfigNotFound(HomeAssistantError):
     """Stand-in for homeassistant.components.lovelace.const.ConfigNotFound."""
 
@@ -346,6 +371,12 @@ def install_stand_ins() -> None:
     loader = _module("homeassistant.loader")
     loader.IntegrationNotFound = IntegrationNotFound
     loader.async_get_integration = _get_integration
+    _module(
+        "homeassistant.components.homeassistant.const"
+    ).DATA_EXPOSED_ENTITIES = EXPOSED_KEY
+    exposed = _module("homeassistant.components.homeassistant.exposed_entities")
+    exposed.KNOWN_ASSISTANTS = ("cloud.alexa", "cloud.google_assistant", "conversation")
+    exposed.async_expose_entity = _expose_entity
 
     helpers_llm = _module("homeassistant.helpers.llm")
     helpers_llm.LLM_API_ASSIST = "assist"
@@ -449,7 +480,8 @@ class Hass:
         self.entity_registry = EntityRegistry()
         self.ran_in_executor: list[str] = []
         self.task_names: list[str | None] = []
-        self.data: dict[str, Any] = {}
+        self.exposure = Exposure()
+        self.data: dict[str, Any] = {EXPOSED_KEY: self.exposure}
         self.action_calls: list[tuple[str, str, dict[str, Any], bool, Any]] = []
         self.state_values: dict[str, str] = {}
         self.states = SimpleNamespace(get=self._state)

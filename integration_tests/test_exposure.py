@@ -1,0 +1,116 @@
+"""The tool that sets the exposure of entities, on a test instance of Home Assistant.
+
+Each test makes a template sensor helper, and reads and writes the exposure over the
+WebSocket API of Home Assistant, as the page of the voice assistants does. A test
+deletes the helper that it made.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+import unittest
+
+from client import Instance, ToolReply, from_environment
+
+TOOL = "config_tools__set_exposure"
+TITLE = "Config Tools Test Exposure"
+ENTITY = "sensor.config_tools_test_exposure"
+ASSIST = "conversation"
+RECORDS = "/config_tools/records/"
+
+
+class ExposureTest(unittest.TestCase):
+    """Each test runs against the instance that the environment names."""
+
+    instance: ClassVar[Instance]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.instance = from_environment()
+        cls.instance.wait_until_running()
+        cls.instance.set_up_integration()
+
+    def remove_test_helpers(self) -> None:
+        for entry in self.instance.entries("template"):
+            if entry["title"] == TITLE:
+                self.instance.delete_entry(entry["entry_id"])
+
+    def setUp(self) -> None:
+        self.remove_test_helpers()
+        self.addCleanup(self.remove_test_helpers)
+        self.instance.make_template_sensor(TITLE, "{{ 3 }}")
+        self.instance.wait_for_state(ENTITY)
+
+    def call(self, expose: bool, **more: Any) -> ToolReply:
+        arguments = {"assistant": ASSIST, "entity_ids": [ENTITY], "expose": expose}
+        return self.instance.call_tool(TOOL, {**arguments, **more})
+
+    def exposed(self) -> bool:
+        """Return whether Home Assistant holds the test entity as exposed to Assist."""
+        return bool(self.instance.exposed_entities().get(ENTITY, {}).get(ASSIST))
+
+    def test_tool_is_in_the_set_with_its_three_necessary_arguments(self) -> None:
+        tool = self.instance.tools()[TOOL]
+        self.assertIs(tool["annotations"]["readOnlyHint"], False)
+        self.assertEqual(
+            sorted(tool["inputSchema"]["required"]),
+            ["assistant", "entity_ids", "expose"],
+        )
+        self.assertNotIn(TOOL, self.instance.tools("/api/mcp/assist"))
+
+    def test_dry_run_reads_the_exposure_and_changes_nothing(self) -> None:
+        self.assertFalse(self.exposed())
+        reply = self.call(True)
+        self.assertFalse(reply.error, reply.data)
+        self.assertEqual(
+            reply.data["entities"],
+            [{"entity_id": ENTITY, "exposed_now": False, "changes": True}],
+        )
+        self.assertFalse(self.exposed())
+        self.instance.expose(ASSIST, ENTITY, True)
+        reply = self.call(True)
+        self.assertEqual(
+            reply.data["entities"],
+            [{"entity_id": ENTITY, "exposed_now": True, "changes": False}],
+        )
+
+    def test_change_exposes_the_entity_and_a_second_change_hides_it(self) -> None:
+        for expose in (True, False):
+            with self.subTest(expose=expose):
+                code = self.call(expose).data["change_code"]
+                reply = self.call(expose, change_code=code)
+                self.assertFalse(reply.error, reply.data)
+                self.assertIs(reply.data["done"], True)
+                self.assertEqual(
+                    reply.data["entities"], [{"entity_id": ENTITY, "exposed": expose}]
+                )
+                self.assertIn(RECORDS, reply.data["record"].replace("\\", "/"))
+                self.assertIs(self.exposed(), expose)
+
+    def test_exposure_that_changed_after_the_dry_run_stops_the_change(self) -> None:
+        code = self.call(False).data["change_code"]
+        self.instance.expose(ASSIST, ENTITY, True)
+        reply = self.call(False, change_code=code)
+        self.assertTrue(reply.error)
+        self.assertIn("not the code of this change", reply.data["error"])
+        self.assertTrue(self.exposed())
+
+    def test_entity_that_does_not_exist_is_refused(self) -> None:
+        missing = "sensor.config_tools_test_no_such_entity"
+        reply = self.instance.call_tool(
+            TOOL, {"assistant": ASSIST, "entity_ids": [missing], "expose": True}
+        )
+        self.assertTrue(reply.error)
+        self.assertIn(f"holds no entity {missing}", reply.data["error"])
+        self.assertNotIn(missing, self.instance.exposed_entities())
+
+    def test_unknown_assistant_is_refused(self) -> None:
+        reply = self.instance.call_tool(
+            TOOL, {"assistant": "assist", "entity_ids": [ENTITY], "expose": True}
+        )
+        self.assertTrue(reply.error)
+        self.assertIn("no assistant", reply.data["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

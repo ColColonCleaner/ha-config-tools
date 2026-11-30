@@ -191,6 +191,27 @@ class Instance:
                 f"The registry update of {entity_id} failed: {reply['error']}"
             )
 
+    def exposed_entities(self) -> dict[str, dict[str, bool]]:
+        """Return each exposed entity with its assistants, as the UI reads the list."""
+        (reply,) = self.websocket({"type": "homeassistant/expose_entity/list"})
+        if not reply["success"]:
+            raise RuntimeError(f"The list of the exposure failed: {reply['error']}")
+        exposed: dict[str, dict[str, bool]] = reply["result"]["exposed_entities"]
+        return exposed
+
+    def expose(self, assistant: str, entity_id: str, should_expose: bool) -> None:
+        """Set the exposure of one entity, as the page of the voice assistants does."""
+        (reply,) = self.websocket(
+            {
+                "type": "homeassistant/expose_entity",
+                "assistants": [assistant],
+                "entity_ids": [entity_id],
+                "should_expose": should_expose,
+            }
+        )
+        if not reply["success"]:
+            raise RuntimeError(f"The exposure of {entity_id} failed: {reply['error']}")
+
     def remove_registry_entry(self, entity_id: str) -> None:
         """Remove a registry entry, as the entity's dialog of the UI does."""
         (reply,) = self.websocket(
