@@ -14,7 +14,10 @@ permissions:
 
 # Each action is named by a commit, because a tag or a branch can move: actions/checkout
 # by the commit of its tag v7, home-assistant/actions by the commit of its branch master
-# and hacs/action by the commit of its branch main, each read on 2026-11-30.
+# and hacs/action by the commit of its branch main, each read on 2026-11-30. The pin does
+# not reach the container images: hassfest runs ghcr.io/home-assistant/hassfest with no
+# tag, and hacs/action runs ghcr.io/hacs/action:main. Each vendor documents only the
+# action as the route, so the images follow the vendors' updates.
 jobs:
   hassfest:
     runs-on: ubuntu-latest

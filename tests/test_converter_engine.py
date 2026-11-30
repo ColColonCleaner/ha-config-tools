@@ -134,6 +134,13 @@ class Fake:
         self.pending: dict[str, str] = {}
         # Helper names whose entity shows no state.
         self.no_state: set[str] = set()
+        # The config entries that exist, and the state that each one's entity shows when
+        # its entry loads.
+        self.made_entries: set[str] = set()
+        self.made_states: dict[str, dict[str, Any]] = {}
+        self.made_names: dict[str, str] = {}
+        # True makes each move of a registry entry fail.
+        self.refuse_move = False
         for entity_id, platform, unique_id, more in REGISTERED:
             self.entries[entity_id] = {
                 **copy.deepcopy(BLAND),
@@ -211,6 +218,9 @@ class Fake:
             "state": "unknown" if no_state else "1",
             "attributes": attributes,
         }
+        self.made_entries.add(entry_id)
+        self.made_states[entry_id] = copy.deepcopy(self.states[entity_id])
+        self.made_names[entry_id] = form["name"]
         self.log.append(("create", handler, form["name"], form.get("entity_id")))
         if form["name"] in self.late:
             self.pending[entry_id] = self.helpers.pop(entry_id)
@@ -225,21 +235,67 @@ class Fake:
         return self.helpers.get(entry_id)
 
     def has_entry(self, entry_id: str) -> bool:
-        return entry_id in self.helpers or entry_id in self.pending
+        return entry_id in self.made_entries
 
     async def remove_entry(self, entry_id: str) -> None:
-        if entry_id not in self.helpers:
+        if entry_id not in self.made_entries:
             # Core raises UnknownEntry, which the real Api turns into an ApiError.
             raise engine.ApiError(f"Config entry {entry_id} not found.")
-        entity_id = self.helpers.pop(entry_id)
-        self.entries.pop(entity_id)
-        self.states.pop(entity_id, None)
+        self.made_entries.discard(entry_id)
+        self.pending.pop(entry_id, None)
+        entity_id = self.helpers.pop(entry_id, None)
+        if entity_id is not None:
+            self.entries.pop(entity_id)
+            self.states.pop(entity_id, None)
         self.log.append(("remove_entry", entity_id))
 
     def remove_entity(self, entity_id: str) -> None:
+        """Remove a registry entry. Its config entry stays, as in core."""
         self.entries.pop(entity_id)
         self.states.pop(entity_id, None)
+        for entry_id, held in list(self.helpers.items()):
+            if held == entity_id:
+                del self.helpers[entry_id]
         self.log.append(("remove_entity", entity_id))
+
+    def move_entity(
+        self, entity_id: str, platform: str, entry_id: str, unique_id: str
+    ) -> None:
+        if self.refuse_move:
+            raise engine.ApiError(f"{entity_id} cannot move")
+        state = self.states.get(entity_id)
+        if state is not None and state["attributes"].get("restored") is not True:
+            # Core raises ValueError, which the real Api turns into an ApiError.
+            raise engine.ApiError(f"{entity_id} is loaded")
+        for other in self.entries.values():
+            if other["entity_id"] != entity_id and (
+                other["platform"],
+                other["unique_id"],
+            ) == (platform, unique_id):
+                raise engine.ApiError(f"{other['entity_id']} holds {unique_id}")
+        self.entries[entity_id].update(
+            platform=platform, unique_id=unique_id, config_entry_id=entry_id
+        )
+        self.helpers[entry_id] = entity_id
+        self.log.append(("move", entity_id, entry_id))
+
+    async def reload_entry(self, entry_id: str) -> None:
+        """Load the entity of an entry again, as core does for a known registry entry.
+
+        A sensor writes the options of the domain `sensor` at each add
+        (`_update_suggested_precision`), and `sensor.private` only for a new registry
+        entry (`get_initial_entity_options`), in core 2026.11.3.
+        """
+        if entry_id not in self.made_entries:
+            raise engine.ApiError(f"Config entry {entry_id} not found.")
+        entity_id = self.helpers.get(entry_id)
+        if entity_id is not None:
+            self.states[entity_id] = copy.deepcopy(self.made_states[entry_id])
+            own = self.own_options.get(self.made_names[entry_id], {}).get("sensor")
+            if own:
+                options = self.entries[entity_id]["options"]
+                options["sensor"] = {**options.get("sensor", {}), **own}
+        self.log.append(("reload", entry_id))
 
     def rename_entity(self, entity_id: str, new_id: str) -> None:
         if new_id in self.entries or new_id in self.states:
@@ -266,6 +322,12 @@ class Fake:
             if domain not in self.lost_options
         }
         entry["options"] = {**entry["options"], **written}
+        # A loaded sensor writes its suggested precision again after each update of its
+        # registry entry (`async_registry_entry_updated` in core 2026.11.3).
+        name = self.made_names.get(entry.get("config_entry_id") or "")
+        own = self.own_options.get(name or "", {}).get("sensor")
+        if own and "sensor" in written:
+            entry["options"]["sensor"] = {**entry["options"]["sensor"], **own}
         unit = written.get("sensor", {}).get(engine.UNIT)
         if unit and entity_id in self.states and entity_id not in self.fixed_units:
             self.states[entity_id]["attributes"][engine.UNIT] = unit
@@ -491,15 +553,31 @@ class ConvertTest(EngineCase):
         self.assertEqual(record["failed"]["step"], "check")
         self.assertEqual(
             [record["steps"].get(step) for step in engine.STEPS],
-            ["ok", "ok", "ok", "ok", "ok", "ok", None],
+            ["ok", "ok", "ok", "ok", "ok", None],
+        )
+        # The old registry entry stays until the helper exists, and then moves to it
+        # (finding H3). The helper's own new entry goes, and no rename happens.
+        entry_id = record["made"]["0"]["entry_id"]
+        self.assertEqual(
+            [
+                e
+                for e in api.log
+                if e[0] in ("remove_entity", "create", "rename", "move", "reload")
+            ],
+            [
+                ("create", "template", "Zero Reading", None),
+                ("remove_entity", "sensor.zero_reading"),
+                ("move", "sensor.zero_num", entry_id),
+                ("reload", entry_id),
+            ],
         )
         self.assertEqual(
-            [e for e in api.log if e[0] in ("remove_entity", "create", "rename")],
-            [
-                ("remove_entity", "sensor.zero_num"),
-                ("create", "template", "Zero Reading", None),
-                ("rename", "sensor.zero_reading", "sensor.zero_num"),
-            ],
+            (
+                api.entries["sensor.zero_num"]["platform"],
+                api.entries["sensor.zero_num"]["unique_id"],
+                api.entries["sensor.zero_num"]["config_entry_id"],
+            ),
+            ("template", entry_id, entry_id),
         )
         self.assertEqual(
             {
@@ -532,17 +610,23 @@ class ConvertTest(EngineCase):
         self.assertEqual(len(api.made()), 1)
         self.assertNotIn("failed", storage.read_json(path))
 
-    def test_settings_leave_the_options_that_the_helper_made_itself(self) -> None:
+    def test_moved_entry_keeps_its_options_and_takes_the_helpers_load_options(
+        self,
+    ) -> None:
+        # The old registry entry is no new entry to core, so the helper's options of a
+        # first registration stay out, and the options that it writes at each add come in.
         api, ids = self.api, ["sensor.zero_num"]
-        own = {"sensor.private": {"suggested_unit_of_measurement": "%"}}
-        api.own_options["Zero Reading"] = own
+        api.own_options["Zero Reading"] = {
+            "sensor.private": {"suggested_unit_of_measurement": "%"},
+            "sensor": {"suggested_display_precision": 2},
+        }
         batch = self.dry(*ids)
         api.unload(*ids)
         result = asyncio.run(engine.convert(api, ids, batch))["converted"][0]
         self.assertEqual(result["steps"], dict.fromkeys(engine.STEPS, "ok"))
         self.assertEqual(
             api.entries["sensor.zero_num"]["options"],
-            {"sensor": {"display_precision": 1}, **own},
+            {"sensor": {"display_precision": 1, "suggested_display_precision": 2}},
         )
 
     def test_unit_that_home_assistant_converts_gets_the_display_unit_of_the_yaml_entity(
@@ -643,6 +727,9 @@ class ConvertTest(EngineCase):
     def test_option_domain_that_does_not_read_back_stops_the_entity(self) -> None:
         api, ids = self.api, ["sensor.zero_num"]
         api.lost_options.add("sensor")
+        # The moved entry holds the old options already, so the helper's load changes
+        # one, and the lost write leaves it changed.
+        api.own_options["Zero Reading"] = {"sensor": {"display_precision": 3}}
         batch = self.dry(*ids)
         api.unload(*ids)
         text = self.stop(engine.convert(api, ids, batch))
@@ -695,6 +782,42 @@ class ConvertTest(EngineCase):
         self.assertIn("Make a new plan", text)
         self.assertEqual(len(api.made()), 1)
 
+    def test_stop_between_the_removal_and_the_move_continues_at_the_next_run(
+        self,
+    ) -> None:
+        api, ids = self.api, ["sensor.zero_num"]
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        api.refuse_move = True
+        text = self.stop(engine.convert(api, ids, batch))
+        self.assertIn("Step move", text)
+        # The helper's own new entry is gone, and the old one is as it was.
+        self.assertNotIn("sensor.zero_reading", api.entries)
+        entry = api.entries["sensor.zero_num"]
+        self.assertEqual(
+            (entry["platform"], entry["config_entry_id"]), ("template", None)
+        )
+
+        api.refuse_move = False
+        result = asyncio.run(engine.convert(api, ids, batch))["converted"][0]
+        self.assertEqual(result["steps"], dict.fromkeys(engine.STEPS, "ok"))
+        self.assertEqual(result["helpers"], ["sensor.zero_num"])
+        self.assertEqual(len(api.made()), 1)
+        self.assertEqual(api.state("sensor.zero_num")["state"], "1")
+
+    def test_old_registry_entry_that_changed_after_the_record_stops_the_move(
+        self,
+    ) -> None:
+        api, ids = self.api, ["sensor.zero_num"]
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        api.entries["sensor.zero_num"]["platform"] = "other"
+        text = self.stop(engine.convert(api, ids, batch))
+        self.assertIn("Step move", text)
+        self.assertIn("changed after the record", text)
+        self.assertNotIn("move", [e[0] for e in api.log])
+        self.assertEqual(api.entries["sensor.zero_num"]["unique_id"], "zero_reading")
+
     def test_flow_that_makes_no_entry_stops_the_batch_at_that_entity(self) -> None:
         api = self.api
         ids = ["sensor.water_units_per_minute", "sensor.problem_codes"]
@@ -707,7 +830,13 @@ class ConvertTest(EngineCase):
         self.assertIn("Step make", text)
         self.assertIn("already_configured", text)
         self.assertEqual(api.made(), [("template", "Water Units Per Minute", None)])
-        self.assertNotIn("sensor.problem_codes", api.entries)
+        # The old registry entry stays as it was, so a stop in the flow loses nothing
+        # (finding H3).
+        entry = api.entries["sensor.problem_codes"]
+        self.assertEqual(
+            (entry["platform"], entry["unique_id"], entry["config_entry_id"]),
+            ("template", "codes", None),
+        )
 
         api.broken.clear()
         results = asyncio.run(engine.convert(api, ids, batch))["converted"]
@@ -764,11 +893,15 @@ class CascadeTest(EngineCase):
             engine.convert(api, ["sensor.temp_node"], batch, timeout=2)
         )
         converted = result["converted"][0]
+        last = next(
+            key for key, held in api.helpers.items() if held == "sensor.temp_node"
+        )
         self.assertEqual(
-            [e for e in api.log if e[0] in ("remove_entry", "remove_entity")],
+            [e for e in api.log if e[0] in ("remove_entry", "remove_entity", "move")],
             [
-                ("remove_entity", "sensor.temp_node"),
                 ("remove_entry", "sensor.temp_node_proof"),
+                ("remove_entity", "sensor.temp_node_2"),
+                ("move", "sensor.temp_node", last),
             ],
         )
         self.assertEqual(

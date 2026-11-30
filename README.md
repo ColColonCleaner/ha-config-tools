@@ -84,8 +84,8 @@ A conversion is these steps:
 
 1. **The plan.** Call `config_tools__plan_conversion` with 1 to 10 entity IDs. This call is the dry run of the converter. The tool checks the form of each helper with the values of the YAML definition. It makes nothing. It returns the helpers to make for each entity, or the reason why the converter refuses the entity, and a batch code.
 2. **The proof, for a filter sensor.** `config_tools__prove_conversion` makes the helpers of the plan beside the YAML sensor. The last helper gets the entity ID of the YAML sensor with `_proof` at its end, so you can compare the two.
-3. **The YAML.** Take each YAML definition of the batch out of its YAML file, and reload its YAML domain under **Settings → Tools → YAML**. The converter never writes a YAML file, never reloads and never restarts.
-4. **The conversion.** Call `config_tools__convert_entities` with the same entity IDs and the batch code. For each entity, the tool writes a record, removes the old registry entry, makes the helper, gives it the old entity ID and the old settings, and checks its state.
+3. **The YAML.** Take each YAML definition of the batch out of its YAML file, and reload its YAML domain under **Settings → Tools → YAML**. The converter never writes a YAML file, never reloads a YAML domain and never restarts.
+4. **The conversion.** Call `config_tools__convert_entities` with the same entity IDs and the batch code. For each entity, the tool writes a record and makes the helper. It then gives the helper the old registry entry, with the entity ID and the settings, reloads the helper, and checks its state. The entity keeps its history, because its entity ID does not change. A helper whose form stops changes nothing of the old entity.
 
 The converter refuses an entity when its helper form cannot hold the YAML definition, and the plan gives the reason. A YAML option with no field in the form refuses the entity, such as an icon template, attributes or a picture. To convert the entity without that option, name the loss for its entity ID in `accept_losses` of the plan.
 

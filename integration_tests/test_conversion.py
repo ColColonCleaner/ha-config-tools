@@ -60,9 +60,8 @@ BATCH: dict[str, str] = {
 STEPS: tuple[str, ...] = (
     "precheck",
     "record",
-    "free",
     "make",
-    "keep_id",
+    "move",
     "settings",
     "check",
 )
@@ -227,6 +226,9 @@ class ConversionTest(unittest.TestCase):
         self.assertEqual(sorted(yaml_entries), sorted(BATCH))
         for entity_id, entry in yaml_entries.items():
             self.assertIsNone(entry["config_entry_id"], entity_id)
+        registry_ids = {
+            entity_id: entry["id"] for entity_id, entry in yaml_entries.items()
+        }
 
         # The plan.
         plan = self.instance.call_tool(
@@ -309,6 +311,8 @@ class ConversionTest(unittest.TestCase):
                 entry = entries[entity_id]
                 self.assertEqual(entry["platform"], domain)
                 self.assertIsNotNone(entry["config_entry_id"])
+                # The YAML entity's registry entry moved to the helper (finding H3).
+                self.assertEqual(entry["id"], registry_ids[entity_id])
         self.assertEqual(
             (entries[CONSTANT]["name"], entries[CONSTANT]["icon"]), (NEW_NAME, NEW_ICON)
         )

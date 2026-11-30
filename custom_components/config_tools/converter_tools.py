@@ -232,11 +232,13 @@ class ConvertEntitiesTool(CheckedTool):
         "YAML entity. Before this call, each YAML definition of the batch must be out "
         "of its YAML file, and its YAML domain reloaded: the tool stops with the "
         "reason when a definition or a state of it is still there. For each entity, "
-        "the tool writes a record, removes the old registry entry, makes the helper, "
-        "gives it the old entity ID and the old settings, and checks its state. It "
-        "stops at the first check that fails, and it undoes nothing. A second call "
-        "with the same batch code continues from the records. The tool never writes "
-        "a YAML file, never reloads and never restarts. " + RUNNING_TEXT
+        "the tool writes a record, makes the helper, gives the helper the old "
+        "registry entry with the entity ID and the settings, reloads the helper, and "
+        "checks its state. A helper whose form stops changes nothing of the old "
+        "entity. The tool stops at the first check that fails, and it undoes "
+        "nothing. A second call with the same batch code continues from the records. "
+        "The tool never writes a YAML file, never reloads a YAML domain and never "
+        "restarts. " + RUNNING_TEXT
     )
     integration = DOMAIN
     annotations = WRITES

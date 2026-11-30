@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The converter keeps the old registry entry until the helper exists.** A helper whose form stops, such as for an equal helper that exists already, changed nothing of the old entity. Before this change, the old registry entry was gone at that point. The step `move` then gives the old registry entry to the helper, so the entity keeps its registry entry, its settings and its entity ID, with no rename. The steps `free` and `keep_id` are gone. The read back of the settings leaves out `suggested_display_precision`, which a sensor writes itself.
+
 ## 0.1.0
 
 The first version has 23 tools. Nine are for the automations, the scripts and the scenes that the editors of the UI hold. Four are for the dashboards. Four are the converter, which makes a helper of the UI from a YAML entity. One deletes a config entry. One sets the exposure of entities to an assistant, and one sets the category of an item. Three are for the helpers that have no config entry.

@@ -221,6 +221,36 @@ class Api:
                 f"{entity_id} cannot take the ID {new_id}: {error}"
             ) from error
 
+    def move_entity(
+        self, entity_id: str, platform: str, entry_id: str, unique_id: str
+    ) -> None:
+        # Core looks for an equal unique ID only in the old platform of the entry
+        # (helpers/entity_registry.py lines 2147 to 2155 of 2026.11.3), so the new
+        # platform is checked here.
+        domain = entity_id.split(".", 1)[0]
+        holder = self._registry.async_get_entity_id(domain, platform, unique_id)
+        if holder is not None and holder != entity_id:
+            raise engine.ApiError(f"{holder} holds the unique ID {unique_id} already")
+        try:
+            self._registry.async_update_entity_platform(
+                entity_id,
+                platform,
+                new_config_entry_id=entry_id,
+                new_unique_id=unique_id,
+            )
+        except (ValueError, KeyError, HomeAssistantError) as error:
+            raise engine.ApiError(
+                f"{entity_id} cannot move to the entry {entry_id}: {error}"
+            ) from error
+
+    async def reload_entry(self, entry_id: str) -> None:
+        try:
+            loaded = await self.hass.config_entries.async_reload(entry_id)
+        except HomeAssistantError as error:
+            raise engine.ApiError(str(error)) from error
+        if not loaded:
+            raise engine.ApiError(f"the entry {entry_id} does not load after a reload")
+
     def apply_settings(self, entity_id: str, settings: dict[str, Any]) -> None:
         changes: dict[str, Any] = {
             key: settings[key]

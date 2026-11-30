@@ -15,15 +15,20 @@ from typing import Any, NoReturn, Protocol
 
 from . import mapping, plan, storage
 
+# The old registry entry stays until the helper exists, so a helper whose flow stops
+# changes nothing of the entity (T0305 finding H3). `move` then gives the old registry
+# entry to the helper.
 STEPS: tuple[str, ...] = (
     "precheck",
     "record",
-    "free",
     "make",
-    "keep_id",
+    "move",
     "settings",
     "check",
 )
+# How often a step reads the registry and the state while it waits for a change, with a
+# tenth of a second between two reads.
+WAIT_TRIES = 50
 NO_STATE: tuple[str, ...] = ("unknown", "unavailable")
 SETTINGS: tuple[str, ...] = (
     "name",
@@ -36,6 +41,12 @@ SETTINGS: tuple[str, ...] = (
     "categories",
     "options",
 )
+# The option keys that a loaded entity writes into its own registry entry after each
+# update of that entry. A sensor writes its suggested precision so (core 2026.11.3,
+# components/sensor/entity.py, lines 815 to 835 and 863 to 868).
+ENTITY_OPTION_KEYS: dict[str, tuple[str, ...]] = {
+    "sensor": ("suggested_display_precision",)
+}
 UNIT = "unit_of_measurement"
 ATTRIBUTES: tuple[str, ...] = (UNIT, "state_class", "device_class")
 # How often the check reads the state of a sensor after a change of its display unit,
@@ -94,6 +105,17 @@ class Api(Protocol):
     def rename_entity(self, entity_id: str, new_id: str) -> None:
         """Change an entity ID."""
 
+    def move_entity(
+        self, entity_id: str, platform: str, entry_id: str, unique_id: str
+    ) -> None:
+        """Link the registry entry of an entity that is not loaded to a config entry.
+
+        The entry takes the platform and the unique ID of that config entry's entity.
+        """
+
+    async def reload_entry(self, entry_id: str) -> None:
+        """Reload a config entry, which then sets up its entities."""
+
     def apply_settings(self, entity_id: str, settings: dict[str, Any]) -> None:
         """Write settings into a registry entry."""
 
@@ -147,13 +169,31 @@ class Stop(Exception):
 def _reads_back(key: str, wanted: Any, now: Any) -> bool:
     """Return True when a setting of a registry entry reads back as it was written.
 
-    The options are written for each domain of the old entry. The entry of a new
-    helper can hold further domains, which its own integration wrote, and those stay.
+    The options are written for each domain of the old entry. The entry can hold
+    further domains, which the helper's own integration wrote, and those stay. A key
+    of `ENTITY_OPTION_KEYS` is the entity's own, so the compare leaves it out.
     """
     if key != "options":
         return bool(now == wanted)
     held = now if isinstance(now, dict) else {}
-    return all(held.get(domain) == options for domain, options in wanted.items())
+    return all(
+        _without_entity_keys(domain, held.get(domain))
+        == _without_entity_keys(domain, options)
+        for domain, options in wanted.items()
+    )
+
+
+def _without_entity_keys(domain: str, options: Any) -> Any:
+    """Return the options of a domain without the keys that the entity writes itself."""
+    if not isinstance(options, dict):
+        return options
+    own = ENTITY_OPTION_KEYS.get(domain, ())
+    return {key: value for key, value in options.items() if key not in own}
+
+
+def _no_entity(state: Mapping[str, Any] | None) -> bool:
+    """Return True for no state, or for the state that a start restores with no entity."""
+    return state is None or state["attributes"].get("restored") is True
 
 
 def _steps(proposal: Mapping[str, Any], source: str | None) -> list[dict[str, Any]]:
@@ -424,10 +464,10 @@ class _Run:
     async def resume_check(self) -> None:
         """Check a run that a record continues, before a helper is made.
 
-        After `free`, the old registry entry is gone. When its YAML definition came
-        back since, a reload made the entity again under its old ID, and a new helper
-        would get another ID. The record holds the old registry entry, so the YAML
-        lookup goes by its unique ID.
+        When the YAML definition came back since the first run, a reload made the
+        entity again, and `move` cannot take a loaded entity. A record of an earlier
+        version of the converter can follow a removal of the old registry entry, so
+        the YAML lookup goes by the unique ID that the record holds.
         """
         if self.record["steps"].get("make") == "ok":
             return
@@ -464,26 +504,6 @@ class _Run:
             await self.fail("record", "the record does not read back equal")
         self.record["steps"]["record"] = "ok"
         await self.save()
-
-    async def free(self) -> None:
-        api, entry = self.api, self.api.registry_entry(self.entity_id)
-        if entry is not None:
-            if entry.get("config_entry_id"):
-                await self.fail(
-                    "free", "the entity ID belongs to a config entry, so it stays"
-                )
-            api.remove_entity(self.entity_id)
-        for _ in range(50):
-            if (
-                api.registry_entry(self.entity_id) is None
-                and api.state(self.entity_id) is None
-            ):
-                return
-            await api.sleep(0.1)
-        await self.fail(
-            "free",
-            "the old entity ID is still in use after the removal of its registry entry",
-        )
 
     async def make(self) -> None:
         api, proposals = self.api, self.record["proposals"]
@@ -539,20 +559,83 @@ class _Run:
             if stage is not None and not last:
                 await api.io(storage.save_stage, api.config_dir, stage["key"], made)
 
-    async def keep_id(self) -> None:
+    async def move(self) -> None:
+        """Give the helper the entity ID, with the old registry entry where one exists.
+
+        While the old registry entry holds the entity ID, the helper's entity gets
+        another ID. The step then removes the helper's new registry entry, links the
+        old entry to the helper's config entry under the helper's platform and unique
+        ID, and reloads the helper. The entity keeps its registry entry, its settings,
+        its entity ID and so its history. With no old registry entry, the helper's
+        entity takes the entity ID by a rename.
+        """
         api = self.api
         made = self.record["made"][str(len(self.record["proposals"]) - 1)]
-        current = api.entry_entity(made["entry_id"])
-        if current is None:
-            await self.fail("keep_id", "the entry of the helper has no entity")
-        if current != self.entity_id:
-            api.rename_entity(current, self.entity_id)
-        if api.entry_entity(made["entry_id"]) != self.entity_id:
-            await self.fail(
-                "keep_id",
-                f"the helper has the entity ID {api.entry_entity(made['entry_id'])}",
+        entry_id = made["entry_id"]
+        old, current = api.registry_entry(self.entity_id), api.entry_entity(entry_id)
+        if old is not None and old.get("config_entry_id") == entry_id:
+            pass  # An earlier run moved the entry.
+        elif old is None:
+            if current is None:
+                await self.fail("move", "the entry of the helper has no entity")
+            if current != self.entity_id:
+                api.rename_entity(current, self.entity_id)
+        else:
+            before = self.record.get("registry") or {}
+            if old.get("config_entry_id") or (old["platform"], old["unique_id"]) != (
+                before.get("platform"),
+                before.get("unique_id"),
+            ):
+                await self.fail(
+                    "move",
+                    "the registry entry of the entity changed after the record",
+                )
+            if current is not None:
+                new = api.registry_entry(current) or {}
+                # The record keeps the helper's keys, so a run after a stop between
+                # the removal and the move still knows them.
+                made["moved_from"] = {
+                    "entity_id": current,
+                    "platform": new.get("platform"),
+                    "unique_id": new.get("unique_id"),
+                }
+                await self.save()
+                api.remove_entity(current)
+                await self._wait(
+                    lambda: (
+                        api.registry_entry(current) is None
+                        and api.state(current) is None
+                    ),
+                    f"{current} is still in use after the removal of its registry entry",
+                )
+            target = made.get("moved_from")
+            if not target or not target["platform"] or not target["unique_id"]:
+                await self.fail(
+                    "move",
+                    "the entry of the helper has no entity, and the record holds no "
+                    "unique ID of one",
+                )
+            api.move_entity(
+                self.entity_id, target["platform"], entry_id, target["unique_id"]
             )
+        if _no_entity(api.state(self.entity_id)):
+            await api.reload_entry(entry_id)
+        await self._wait(
+            lambda: (
+                api.entry_entity(entry_id) == self.entity_id
+                and not _no_entity(api.state(self.entity_id))
+            ),
+            f"the helper does not show {self.entity_id} after its reload",
+        )
         made["entity_id"] = self.entity_id
+
+    async def _wait(self, done: Callable[[], bool], message: str) -> None:
+        """Wait until a change shows, and stop the run with the message if it does not."""
+        for _ in range(WAIT_TRIES):
+            if done():
+                return
+            await self.api.sleep(0.1)
+        await self.fail("move", message)
 
     async def settings(self) -> None:
         old = self.record.get("registry") or {}
