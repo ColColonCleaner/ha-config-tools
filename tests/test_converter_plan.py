@@ -160,6 +160,32 @@ class PlanTest(unittest.TestCase):
         door = self.one("binary_sensor.occupancy_fence_gate")
         self.assertEqual((door["status"], door["proposals"]), ("refused", []))
         self.assertIn("trigger-based", door["reason"])
+        self.assertIn("state_templates", door["reason"])
+
+    def test_trigger_based_entity_with_a_given_state_is_ready(self) -> None:
+        given = "{{ is_state('timer.occupancy_fence_gate_hold', 'active') }}"
+        door = self.one(
+            "binary_sensor.occupancy_fence_gate",
+            states={"binary_sensor.occupancy_fence_gate": given},
+        )
+        self.assertEqual((door["status"], door["reason"]), ("ready", None))
+        (proposal,) = door["proposals"]
+        self.assertEqual(
+            proposal["steps"][1], {"name": "Occupancy - Fence Gate", "state": given}
+        )
+        self.assertEqual(proposal["lost"], ["auto_off", "trigger"])
+        self.assertEqual(door["definition"]["auto_off"], "00:00:10")
+
+    def test_given_state_for_an_entity_with_no_trigger_is_refused(self) -> None:
+        zero = self.one(
+            "sensor.zero_reading", states={"sensor.zero_reading": "{{ 1 }}"}
+        )
+        self.assertEqual(zero["status"], "refused")
+        self.assertIn("has no trigger", zero["reason"])
+
+    def test_given_state_of_another_entity_changes_nothing(self) -> None:
+        zero = self.one("sensor.zero_reading", states={"sensor.other": "{{ 1 }}"})
+        self.assertEqual(zero["status"], "ready")
 
     def test_entity_with_no_name_in_yaml_takes_the_name_of_its_registry_entry(
         self,

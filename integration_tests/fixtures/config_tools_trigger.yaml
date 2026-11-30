@@ -1,0 +1,19 @@
+# The YAML entity with a trigger that an integration test converts to three parts.
+#
+# The test puts this file on the test instance as the package config_tools_trigger,
+# and removes it before the conversion. So this file is on the test instance only
+# while that test runs.
+#
+# The binary sensor turns on when its source turns on, and it turns off after 3 seconds
+# or when its source leaves on. The source is an entity ID with no integration: the test
+# writes its state.
+
+template:
+  - triggers:
+      - trigger: state
+        entity_id: binary_sensor.config_tools_trigger_source
+    binary_sensor:
+      - name: Config Tools Trigger Held
+        unique_id: config_tools_trigger_held
+        auto_off: "00:00:03"
+        state: "{{ is_state('binary_sensor.config_tools_trigger_source', 'on') }}"

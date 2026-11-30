@@ -149,11 +149,13 @@ def plan_batch(
     found: Sequence[dict[str, Any]],
     registry: Sequence[Mapping[str, Any]],
     accept: Mapping[str, Sequence[str]] | None = None,
+    states: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Return one item for each entity ID of the batch.
 
     `accept` names, for an entity ID, each loss that the caller accepts for it, such as
-    `icon template`. A fault of the batch itself is a `Refusal`.
+    `icon template`. `states` gives, for the entity ID of an entity with a trigger, the
+    state template of its helper. A fault of the batch itself is a `Refusal`.
     """
     if not entity_ids or len(entity_ids) > MAX_BATCH:
         raise mapping.Refusal(
@@ -182,10 +184,18 @@ def plan_batch(
             kind, platform = found_item["kind"], found_item["platform"]
             definition = found_item["definition"]
             name = registry_name(entry)
-            if kind == "template" and found_item.get("trigger_based"):
+            state = (states or {}).get(entity_id)
+            triggered = bool(found_item.get("trigger_based"))
+            if kind == "template" and triggered and state is None:
                 raise mapping.Refusal(
                     "the entity is trigger-based. It needs a storing helper and an "
-                    "automation first, and the converter does not make them"
+                    "automation first, and the converter does not make them. Then "
+                    "give the state template of its helper in state_templates"
+                )
+            if state is not None and not (kind == "template" and triggered):
+                raise mapping.Refusal(
+                    "the entity has no trigger, so its helper takes the state of its "
+                    "YAML definition. Take it out of state_templates"
                 )
             if kind == "template":
                 item["proposals"] = [
@@ -194,6 +204,7 @@ def plan_batch(
                         definition,
                         fallback_name=name,
                         accept=tuple((accept or {}).get(entity_id, ())),
+                        state=state,
                     )
                 ]
             elif kind == "history_stats":

@@ -84,7 +84,11 @@ class FrameTest(unittest.TestCase):
 
         self.assertEqual(
             kinds(converter_tools.PlanConversionTool),
-            {"entity_ids": "Required", "accept_losses": "Optional"},
+            {
+                "entity_ids": "Required",
+                "accept_losses": "Optional",
+                "state_templates": "Optional",
+            },
         )
         self.assertEqual(
             kinds(converter_tools.ProveConversionTool),
@@ -130,6 +134,25 @@ class PlanTest(ToolsCase):
         )
         self.assertEqual(accepted.data["entities"][0]["status"], "ready")
         self.assertEqual(accepted.data["entities"][0]["lost"], ["icon template"])
+
+    def test_state_template_of_an_entity_with_a_trigger_reaches_the_dry_run(
+        self,
+    ) -> None:
+        self.api.found[0]["trigger_based"] = True
+        refused = self.run_call(converter_tools.PlanConversionTool, entity_ids=[ZERO])
+        row = refused.data["entities"][0]
+        self.assertEqual(row["status"], "refused")
+        self.assertIn("state_templates", row["reason"])
+        given = "{{ states('input_number.zero_stored') }}"
+        ready = self.run_call(
+            converter_tools.PlanConversionTool,
+            entity_ids=[ZERO],
+            state_templates={ZERO: given},
+        )
+        row = ready.data["entities"][0]
+        self.assertEqual((row["status"], row["lost"]), ("ready", ["trigger"]))
+        checked = [entry for entry in self.api.log if entry[0] == "check"][-1]
+        self.assertEqual(checked[2][1]["state"], given)
 
     def test_batch_that_is_too_large_is_an_error_of_the_tool(self) -> None:
         many = [f"sensor.x{number}" for number in range(11)]

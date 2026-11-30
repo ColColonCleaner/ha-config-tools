@@ -236,6 +236,55 @@ class TemplateTest(MappingCase):
         accepted = mapping.template_entity("sensor", idle, accept=("attributes",))
         self.assertEqual(accepted["lost"], ["attributes"])
 
+    def test_given_state_takes_the_place_of_the_state_and_of_auto_off(self) -> None:
+        held = {
+            "name": "Occupancy - Fence Gate",
+            "unique_id": "occupancy_fence_gate",
+            "auto_off": "00:00:10",
+            "state": "{{ is_state('binary_sensor.door_contact', 'on') }}",
+        }
+        self.assert_refused("auto_off", mapping.template_entity, "binary_sensor", held)
+        given = "{{ is_state('timer.occupancy_fence_gate_hold', 'active') }}"
+        proposal = mapping.template_entity("binary_sensor", held, state=given)
+        self.assertEqual(
+            proposal["steps"],
+            [
+                {"next_step_id": "binary_sensor"},
+                {"name": "Occupancy - Fence Gate", "state": given},
+            ],
+        )
+        self.assertEqual(proposal["lost"], ["auto_off", "trigger"])
+        self.assertEqual(held["auto_off"], "00:00:10")
+
+    def test_given_state_of_a_sensor_keeps_its_unit_and_its_classes(self) -> None:
+        moved = {
+            "name": "Door Last Move",
+            "state": "{{ now() }}",
+            "device_class": "timestamp",
+        }
+        given = "{{ states('input_datetime.door_last_move_stored') }}"
+        proposal = mapping.template_entity("sensor", moved, state=given)
+        self.assertEqual(
+            proposal["steps"][1],
+            {
+                "name": "Door Last Move",
+                "state": given,
+                "device_class": "timestamp",
+            },
+        )
+        self.assertEqual(proposal["lost"], ["trigger"])
+
+    def test_given_state_that_is_no_template_is_refused(self) -> None:
+        moved = {"name": "Door Last Move", "state": "{{ now() }}"}
+        for given in ("", "input_datetime.door_last_move_stored"):
+            self.assert_refused(
+                "holds no template",
+                mapping.template_entity,
+                "sensor",
+                moved,
+                state=given,
+            )
+
     def test_entity_with_no_name_takes_the_fallback_name(self) -> None:
         bland = {"default_entity_id": "sensor.bland", "state": "{{ 1 }}"}
         self.assert_refused("no name", mapping.template_entity, "sensor", bland)

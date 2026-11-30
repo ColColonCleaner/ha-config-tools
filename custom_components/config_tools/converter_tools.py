@@ -129,7 +129,10 @@ class PlanConversionTool(llm.Tool):
         "a file of its own. It returns a batch code, and for each entity the helpers "
         "to make, or the reason why the converter refuses it. A YAML option with no "
         "field in the form, such as an icon template, refuses the entity until the "
-        "call accepts that loss for it."
+        "call accepts that loss for it. A template entity with a trigger has no "
+        "helper form. To convert one, first make a helper that stores its value and "
+        "an automation with its trigger that writes the value there. Then give the "
+        "state template that reads the storing helper in state_templates."
     )
     integration = DOMAIN
     annotations = PLANS
@@ -146,6 +149,15 @@ class PlanConversionTool(llm.Tool):
                     "icon template, attributes and picture."
                 ),
             ): dict,
+            probatio.Optional(
+                "state_templates",
+                description=(
+                    "For each template entity with a trigger: an object with its "
+                    "entity ID as the key and the state template of its helper as the "
+                    "value, such as {{ is_state('timer.door_hold', 'active') }}. The "
+                    "template reads the helper that stores the value of the trigger."
+                ),
+            ): dict,
         }
     )
 
@@ -157,7 +169,10 @@ class PlanConversionTool(llm.Tool):
         entity_ids: list[str] = arguments["entity_ids"]
         try:
             document = await engine.dry_run(
-                converter_api(hass), entity_ids, arguments.get("accept_losses")
+                converter_api(hass),
+                entity_ids,
+                arguments.get("accept_losses"),
+                arguments.get("state_templates"),
             )
         except _ERRORS as error:
             return _refused(error)

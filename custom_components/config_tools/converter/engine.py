@@ -158,14 +158,15 @@ async def dry_run(
     api: Api,
     entity_ids: Sequence[str],
     accept: Mapping[str, Sequence[str]] | None = None,
+    states: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Plan the batch, check each form with no entry made, and keep the proposal.
 
     A later stage of a filter cascade does not exist yet, so its check reads the source
-    of the chain.
+    of the chain. `accept` and `states` are the inputs of `plan.plan_batch`.
     """
     found = await api.load_entities()
-    items = plan.plan_batch(entity_ids, found, api.registry_entries(), accept)
+    items = plan.plan_batch(entity_ids, found, api.registry_entries(), accept, states)
     for item in items:
         entity_id = item["entity_id"]
         item["state"] = api.state(entity_id)

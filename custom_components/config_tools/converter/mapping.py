@@ -194,11 +194,17 @@ def template_entity(
     *,
     fallback_name: str | None = None,
     accept: Sequence[str] = (),
+    state: str | None = None,
 ) -> dict[str, Any]:
-    """Return the proposal for a state-based template entity.
+    """Return the proposal for a template entity.
 
     `accept` names each loss that the caller accepted: `icon template`, `attributes` or
     `picture`.
+
+    `state` is for an entity with a trigger, whose helper form has no trigger. It is
+    the state template of the helper, which reads the helper that stores the value of
+    the trigger. It takes the place of the state of the YAML entity, and of the
+    `auto_off` of a binary sensor. The proposal names both as lost.
     """
     if platform not in _TEMPLATE_FORMS:
         raise Refusal(
@@ -211,6 +217,17 @@ def template_entity(
     lost: list[str] = []
     registry: dict[str, Any] = {}
     notes: list[str] = []
+    if state is not None:
+        if not is_template(state):
+            raise Refusal(
+                "the state for an entity with a trigger holds no template, and the "
+                "helper needs one that reads its storing helper"
+            )
+        lost = [key for key in ("auto_off",) if key in definition] + ["trigger"]
+        definition = {
+            **{key: value for key, value in definition.items() if key != "auto_off"},
+            "state": state,
+        }
     for key, value in definition.items():
         if key in _NOT_A_FIELD:
             continue
@@ -245,7 +262,9 @@ def template_entity(
         raise Refusal(
             "the cover form takes open_cover and close_cover together, or neither"
         )
-    refused = [loss for loss in lost if loss not in accept]
+    # A given state is the caller's word for the loss of the trigger and of auto_off.
+    given = ("auto_off", "trigger") if state is not None else ()
+    refused = [loss for loss in lost if loss not in (*accept, *given)]
     if refused:
         raise Refusal(
             f"the form has no field for: {', '.join(refused)}. Accept the loss, or "

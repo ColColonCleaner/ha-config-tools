@@ -75,6 +75,7 @@ A YAML entity is an entity that a YAML file of the configuration defines, so the
 The converter handles these YAML entities:
 
 - A template sensor, binary sensor, lock or cover with no trigger.
+- A template entity with a trigger, as three parts, which a later paragraph describes.
 - A `history_stats` sensor and a `statistics` sensor.
 - A `filter` sensor. A filter helper holds one filter, so a sensor with several filters becomes a chain of filter helpers, one for each filter.
 
@@ -85,7 +86,9 @@ A conversion is these steps:
 3. **The YAML.** Take each YAML definition of the batch out of its YAML file, and reload its YAML domain under **Settings → Tools → YAML**. The converter never writes a YAML file, never reloads and never restarts.
 4. **The conversion.** Call `config_tools__convert_entities` with the same entity IDs and the batch code. For each entity, the tool writes a record, removes the old registry entry, makes the helper, gives it the old entity ID and the old settings, and checks its state.
 
-The converter refuses an entity when its helper form cannot hold the YAML definition, and the plan gives the reason. A YAML option with no field in the form refuses the entity, such as an icon template, attributes or a picture. To convert the entity without that option, name the loss for its entity ID in `accept_losses` of the plan. A template entity with a trigger has no helper form, so the converter refuses it.
+The converter refuses an entity when its helper form cannot hold the YAML definition, and the plan gives the reason. A YAML option with no field in the form refuses the entity, such as an icon template, attributes or a picture. To convert the entity without that option, name the loss for its entity ID in `accept_losses` of the plan.
+
+A template entity with a trigger has no helper form, so it becomes three parts. First make a helper that stores its value, with `config_tools__save_helper`, and an automation with its trigger that writes the value there, with `config_tools__save_automation`. Then give the plan the state template that reads the storing helper, in `state_templates` for the entity ID. The converter makes the template helper with that state, and the plan names the trigger as lost. For a binary sensor with `auto_off`, a timer is the storing helper: the automation starts it when the source turns on and cancels it at each other change, and the state template is `{{ is_state('timer.<its ID>', 'active') }}`.
 
 A conversion stops at the first check that fails, and it undoes nothing. Its error names the entity and the step. A second call with the same batch code continues from the records. The converter keeps its files in the folder `config_tools/converter` of the configuration folder: the plan of each batch, and under `records` one record for each entity, with its YAML definition, its registry entry and its state before the conversion.
 
