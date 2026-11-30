@@ -71,6 +71,45 @@ def find_yaml(
     return matches[0] if len(matches) == 1 else None
 
 
+def listing(
+    found: Sequence[Mapping[str, Any]], registry: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Return each YAML entity that the loader found, as a caller reads it.
+
+    A row has the entity ID of the registry entry with the unique ID of the entity, or
+    the `default_entity_id` of a definition with no registry entry. It has no part of
+    the definition.
+    """
+    by_unique = {
+        (entry.get("platform"), entry.get("unique_id")): entry for entry in registry
+    }
+    rows: list[dict[str, Any]] = []
+    for item in found:
+        definition = item["definition"]
+        # A template entity of the old form `platform: template` is an entity of the
+        # integration template too.
+        platform = REGISTRY_PLATFORM.get(item["kind"], "template")
+        entry = (
+            by_unique.get((platform, item["unique_id"]))
+            if item["unique_id"] is not None
+            else None
+        )
+        rows.append(
+            {
+                "entity_id": entry["entity_id"]
+                if entry
+                else definition.get("default_entity_id"),
+                "kind": item["kind"],
+                "platform": item["platform"],
+                "name": definition.get("name") or registry_name(entry),
+                "unique_id": item["unique_id"],
+                "defined_at": f"{item['file']}:{item['line']}",
+                "has_trigger": bool(item.get("trigger_based")),
+            }
+        )
+    return rows
+
+
 def filter_sensors(
     found: Sequence[dict[str, Any]], registry: Sequence[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:

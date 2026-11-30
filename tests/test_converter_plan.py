@@ -156,6 +156,44 @@ class PlanTest(unittest.TestCase):
     ) -> None:
         self.assertEqual(self.one("sensor.zero_reading_of_mqtt")["status"], "refused")
 
+    def test_listing_holds_each_yaml_entity_with_its_entity_id_and_its_place(
+        self,
+    ) -> None:
+        rows = plan.listing(self.found, REGISTRY)
+        self.assertEqual(len(rows), len(self.found))
+        by_unique = {row["unique_id"]: row for row in rows if row["unique_id"]}
+        self.assertEqual(
+            by_unique["occupancy_fence_gate"],
+            {
+                "entity_id": "binary_sensor.occupancy_fence_gate",
+                "kind": "template",
+                "platform": "binary_sensor",
+                "name": "Occupancy - Fence Gate",
+                "unique_id": "occupancy_fence_gate",
+                "defined_at": "configuration.yaml:6",
+                "has_trigger": True,
+            },
+        )
+        zero = by_unique["zero_reading"]
+        self.assertEqual(
+            (zero["entity_id"], zero["has_trigger"], zero["defined_at"]),
+            ("sensor.zero_reading", False, "configuration.yaml:11"),
+        )
+
+    def test_listing_of_an_entity_with_no_registry_entry_has_its_default_id(
+        self,
+    ) -> None:
+        rows = plan.listing(self.found, REGISTRY)
+        bland = next(row for row in rows if row["unique_id"] is None)
+        self.assertEqual(bland["entity_id"], "sensor.bland")
+        self.assertIsNone(bland["name"])
+
+    def test_listing_takes_no_entry_of_another_platform(self) -> None:
+        registry = [entry("sensor.of_mqtt", "mqtt", "zero_reading")]
+        rows = plan.listing(self.found, registry)
+        zero = next(row for row in rows if row["unique_id"] == "zero_reading")
+        self.assertIsNone(zero["entity_id"])
+
     def test_trigger_based_entity_is_refused_with_the_reason(self) -> None:
         door = self.one("binary_sensor.occupancy_fence_gate")
         self.assertEqual((door["status"], door["proposals"]), ("refused", []))

@@ -1,4 +1,4 @@
-"""The three tools of the converter, with the engine's stand-in for Home Assistant."""
+"""The four tools of the converter, with the engine's stand-in for Home Assistant."""
 
 from __future__ import annotations
 
@@ -44,13 +44,14 @@ class ToolsCase(unittest.TestCase):
 
 
 class FrameTest(unittest.TestCase):
-    """What each of the three tools declares."""
+    """What each of the four tools declares."""
 
-    def test_three_tools_have_the_prefix_and_name_the_integration(self) -> None:
+    def test_four_tools_have_the_prefix_and_name_the_integration(self) -> None:
         tools = converter_tools.converter_tools()
         self.assertEqual(
             [tool.name for tool in tools],
             [
+                "config_tools__list_yaml_entities",
                 "config_tools__plan_conversion",
                 "config_tools__prove_conversion",
                 "config_tools__convert_entities",
@@ -60,10 +61,12 @@ class FrameTest(unittest.TestCase):
             self.assertEqual(tool.integration, const.DOMAIN, tool.name)
             self.assertTrue(tool.title and tool.description, tool.name)
 
-    def test_no_tool_says_that_it_only_reads_and_only_the_convert_destroys(
+    def test_only_the_list_says_that_it_only_reads_and_only_the_convert_destroys(
         self,
     ) -> None:
-        plan, prove, convert = converter_tools.converter_tools()
+        listing, plan, prove, convert = converter_tools.converter_tools()
+        self.assertIs(listing.annotations.read_only, True)
+        self.assertEqual(listing.parameters.schema, {})
         for tool in (plan, prove, convert):
             self.assertIs(tool.annotations.read_only, False, tool.name)
             self.assertIs(tool.annotations.open_world, False, tool.name)
@@ -101,6 +104,48 @@ class FrameTest(unittest.TestCase):
 
     def test_one_call_waits_less_than_the_60_seconds_of_an_mcp_request(self) -> None:
         self.assertLess(converter_tools.WAIT, 60)
+
+
+class ListTest(ToolsCase):
+    """The list of the YAML entities."""
+
+    def test_list_returns_each_yaml_entity_and_the_number_of_each_kind(self) -> None:
+        result = self.run_call(converter_tools.ListYamlEntitiesTool)
+        self.assertFalse(result.error, result.data)
+        rows = {row["unique_id"]: row for row in result.data["entities"]}
+        self.assertEqual(len(rows), len(self.api.found))
+        self.assertEqual(
+            rows["zero_reading"],
+            {
+                "entity_id": ZERO,
+                "kind": "template",
+                "platform": "sensor",
+                "name": "Zero Reading",
+                "unique_id": "zero_reading",
+                "defined_at": "configuration.yaml:3",
+                "has_trigger": False,
+            },
+        )
+        self.assertEqual(result.data["counts"], {"filter": 2, "template": 3})
+        self.assertEqual(result.data["with_a_trigger"], 0)
+        self.assertNotIn("{{ 0.0 }}", repr(result.data))
+
+    def test_list_makes_nothing_and_writes_no_file(self) -> None:
+        self.run_call(converter_tools.ListYamlEntitiesTool)
+        self.assertEqual(self.api.made(), [])
+        self.assertEqual(
+            sorted(path.name for path in self.api.config_dir.iterdir()),
+            ["configuration.yaml"],
+        )
+
+    def test_configuration_that_does_not_load_is_an_error_of_the_list(self) -> None:
+        async def broken() -> list[dict[str, Any]]:
+            raise engine.ApiError("the YAML configuration does not load: a fault")
+
+        self.api.load_entities = broken
+        result = self.run_call(converter_tools.ListYamlEntitiesTool)
+        self.assertTrue(result.error)
+        self.assertIn("does not load", result.data["error"])
 
 
 class PlanTest(ToolsCase):

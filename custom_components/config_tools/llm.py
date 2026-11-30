@@ -27,7 +27,7 @@ PROMPT = (
     "makes the change. Show the user the dry run before the second call. Three of the "
     "tools make a helper of the UI from an entity that a YAML file defines: "
     "config_tools__plan_conversion is their dry run, and its batch code is their "
-    "change code. config_tools__delete_config_entry deletes a helper or the setup of "
+    "change code. config_tools__list_yaml_entities lists each such entity. config_tools__delete_config_entry deletes a helper or the setup of "
     "an integration, with each entity of it. config_tools__set_exposure exposes "
     "entities to an assistant, or hides them from it. config_tools__set_category "
     "sets the category of an automation, a script, a scene or a helper. "

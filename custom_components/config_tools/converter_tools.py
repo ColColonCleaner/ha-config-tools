@@ -25,7 +25,7 @@ from homeassistant.helpers.llm import LLMContext, ToolAnnotations, ToolInput, To
 from .const import DOMAIN, TOOL_PREFIX
 from .converter import engine, mapping, plan
 from .converter.api import Api
-from .tools import WRITES
+from .tools import READS, WRITES
 
 # How long one call waits for a run, in seconds. The MCP server of Home Assistant ends a
 # request after 60 seconds.
@@ -276,6 +276,50 @@ class ConvertEntitiesTool(llm.Tool):
         )
 
 
+class ListYamlEntitiesTool(llm.Tool):
+    """Return the YAML entities that the converter knows."""
+
+    name = f"{TOOL_PREFIX}list_yaml_entities"
+    title = "List the YAML entities"
+    description = (
+        "Returns each entity that a YAML file of the configuration defines and that "
+        "the converter knows: a template entity, and a history_stats, a statistics "
+        "and a filter sensor. The UI cannot edit such an entity. Each row has the "
+        "entity ID, the kind, the name, the file and the line of the definition, and "
+        "whether the entity has a trigger. The result also has the number of entities "
+        "of each kind. The tool reads the YAML files with their include tags, and it "
+        "never opens secrets.yaml. It returns no part of a definition."
+    )
+    integration = DOMAIN
+    annotations = READS
+    parameters = probatio.Schema({})
+
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Read the YAML configuration, and return its entities or the reason for none."""
+        api = converter_api(hass)
+        try:
+            found = await api.load_entities()
+        except _ERRORS as error:
+            return _refused(error)
+        rows = plan.listing(found, api.registry_entries())
+        counts: dict[str, int] = {}
+        for row in rows:
+            counts[row["kind"]] = counts.get(row["kind"], 0) + 1
+        listed: dict[str, Any] = {
+            "entities": rows,
+            "counts": dict(sorted(counts.items())),
+            "with_a_trigger": sum(1 for row in rows if row["has_trigger"]),
+        }
+        return ToolResult(data=listed)
+
+
 def converter_tools() -> list[llm.Tool]:
     """Return one instance of each tool of the converter."""
-    return [PlanConversionTool(), ProveConversionTool(), ConvertEntitiesTool()]
+    return [
+        ListYamlEntitiesTool(),
+        PlanConversionTool(),
+        ProveConversionTool(),
+        ConvertEntitiesTool(),
+    ]

@@ -16,6 +16,7 @@ import unittest
 
 from client import Instance, ToolReply, from_environment
 
+LIST = "config_tools__list_yaml_entities"
 PLAN = "config_tools__plan_conversion"
 PROVE = "config_tools__prove_conversion"
 CONVERT = "config_tools__convert_entities"
@@ -109,6 +110,7 @@ class ConverterTest(ConverterCase):
             tools[PLAN]["inputSchema"]["properties"]["entity_ids"]["type"], "array"
         )
         self.assertNotIn(PLAN, self.instance.tools("/api/mcp/assist"))
+        self.assertIs(tools[LIST]["annotations"]["readOnlyHint"], True)
 
     def test_plan_refuses_an_entity_of_a_config_entry_with_the_reason(self) -> None:
         of_an_entry = next(
@@ -204,6 +206,33 @@ class FixtureTest(ConverterCase):
                     self.assertIn(REASONS[entity_id], row["reason"])
         self.assertIn("volume_flow_rate", " ".join(rows[FLOW]["notes"]))
         self.assertEqual(self.helpers(), before)
+
+    def test_list_holds_each_entity_of_the_fixture_with_its_place(self) -> None:
+        reply = self.instance.call_tool(LIST, {})
+        self.assertFalse(reply.error, reply.data)
+        rows = {row["entity_id"]: row for row in reply.data["entities"]}
+        lines = FIXTURE_FILE.read_text(encoding="utf-8").splitlines()
+        for entity_id in HELPERS:
+            with self.subTest(entity_id=entity_id):
+                file, _colon, number = rows[entity_id]["defined_at"].rpartition(":")
+                self.assertEqual(file, FIXTURE_PACKAGE)
+                start = int(number) - 1
+                unique_id = "unique_id: " + entity_id.split(".")[1]
+                self.assertIn(
+                    unique_id, [line.strip() for line in lines[start : start + 3]]
+                )
+        self.assertIs(rows[TRIGGERED]["has_trigger"], True)
+        self.assertIs(rows[CONSTANT]["has_trigger"], False)
+        self.assertEqual(
+            (rows[FILTERED]["kind"], rows[HISTORY]["kind"], rows[STATISTICS]["kind"]),
+            ("filter", "history_stats", "statistics"),
+        )
+        counts = reply.data["counts"]
+        self.assertEqual(sum(counts.values()), len(reply.data["entities"]))
+        self.assertGreaterEqual(counts["template"], 7)
+        self.assertGreaterEqual(reply.data["with_a_trigger"], 1)
+        # No row holds a part of a definition, such as a state template.
+        self.assertNotIn("{{", repr(reply.data))
 
     def test_plan_names_the_file_and_the_line_of_each_definition(self) -> None:
         lines = FIXTURE_FILE.read_text(encoding="utf-8").splitlines()
