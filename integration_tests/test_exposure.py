@@ -111,6 +111,21 @@ class ExposureTest(unittest.TestCase):
         self.assertTrue(reply.error)
         self.assertIn("no assistant", reply.data["error"])
 
+    def test_value_that_is_no_boolean_is_refused_and_changes_nothing(self) -> None:
+        # Each call is a dry run. Home Assistant stores an exposure value as it gets
+        # it, so the text "false" would read as true.
+        values: list[Any] = ["false", "true", 0, 1]
+        for value in values:
+            with self.subTest(value=value):
+                reply = self.instance.call_tool(
+                    TOOL,
+                    {"assistant": ASSIST, "entity_ids": [ENTITY], "expose": value},
+                )
+                self.assertTrue(reply.error, reply.data)
+                self.assertIsNone(reply.protocol_error)
+                self.assertIn("expose", reply.data["error"])
+                self.assertFalse(self.exposed())
+
 
 if __name__ == "__main__":
     unittest.main()

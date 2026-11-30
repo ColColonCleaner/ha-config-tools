@@ -116,6 +116,18 @@ class DryRunTest(ExposureCase):
         self.assertTrue(result.error)
         self.assertIn("two times", result.data["error"])
 
+    def test_value_that_is_no_boolean_is_refused_and_changes_nothing(self) -> None:
+        # Home Assistant stores the value as it gets it and returns it as stored, so
+        # the text "false" would read as true.
+        for value in ("false", "true", 0, 1, None):
+            with self.subTest(value=value):
+                result = self.call(assistant=ASSIST, entity_ids=[SWITCH], expose=value)
+                self.assertTrue(result.error, result.data)
+                self.assertIn("expose", result.data["error"])
+                self.assertIn(repr(value), result.data["error"])
+                self.assertEqual(self.exposed(), [LIGHT])
+                self.assertEqual(self.record_files(), [])
+
 
 class ApplyTest(ExposureCase):
     """A call with a change code."""

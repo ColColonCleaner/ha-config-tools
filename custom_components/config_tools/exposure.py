@@ -77,6 +77,12 @@ def plan(
     hass: HomeAssistant, assistant: str, entity_ids: list[str], expose: bool
 ) -> ExposureChange:
     """Return what the call would change, and change nothing."""
+    if not isinstance(expose, bool):
+        # Home Assistant stores the value as it gets it and returns it as stored, so
+        # the text "false" would read as true.
+        raise WriteRefused(
+            f"The value of expose is true or false, and this call has {expose!r}."
+        )
     if assistant not in KNOWN_ASSISTANTS:
         raise WriteRefused(
             f"Home Assistant has no assistant {assistant!r}. The assistants are "
