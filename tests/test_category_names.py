@@ -56,5 +56,13 @@ class FindCategoryTest(unittest.TestCase):
             self.assertIsNone(category_names.find_category(self.CATEGORIES, name))
 
 
+class StoredNameTest(unittest.TestCase):
+    """A stored name with spaces at its ends matches the name without them (L17)."""
+
+    def test_stored_name_with_a_trailing_space_is_found(self) -> None:
+        stored = [{"category_id": "a", "name": "Lights "}]
+        self.assertEqual(category_names.find_category(stored, "lights"), stored[0])
+
+
 if __name__ == "__main__":
     unittest.main()

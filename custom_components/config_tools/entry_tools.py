@@ -81,6 +81,7 @@ class DeleteConfigEntryTool(CheckedTool):
                 planned: dict[str, Any] = {
                     "dry_run": True,
                     "entry": removal.now,
+                    "state": removal.state,
                     "warnings": _warnings(removal.now),
                     "change_code": removal.code,
                     "next": "To delete this entry, call this tool again with the "

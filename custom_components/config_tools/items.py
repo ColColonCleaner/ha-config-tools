@@ -55,7 +55,8 @@ def change_code(value: Any) -> str:
 def find_by_id(items: Sequence[Any], key: str) -> dict[str, Any] | None:
     """Return the first item of the list whose ID is the key, or None."""
     for item in items:
-        if isinstance(item, dict) and str(item.get(ID_KEY)) == key:
+        # An item with no ID gives no text, so the key "None" does not find it.
+        if isinstance(item, dict) and ID_KEY in item and str(item[ID_KEY]) == key:
             return item
     return None
 

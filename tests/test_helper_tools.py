@@ -193,6 +193,30 @@ class SaveTest(HelperCase):
             {"kind": "input_text", "config": {"name": "My Note", "icon": "mdi:note"}},
         )
 
+    def test_create_that_home_assistant_refuses_leaves_no_record(self) -> None:
+        # Home Assistant runs some rules of a collection only in the create (M5).
+        self.texts.refuse_create = "Entity needs at least a date or a time"
+        result = self.apply(
+            helper_tools.SaveHelperTool, kind="input_text", config={"name": "Note"}
+        )
+        self.assertTrue(result.error)
+        self.assertIn("Entity needs at least a date or a time", result.data["error"])
+        self.assertEqual(self.record_files(), [])
+        self.assertEqual(self.texts.items, {})
+
+    def test_change_code_of_a_create_makes_one_helper_only(self) -> None:
+        # A repeat of the apply call with the same code must not make a second helper
+        # (M6).
+        arguments = {"kind": "input_text", "config": {"name": "Note"}}
+        dry = self.call(helper_tools.SaveHelperTool, **arguments)
+        code = dry.data["change_code"]
+        first = self.call(helper_tools.SaveHelperTool, **arguments, change_code=code)
+        self.assertFalse(first.error, first.data)
+        second = self.call(helper_tools.SaveHelperTool, **arguments, change_code=code)
+        self.assertTrue(second.error)
+        self.assertIn("The change code is not the code", second.data["error"])
+        self.assertEqual(len(self.record_files()), 1)
+
     def test_save_of_some_fields_sends_the_whole_fields(self) -> None:
         dry = self.call(
             helper_tools.SaveHelperTool,

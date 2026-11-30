@@ -91,8 +91,9 @@ def merged(now: Mapping[str, Any], changes: Mapping[str, Any]) -> dict[str, Any]
     """Return the whole fields of a helper after a change of some of them.
 
     The update command of Home Assistant takes the whole fields of a helper, and a
-    field that it does not get leaves the helper. So a change of some fields goes out
-    with each other field of now. A field with the value None leaves the helper.
+    field that it does not get goes back to its default, or leaves the helper when it
+    has none. So a change of some fields goes out with each other field of now. A field
+    with the value None is not sent.
     """
     return {
         key: value for key, value in {**now, **changes}.items() if value is not None

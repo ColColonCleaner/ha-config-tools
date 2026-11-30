@@ -127,6 +127,14 @@ class DryRunTest(ExposureCase):
                 self.assertEqual(self.exposed(), [LIGHT])
                 self.assertEqual(self.record_files(), [])
 
+    def test_entity_id_with_capital_letters_is_refused(self) -> None:
+        # The state machine finds Switch.X as switch.x, and the exposure would be
+        # stored under the text as given (M9).
+        result = self.call(assistant=ASSIST, entity_ids=[SWITCH.upper()], expose=True)
+        self.assertTrue(result.error)
+        self.assertIn("lower case", result.data["error"])
+        self.assertEqual(self.record_files(), [])
+
 
 class ApplyTest(ExposureCase):
     """A call with a change code."""

@@ -222,5 +222,14 @@ class KeyedFileTest(unittest.TestCase):
         self.assertEqual(list(item), ["id", "name", "entities", "icon"])
 
 
+class ItemWithNoIdTest(unittest.TestCase):
+    """An item with no ID is found by no key (L2)."""
+
+    def test_key_none_does_not_find_an_item_with_no_id(self) -> None:
+        listed = [{"alias": "No ID"}, {"id": "None", "alias": "Named None"}]
+        self.assertEqual(items.find_by_id(listed, "None"), listed[1])
+        self.assertIsNone(items.find_by_id(listed[:1], "None"))
+
+
 if __name__ == "__main__":
     unittest.main()

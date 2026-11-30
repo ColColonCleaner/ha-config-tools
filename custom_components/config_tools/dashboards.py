@@ -25,6 +25,7 @@ from homeassistant.components.lovelace.const import (
     ConfigNotFound,
 )
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.yaml import dump
 
 from .const import DOMAIN
@@ -138,7 +139,14 @@ async def async_list(hass: HomeAssistant) -> list[dict[str, Any]]:
         for key in ENTRY_KEYS:
             if dashboard.config and key in dashboard.config:
                 entry[key] = dashboard.config[key]
-        config = await _async_config(dashboard)
+        try:
+            config = await _async_config(dashboard)
+        except (HomeAssistantError, OSError) as error:
+            # A YAML dashboard whose file does not parse, or whose file is gone after
+            # a load, fails only its own row.
+            entry["error"] = f"Home Assistant cannot load the dashboard: {error}"
+            listed.append(entry)
+            continue
         if config is None:
             entry["generated"] = True
         else:

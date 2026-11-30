@@ -32,7 +32,13 @@ from .helper_kinds import (
     reserved_keys,
 )
 from .items import as_json, write_code
-from .records import RECORD_FOLDER, record, record_name, write_record
+from .records import (
+    RECORD_FOLDER,
+    record,
+    record_name,
+    remove_record,
+    write_record,
+)
 
 # The kind of item in a record file and in its name.
 RECORD_KIND = "helper"
@@ -188,9 +194,13 @@ async def async_plan_save(
     sends = merged(now or {}, config)
     action = "create" if helper_id is None else "update"
     new = _validated(hass, kind, action, command(kind, action, helper_id, sends))
-    code = write_code(
-        {"kind": kind, "helper_id": helper_id, "now": now}, as_json(config)
-    )
+    held: dict[str, Any] = {"kind": kind, "helper_id": helper_id, "now": now}
+    if helper_id is None:
+        # A create has no item of now, so its code holds the IDs that exist. A repeat
+        # of the same create then finds another code, and makes no second helper.
+        items = await _async_send(hass, context, command(kind, "list"))
+        held["ids"] = sorted(str(item[ID]) for item in items)
+    code = write_code(held, as_json(config))
     return HelperChange(
         kind=kind,
         helper_id=helper_id,
@@ -260,9 +270,15 @@ async def async_save(
             {"kind": kind, "config": as_json(change.sends)},
         )
         action = "create" if helper_id is None else "update"
-        item = await _async_send(
-            hass, context, command(kind, action, helper_id, change.sends)
-        )
+        try:
+            item = await _async_send(
+                hass, context, command(kind, action, helper_id, change.sends)
+            )
+        except WriteRefused:
+            # Some rules of a collection run only in the command, after the dry run.
+            # The command changed nothing, so its record goes.
+            await hass.async_add_executor_job(remove_record, record_path)
+            raise
         made_id = str(item[ID])
         items = await _async_send(hass, context, command(kind, "list"))
         held = find_helper(items, made_id)

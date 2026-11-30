@@ -95,6 +95,13 @@ def plan(
         )
     if len(set(entity_ids)) != len(entity_ids):
         raise WriteRefused("The call names an entity two times.")
+    upper = [entity_id for entity_id in entity_ids if entity_id != entity_id.lower()]
+    if upper:
+        # The state machine finds an ID in any letter case, and the exposure would be
+        # stored under the text as given.
+        raise WriteRefused(
+            f"An entity ID is lower case, and this call has {', '.join(upper)}."
+        )
     registry = er.async_get(hass)
     unknown = [
         entity_id

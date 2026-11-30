@@ -351,6 +351,9 @@ class HelperCollection:
         self.items: dict[str, dict[str, Any]] = {}
         # The command that gets no answer, for a test of the wait.
         self.silent: str | None = None
+        # The text of a refusal of each create, as a rule of the collection that only
+        # the create runs gives one, such as a date or a time for an input_datetime.
+        self.refuse_create: str | None = None
         commands = hass.data.setdefault(WEBSOCKET_KEY, {})
         for action in ("list", "create", "update", "delete"):
             commands[f"{kind}/{action}"] = (
@@ -387,6 +390,9 @@ class HelperCollection:
     def _create(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
         if not connection.user.is_admin:
             connection.send_error(message["id"], "unauthorized", "Unauthorized")
+            return
+        if self.refuse_create is not None:
+            connection.send_error(message["id"], "invalid_format", self.refuse_create)
             return
         fields = self._fields(message)
         helper_id = re.sub(r"[^a-z0-9]+", "_", str(fields["name"]).lower()).strip("_")
@@ -710,6 +716,8 @@ class ConfigEntry:
     disabled_by: Any = None
     data: dict[str, Any] = field(default_factory=dict)
     options: dict[str, Any] = field(default_factory=dict)
+    # Stand-in for ConfigEntryState: an object with `value`, or None.
+    state: Any = None
 
 
 @dataclass(slots=True)

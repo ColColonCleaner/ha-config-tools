@@ -124,6 +124,22 @@ class DryRunTest(EntryToolCase):
         )
         self.assertNotIn(SECRET, json.dumps(result.data))
 
+    def test_entry_of_the_mcp_server_is_refused(self) -> None:
+        # The session's own connection runs through this entry (L11).
+        mcp = "01JMCP00000000000000000001"
+        self.hass.entries.append(ConfigEntry(mcp, "mcp_server", "Assist"))
+        result = self.call(entry_id=mcp)
+        self.assertTrue(result.error)
+        self.assertIn("mcp_server", result.data["error"])
+        self.assertIn(mcp, self.entry_ids())
+
+    def test_dry_run_shows_the_state_of_the_entry(self) -> None:
+        # The state shows a broken entry before its removal (L11).
+        self.hass.entries[0].state = SimpleNamespace(value="setup_retry")
+        result = self.call(entry_id=FIRST)
+        self.assertEqual(result.data["state"], "setup_retry")
+        self.assertNotIn("state", result.data["entry"])
+
     def test_entry_of_this_integration_is_refused(self) -> None:
         result = self.call(entry_id=OWN)
         self.assertTrue(result.error)

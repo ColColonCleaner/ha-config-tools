@@ -53,6 +53,8 @@ def find_category(
     """
     wanted = name.strip().casefold()
     for category in categories:
-        if str(category["name"]).casefold() == wanted:
+        # A name made in the UI can keep spaces at its ends, and core's own check of a
+        # new name strips nothing, so the search strips both sides.
+        if str(category["name"]).strip().casefold() == wanted:
             return category
     return None

@@ -19,7 +19,6 @@ moment can still lose against it.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import dataclasses
 from dataclasses import dataclass
 import datetime
@@ -60,7 +59,13 @@ from .items import (
     remove_keyed,
     write_code,
 )
-from .records import RECORD_FOLDER, record, record_name, write_record
+from .records import (
+    RECORD_FOLDER,
+    record,
+    record_name,
+    remove_record,
+    write_record,
+)
 
 RELOAD = "reload"
 
@@ -208,12 +213,6 @@ def _write_if_unchanged(path: str, keyed: bool, expected: Any, content: Any) -> 
             "example by a save in the UI. Nothing changed. Make a new dry run."
         )
     _write_content(path, content)
-
-
-def _remove_record(path: str) -> None:
-    """Remove the record of a change that did not happen."""
-    with contextlib.suppress(FileNotFoundError):
-        os.remove(path)
 
 
 async def _async_content(hass: HomeAssistant, kind: Kind, strict: bool = False) -> Any:
@@ -474,7 +473,7 @@ async def _async_write(
             _write_if_unchanged, hass.config.path(kind.path), kind.keyed, read, content
         )
     except WriteRefused:
-        await hass.async_add_executor_job(_remove_record, record_path)
+        await hass.async_add_executor_job(remove_record, record_path)
         raise
 
 

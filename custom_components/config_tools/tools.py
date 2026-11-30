@@ -197,7 +197,9 @@ class GetTool(CheckedTool):
                 "entity_id": found.entity_id,
                 "config": as_json(found.config),
                 "yaml": found.yaml,
-                "change_code": change_code(found.config),
+                # A short code of the item's content, which changes with the item.
+                # No write tool takes it: each write takes the code of its dry run.
+                "content_code": change_code(found.config),
             }
         )
 
@@ -284,8 +286,9 @@ class GetAutomationTool(GetTool):
     description = (
         "Returns the configuration of one automation that the automation editor of the "
         "UI can edit: its ID, its entity ID, its configuration, the same as YAML text, "
-        "and a change code of that content. An automation of another YAML file, such "
-        "as a package, is not found."
+        "and a content code that changes when the automation changes. No write tool "
+        "takes that code. An automation of another YAML file, such as a package, is "
+        "not found."
     )
     parameters = _get_schema(AUTOMATION)
 
@@ -334,8 +337,9 @@ class GetScriptTool(GetTool):
     description = (
         "Returns the configuration of one script that the script editor of the UI can "
         "edit: its object ID, its entity ID, its configuration, the same as YAML "
-        "text, and a change code of that content. A script of another YAML file, "
-        "such as a package, is not found."
+        "text, and a content code that changes when the script changes. No write "
+        "tool takes that code. A script of another YAML file, such as a package, is "
+        "not found."
     )
     parameters = _get_schema(SCRIPT)
 
@@ -384,8 +388,8 @@ class GetSceneTool(GetTool):
     description = (
         "Returns the configuration of one scene that the scene editor of the UI can "
         "edit: its ID, its entity ID, its configuration, the same as YAML text, and a "
-        "change code of that content. A scene of another YAML file, such as a "
-        "package, is not found."
+        "content code that changes when the scene changes. No write tool takes that "
+        "code. A scene of another YAML file, such as a package, is not found."
     )
     parameters = _get_schema(SCENE)
 

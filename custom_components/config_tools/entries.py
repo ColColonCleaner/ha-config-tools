@@ -20,6 +20,9 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.loader import IntegrationNotFound, async_get_integration
 
 from .const import DOMAIN
+
+# The domain of Home Assistant's MCP server, whose entry carries the session.
+MCP_SERVER = "mcp_server"
 from .definitions import WriteRefused
 from .entry_ids import EntryNotFound, described, find_entry, recorded
 from .items import change_code, write_code
@@ -40,6 +43,9 @@ class EntryRemoval:
     kept: dict[str, Any]
     # The change code of this removal.
     code: str
+    # The state of the entry, such as loaded or setup_retry. The code does not hold
+    # it, because a state can change while the entry stays the same.
+    state: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +88,11 @@ async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
         raise WriteRefused(
             "This tool does not delete the entry of its own integration. Delete that "
             "entry in the UI."
+        )
+    if entry.domain == MCP_SERVER:
+        raise WriteRefused(
+            "This tool does not delete an entry of mcp_server, because the connection "
+            "of this session runs through it. Delete that entry in the UI."
         )
     try:
         kind: str | None = (
@@ -126,6 +137,7 @@ async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
         now=now,
         kept=recorded(plain, entities, devices),
         code=code,
+        state=getattr(entry.state, "value", None),
     )
 
 

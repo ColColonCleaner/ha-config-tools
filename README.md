@@ -8,7 +8,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 
 | Tool | What it does |
 |---|---|
-| `config_tools__get_automation` | Returns one automation that the automation editor holds. The result has its ID, its entity ID, its configuration, the same as YAML text, and a change code. It only reads. |
+| `config_tools__get_automation` | Returns one automation that the automation editor holds. The result has its ID, its entity ID, its configuration, the same as YAML text, and a content code that changes when the automation changes. No write tool takes that code. It only reads. |
 | `config_tools__save_automation` | Saves one automation in the automation editor: a new one, or one that exists, with its whole configuration. Home Assistant validates the configuration, and loads the automation after the save. |
 | `config_tools__delete_automation` | Deletes one automation that the automation editor holds, with its entity. |
 | `config_tools__get_script`, `config_tools__save_script`, `config_tools__delete_script` | The same three tools for a script that the script editor holds. A new script needs its object ID, which becomes the part of its entity ID after the dot. |
@@ -63,7 +63,7 @@ Before a change, the tool writes a record file with the item's configuration bef
 
 Nine kinds of helper have no config entry, so the tools of Home Assistant for config entries do not make them: `counter`, `input_boolean`, `input_button`, `input_datetime`, `input_number`, `input_select`, `input_text`, `schedule` and `timer`. The three helper tools are for these kinds. A helper of another kind, such as a template helper, is a config entry.
 
-`config_tools__save_helper` takes the fields of the helper's form in the UI, such as `name`, `icon`, and `min` and `max` for an `input_number`. Home Assistant validates the fields with its own rules, and the dry run returns its refusal. With no helper ID, the tool makes a new helper, and Home Assistant makes the ID from the name. For a helper that exists, give only the fields to change. A field with the value `null` leaves the helper.
+`config_tools__save_helper` takes the fields of the helper's form in the UI, such as `name`, `icon`, and `min` and `max` for an `input_number`. The dry run checks the fields with the schema of Home Assistant's command. Some rules run only in the command, such as a date or a time for an `input_datetime`, and the call then returns the refusal of Home Assistant and changes nothing. With no helper ID, the tool makes a new helper, and Home Assistant makes the ID from the name. For a helper that exists, give only the fields to change. A field with the value `null` goes back to its default, or leaves the helper when it has no default.
 
 Home Assistant has no function that gives these helpers to an integration. The UI makes them with commands of the WebSocket API, and the tools send the same commands from inside Home Assistant, with the rights of the user of the call. The developer documents of Home Assistant do not describe this use. So the integration tests make, change and delete a helper of each of the nine kinds on a real instance.
 

@@ -38,9 +38,12 @@ CONFIG_TEXT = (
     "The fields of the helper, as the helper's form of the UI has them: name and "
     "icon for each kind, and the fields of the kind, such as min, max and step for an "
     "input_number, options for an input_select, or duration for a timer. For a helper "
-    "that exists, give only the fields to change: each other field stays, and a "
-    "field with the value null leaves the helper. Home Assistant validates the "
-    "whole fields, and the dry run returns its refusal."
+    "that exists, give only the fields to change, and each other field stays. A field "
+    "with the value null goes back to its default, or leaves the helper when it has "
+    "no default. The dry run checks the fields with the schema of Home Assistant's "
+    "command. Some rules run only in the command, such as a date or a time for an "
+    "input_datetime. The call then returns the refusal of Home Assistant and changes "
+    "nothing."
 )
 
 

@@ -7,6 +7,7 @@ functions that touch a file are for the executor.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import os
@@ -57,6 +58,12 @@ def record(
         "before": as_json(before),
         "after": as_json(after),
     }
+
+
+def remove_record(path: str) -> None:
+    """Remove the record of a change that did not happen. A missing file is no error."""
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(path)
 
 
 def write_record(folder: str, name: str, content: dict[str, Any]) -> str:

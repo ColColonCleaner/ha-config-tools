@@ -95,21 +95,22 @@ class GetAutomationTest(unittest.TestCase):
                 self.assertEqual(reply.data["entity_id"], ENTITY_ID)
                 self.assertEqual(reply.data["config"], in_file)
                 self.assertIn("alias: Config Tools test get", reply.data["yaml"])
-                self.assertRegex(reply.data["change_code"], r"^[0-9a-f]{16}$")
+                self.assertRegex(reply.data["content_code"], r"^[0-9a-f]{16}$")
+                self.assertNotIn("change_code", reply.data)
 
-    def test_change_in_the_editor_gives_another_change_code(self) -> None:
+    def test_change_in_the_editor_gives_another_content_code(self) -> None:
         first = self.instance.call_tool(TOOL, {"automation": KEY}).data
         changed = {**CONFIG, "description": "A second text."}
         status, body = self.instance.request("POST", EDITOR, changed)
         self.assertEqual((status, body), (200, {"result": "ok"}))
         second = self.instance.call_tool(TOOL, {"automation": KEY}).data
-        self.assertNotEqual(second["change_code"], first["change_code"])
+        self.assertNotEqual(second["content_code"], first["content_code"])
         self.assertEqual(second["config"]["description"], "A second text.")
 
-    def test_same_content_gives_the_same_change_code(self) -> None:
+    def test_same_content_gives_the_same_content_code(self) -> None:
         first = self.instance.call_tool(TOOL, {"automation": KEY}).data
         second = self.instance.call_tool(TOOL, {"automation": ENTITY_ID}).data
-        self.assertEqual(second["change_code"], first["change_code"])
+        self.assertEqual(second["content_code"], first["content_code"])
 
     def test_unknown_automation_is_an_error_of_the_tool(self) -> None:
         asked = "automation.config_tools_no_such_entity"

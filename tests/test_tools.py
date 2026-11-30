@@ -79,7 +79,8 @@ class GetAutomationTest(unittest.TestCase):
         tool_input = ToolInput(tool.name, {"automation": automation})
         return asyncio.run(tool.async_call(self.hass, tool_input, object()))
 
-    def test_result_holds_the_item_its_text_and_its_change_code(self) -> None:
+    def test_result_holds_the_item_its_text_and_its_content_code(self) -> None:
+        # The code of a get fits no write tool, so it has another name (L1).
         result = self.call("automation.evening_lights")
         self.assertFalse(result.error)
         self.assertEqual(result.data["id"], "evening")
@@ -87,8 +88,9 @@ class GetAutomationTest(unittest.TestCase):
         self.assertEqual(result.data["config"]["alias"], "Evening lights")
         self.assertIn("alias: Evening lights", result.data["yaml"])
         self.assertEqual(
-            result.data["change_code"], items.change_code(result.data["config"])
+            result.data["content_code"], items.change_code(result.data["config"])
         )
+        self.assertNotIn("change_code", result.data)
 
     def test_result_is_json(self) -> None:
         result = self.call("evening")

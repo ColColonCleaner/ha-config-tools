@@ -12,7 +12,15 @@ from typing import Any
 import unittest
 from unittest import mock
 
-from support import Context, Dashboard, Hass, Resources, ToolInput, load
+from support import (
+    Context,
+    Dashboard,
+    Hass,
+    HomeAssistantError,
+    Resources,
+    ToolInput,
+    load,
+)
 
 const = load("const")
 items = load("items")
@@ -144,6 +152,23 @@ class ListTest(DashboardCase):
                     "views": 2,
                 },
             ],
+        )
+
+    def test_broken_yaml_dashboard_gets_its_error_and_the_list_goes_on(self) -> None:
+        # Core raises the parse error of load_yaml for a YAML dashboard that does not
+        # parse (M8).
+        async def broken(force: bool) -> Any:
+            raise HomeAssistantError("mapping values are not allowed here")
+
+        self.file.async_load = broken  # type: ignore[method-assign]
+        result = self.call(dashboard_tools.ListDashboardsTool)
+        self.assertFalse(result.error, result.data)
+        rows = {row["dashboard"]: row for row in result.data["dashboards"]}
+        self.assertEqual(rows["house-plan"]["views"], 2)
+        self.assertEqual(
+            rows["from-file"]["error"],
+            "Home Assistant cannot load the dashboard: "
+            "mapping values are not allowed here",
         )
 
     def test_dashboard_with_the_url_path_lovelace_stands_for_the_default(self) -> None:
