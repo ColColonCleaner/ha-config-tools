@@ -4,7 +4,7 @@
 
 ## 0.1.0
 
-The first version has eighteen tools. Nine are for the automations, the scripts and the scenes that the editors of the UI hold. Four are for the dashboards. Three are the converter, which makes a helper of the UI from a YAML entity. One deletes a config entry, and one sets the exposure of entities to an assistant.
+The first version has nineteen tools. Nine are for the automations, the scripts and the scenes that the editors of the UI hold. Four are for the dashboards. Three are the converter, which makes a helper of the UI from a YAML entity. One deletes a config entry. One sets the exposure of entities to an assistant, and one sets the category of an item.
 
 - **The frame of the integration.** One config entry with no option, and the file `llm.py`, from which Home Assistant takes the tools for the tool set **Home Assistant**. The integration offers no tool to another tool set, and no tool while its entry is not loaded.
 - **The tool `config_tools__get_automation`.** It takes the entity ID or the ID of one automation that the automation editor holds. It returns the configuration, the same as YAML text, and a change code of that content. It only reads.
@@ -19,6 +19,7 @@ The first version has eighteen tools. Nine are for the automations, the scripts 
 - **A proof and a conversion run inside Home Assistant.** A call waits 45 seconds for the run. A second call with the same arguments waits for the result of a longer run. Both stop on a Home Assistant version other than 2026.11.3. The tests of the converter ran against that version.
 - **The tool `config_tools__delete_config_entry`.** It deletes one config entry: a helper, or one setup of an integration, with each entity of it. A call with no change code is a dry run, and the second call with the code deletes. The record keeps the options of the entry, and no setup data of an integration. The tool takes the entry ID, or its short form, such as `template:X001`.
 - **The tool `config_tools__set_exposure`.** It exposes 1 to 100 entities to one assistant, or hides them from it: Assist, or an assistant of Home Assistant Cloud. Its dry run returns whether each entity is exposed now, and the second call with the change code makes the change.
+- **The tool `config_tools__set_category`.** It sets the category of one automation, script, scene or helper, by the name of the category. It makes a category of a new name, and the empty name takes the item out of its category. It works with a dry run and a change code.
 - **A record file for each change,** in `config_tools/records` of the configuration folder, with the item's configuration before and after. The tool writes it before the change.
 - **The repository's validation,** with one command: the unit tests against stand-ins, ruff, two type checks of mypy, hassfest in a container, and the integration tests.
 - **The release of a version by its tag:** the workflow `Release` and `scripts/release_notes.py`, which checks the tag against the manifest and the changelog, and makes the release on GitHub with the changelog entry as its notes.

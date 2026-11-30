@@ -22,6 +22,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__convert_entities` | Makes the helpers of a plan, each with the entity ID and the settings of its YAML entity. |
 | `config_tools__delete_config_entry` | Deletes one config entry: a helper, or one setup of an integration, with each entity of it. |
 | `config_tools__set_exposure` | Exposes entities to one assistant, or hides them from it. Its dry run reads the exposure of each entity. |
+| `config_tools__set_category` | Sets the category of one automation, script, scene or helper, and makes a category of a new name. |
 
 The tools for automations, scripts and scenes find only an item that an editor of the UI holds. An item in another YAML file, such as a package, is not in the editor's file.
 
@@ -51,6 +52,8 @@ Before a change, the tool writes a record file with the item's configuration bef
 `config_tools__delete_config_entry` works in the same two calls. Its dry run returns the entry with its entities and its devices, and no value of its configuration. Its record keeps the options of the entry. For a helper, the options hold all of its settings, so the record lets you make the helper again. The record keeps no setup data of an integration, such as a login. Only a new setup makes such an entry again, and the dry run says so. You name an entry by its entry ID or by its short form, such as `template:X001`. The tools of Home Assistant return the short form from version 2026.12 on.
 
 `config_tools__set_exposure` also works in two calls, for 1 to 100 entities and one assistant. The assistant is `conversation` for Assist, or `cloud.alexa` or `cloud.google_assistant` for Home Assistant Cloud. Its record keeps the exposure of each entity from before the change.
+
+`config_tools__set_category` takes the entity ID of the item and the name of the category. The UI shows a category on four pages, and each page has its own categories: automations, scripts, scenes and helpers. The tool takes the page from the entity's domain, and you can name it as the `scope`. The empty name takes the item out of its category. The tool deletes no category.
 
 An editor of the UI can save the same item at the same moment. The tool reads the file again directly before its write. It cannot take the editor's lock, so one of two saves in the same moment can be lost.
 

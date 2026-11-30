@@ -196,7 +196,7 @@ class ToolTest(unittest.TestCase):
     """What the tool says of itself."""
 
     def test_tool_needs_the_assistant_the_entities_and_the_value(self) -> None:
-        (tool,) = setting_tools.setting_tools()
+        tool = setting_tools.setting_tools()[0]
         self.assertEqual(tool.name, "config_tools__set_exposure")
         self.assertIs(tool.annotations.read_only, False)
         keys = {marker.key: type(marker).__name__ for marker in tool.parameters.schema}

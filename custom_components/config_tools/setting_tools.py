@@ -1,7 +1,8 @@
 """The tools for the settings of an entity that the tool set of Home Assistant leaves out.
 
-One tool sets the exposure of entities to an assistant. The module exposure holds what
-it does.
+One tool sets the exposure of entities to an assistant, and the module exposure holds
+what it does. One tool sets the category of an automation, a script, a scene or a
+helper, and the module categories holds what it does.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.helpers.llm import LLMContext, ToolInput, ToolResult
 
+from . import categories
+from .category_names import SCOPES
 from .const import DOMAIN, TOOL_PREFIX
 from .definitions import WriteRefused
 from .exposure import MAX_ENTITIES, async_apply, plan
@@ -123,6 +126,101 @@ class SetExposureTool(llm.Tool):
         return ToolResult(data=done, error=bool(differ))
 
 
+CATEGORY_ENTITY_TEXT = (
+    "The entity ID of the automation, the script, the scene or the helper, such as "
+    "automation.morning_lights."
+)
+CATEGORY_TEXT = (
+    "The name of the category, as the UI shows it. The tool makes a category of a "
+    "name that the scope does not hold yet. The empty text takes the entity out of "
+    "its category."
+)
+SCOPE_TEXT = (
+    f"The page of the UI that shows the category: one of {', '.join(SCOPES)}. With "
+    "no scope, an automation, a script and a scene get the scope of their domain, "
+    "and each other entity gets helpers."
+)
+
+
+class SetCategoryTool(llm.Tool):
+    """Set the category of an automation, a script, a scene or a helper."""
+
+    name = f"{TOOL_PREFIX}set_category"
+    title = "Set the category of an item"
+    description = (
+        "Sets the category of one automation, script, scene or helper, which the UI "
+        "shows on the page of those items. A call with no change code is a dry run: "
+        "it changes nothing, and returns the category now, the category after, "
+        "whether the call makes a new category, and a change code. To make the "
+        "change, call again with the same values and that change code. The call is "
+        "refused when the category of the entity changed after the dry run. A record "
+        "file keeps the category from before the change. The tool deletes no "
+        "category."
+    )
+    integration = DOMAIN
+    annotations = WRITES
+    parameters = probatio.Schema(
+        {
+            probatio.Required("entity_id", description=CATEGORY_ENTITY_TEXT): str,
+            probatio.Required("category", description=CATEGORY_TEXT): str,
+            probatio.Optional("scope", description=SCOPE_TEXT): str,
+            probatio.Optional("change_code", description=CHANGE_CODE_TEXT): str,
+        }
+    )
+
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Plan the change, and make it when the call holds the plan's change code."""
+        arguments = tool_input.tool_args
+        entity_id: str = arguments["entity_id"]
+        name: str = arguments["category"]
+        scope: str | None = arguments.get("scope")
+        code: str | None = arguments.get("change_code")
+        try:
+            if code is None:
+                change = categories.plan(hass, entity_id, name, scope)
+                planned: dict[str, Any] = {
+                    "dry_run": True,
+                    "entity_id": entity_id,
+                    "scope": change.scope,
+                    "category_now": change.now,
+                    "category_after": change.new,
+                    "changes": change.now != change.new,
+                    "makes_category": change.makes_category,
+                    "change_code": change.code,
+                    "next": "To make this change, call this tool again with the "
+                    f"same values and change_code {change.code!r}.",
+                }
+                return ToolResult(data=planned)
+            applied = await categories.async_apply(
+                hass,
+                entity_id,
+                name,
+                scope,
+                code,
+                tool=self.name,
+                context=llm_context.context,
+            )
+        except (WriteRefused, RecordError) as error:
+            return _refused(error)
+        done: dict[str, Any] = {
+            "done": applied.as_asked,
+            "entity_id": entity_id,
+            "scope": applied.scope,
+            "category_before": applied.before,
+            "category": applied.after,
+            "made_category": applied.made_category,
+            "record": applied.record_path,
+        }
+        if not applied.as_asked:
+            done["error"] = (
+                "Home Assistant holds another category for the entity than this call "
+                "set. The record holds the category from before."
+            )
+        return ToolResult(data=done, error=not applied.as_asked)
+
+
 def setting_tools() -> list[llm.Tool]:
     """Return one instance of each tool for the settings of an entity."""
-    return [SetExposureTool()]
+    return [SetExposureTool(), SetCategoryTool()]

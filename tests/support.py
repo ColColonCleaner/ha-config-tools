@@ -9,7 +9,7 @@ for the Home Assistant object, with a configuration folder and an entity registr
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import importlib.util
 from pathlib import Path
 import re
@@ -363,6 +363,9 @@ def install_stand_ins() -> None:
     registry.async_entries_for_config_entry = lambda registry, entry_id: [
         entry for entry in registry.entries if entry.config_entry_id == entry_id
     ]
+    _module("homeassistant.helpers.category_registry").async_get = lambda hass: (
+        hass.category_registry
+    )
     devices = _module("homeassistant.helpers.device_registry")
     devices.async_get = lambda hass: hass.device_registry
     devices.async_entries_for_config_entry = lambda registry, entry_id: [
@@ -408,6 +411,43 @@ class RegistryEntry:
     config_entry_id: str | None = None
     name: str | None = None
     original_name: str | None = None
+    # The ID of the entity's category, for each scope.
+    categories: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Category:
+    """Stand-in for an entry of the category registry."""
+
+    category_id: str
+    name: str
+    icon: str | None = None
+
+
+class CategoryRegistry:
+    """Stand-in for the category registry: one set of categories for each scope."""
+
+    def __init__(self) -> None:
+        self.categories: dict[str, dict[str, Category]] = {}
+
+    def async_list_categories(self, *, scope: str) -> list[Category]:
+        return list(self.categories.get(scope, {}).values())
+
+    def async_get_category(self, *, scope: str, category_id: str) -> Category | None:
+        return self.categories.get(scope, {}).get(category_id)
+
+    def async_create(
+        self, *, name: str, scope: str, icon: str | None = None
+    ) -> Category:
+        if any(
+            held.name.casefold() == name.casefold()
+            for held in self.async_list_categories(scope=scope)
+        ):
+            raise ValueError(f"The name '{name}' is already in use")
+        number = sum(len(held) for held in self.categories.values()) + 1
+        category = Category(f"category-{number}", name, icon)
+        self.categories.setdefault(scope, {})[category.category_id] = category
+        return category
 
 
 @dataclass(slots=True)
@@ -437,6 +477,7 @@ class EntityRegistry:
     """Stand-in for the entity registry, with the two lookups that the integration uses."""
 
     entries: list[RegistryEntry] = field(default_factory=list)
+    keeps: set[str] = field(default_factory=set)
 
     def async_get(self, entity_id: str) -> RegistryEntry | None:
         return next((e for e in self.entries if e.entity_id == entity_id), None)
@@ -455,6 +496,15 @@ class EntityRegistry:
 
     def async_remove(self, entity_id: str) -> None:
         self.entries = [e for e in self.entries if e.entity_id != entity_id]
+
+    def async_update_entity(self, entity_id: str, **changes: Any) -> None:
+        """Change values of one entry. An entity ID in `keeps` takes no change."""
+        if entity_id in self.keeps:
+            return
+        self.entries = [
+            replace(e, **changes) if e.entity_id == entity_id else e
+            for e in self.entries
+        ]
 
 
 class Hass:
@@ -490,6 +540,7 @@ class Hass:
         # Home Assistant knows. A removal takes an entry with its entities and with
         # each device that no other entry holds.
         self.entries: list[ConfigEntry] = []
+        self.category_registry = CategoryRegistry()
         self.device_registry = SimpleNamespace(devices=[])
         self.integration_types: dict[str, str] = {}
         # What a removal raises, and whether it leaves the entry in place.

@@ -191,6 +191,48 @@ class Instance:
                 f"The registry update of {entity_id} failed: {reply['error']}"
             )
 
+    def registry_entry(self, entity_id: str) -> dict[str, Any]:
+        """Return one entry of the entity registry with its settings, as the UI reads it."""
+        (reply,) = self.websocket(
+            {"type": "config/entity_registry/get", "entity_id": entity_id}
+        )
+        if not reply["success"]:
+            raise RuntimeError(
+                f"The registry entry of {entity_id} failed: {reply['error']}"
+            )
+        entry: dict[str, Any] = reply["result"]
+        return entry
+
+    def categories(self, scope: str) -> list[dict[str, Any]]:
+        """Return the categories of one scope, as a page of the UI reads them."""
+        (reply,) = self.websocket(
+            {"type": "config/category_registry/list", "scope": scope}
+        )
+        if not reply["success"]:
+            raise RuntimeError(f"The list of the categories failed: {reply['error']}")
+        listed: list[dict[str, Any]] = reply["result"]
+        return listed
+
+    def make_category(self, scope: str, name: str) -> str:
+        """Make a category, as a page of the UI does, and return its ID."""
+        (reply,) = self.websocket(
+            {"type": "config/category_registry/create", "scope": scope, "name": name}
+        )
+        if not reply["success"]:
+            raise RuntimeError(f"The category {name} was not made: {reply['error']}")
+        category_id: str = reply["result"]["category_id"]
+        return category_id
+
+    def delete_category(self, scope: str, category_id: str) -> None:
+        """Delete a category, as a page of the UI does."""
+        self.websocket(
+            {
+                "type": "config/category_registry/delete",
+                "scope": scope,
+                "category_id": category_id,
+            }
+        )
+
     def exposed_entities(self) -> dict[str, dict[str, bool]]:
         """Return each exposed entity with its assistants, as the UI reads the list."""
         (reply,) = self.websocket({"type": "homeassistant/expose_entity/list"})

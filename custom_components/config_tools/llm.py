@@ -28,7 +28,8 @@ PROMPT = (
     "config_tools__plan_conversion is their dry run, and its batch code is their "
     "change code. config_tools__delete_config_entry deletes a helper or the setup of "
     "an integration, with each entity of it. config_tools__set_exposure exposes "
-    "entities to an assistant, or hides them from it."
+    "entities to an assistant, or hides them from it. config_tools__set_category "
+    "sets the category of an automation, a script, a scene or a helper."
 )
 
 
