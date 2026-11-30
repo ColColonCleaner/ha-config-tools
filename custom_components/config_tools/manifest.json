@@ -4,7 +4,7 @@
   "after_dependencies": ["llm"],
   "codeowners": ["@ColColonCleaner"],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": ["automation"],
   "documentation": "https://github.com/ColColonCleaner/ha-config-tools",
   "integration_type": "service",
   "iot_class": "calculated",

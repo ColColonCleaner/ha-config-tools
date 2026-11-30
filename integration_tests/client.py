@@ -153,6 +153,41 @@ class Instance:
         data = json.loads(texts[0]) if texts else None
         return ToolReply(error=bool(result.get("isError")), data=data)
 
+    def automation_entity(self, key: str, present: bool = True) -> str | None:
+        """Wait until Home Assistant holds an entity for the automation, or none.
+
+        Return the entity ID of the automation with this ID, or None when no entity
+        holds it. The wait ends after 20 s with an error.
+        """
+        found: str | None = None
+        for _attempt in range(40):
+            status, states = self.request("GET", "/api/states")
+            if status != 200:
+                raise RuntimeError(f"The list of states gave {status}: {states}")
+            found = next(
+                (
+                    state["entity_id"]
+                    for state in states
+                    if state["entity_id"].startswith("automation.")
+                    and state["attributes"].get("id") == key
+                ),
+                None,
+            )
+            if (found is not None) == present:
+                return found
+            time.sleep(0.5)
+        raise RuntimeError(
+            f"After 20 s, the automation {key!r} has the entity {found!r}, and the "
+            f"test waits for {'an' if present else 'no'} entity."
+        )
+
+    def delete_automation_if_present(self, key: str) -> None:
+        """Delete a test automation through the endpoint of the UI's editor."""
+        path = f"/api/config/automation/config/{key}"
+        status, _body = self.request("GET", path)
+        if status == 200:
+            self.request("DELETE", path)
+
 
 def from_environment() -> Instance:
     """Return the test instance that the environment names.

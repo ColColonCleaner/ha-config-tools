@@ -15,8 +15,11 @@ from .const import DOMAIN
 from .tools import all_tools
 
 PROMPT = (
-    "The tools whose names start with config_tools__ read what the editors of the UI "
-    "hold, such as an automation of the automation editor."
+    "The tools whose names start with config_tools__ read and change what the editors "
+    "of the UI hold, such as an automation of the automation editor. A tool that "
+    "changes something makes a dry run first: a call with no change_code changes "
+    "nothing and returns a change code, and a second call with that code makes the "
+    "change. Show the user the dry run before the second call."
 )
 
 

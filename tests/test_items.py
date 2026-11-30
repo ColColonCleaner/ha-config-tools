@@ -79,5 +79,111 @@ class FindByIdTest(unittest.TestCase):
         self.assertEqual(found, {"id": "a", "n": 1})
 
 
+class WriteCodeTest(unittest.TestCase):
+    """The change code of one write binds the item now and the new content."""
+
+    def test_code_changes_with_the_item_now(self) -> None:
+        new = {"id": "a", "alias": "new"}
+        self.assertNotEqual(
+            items.write_code({"id": "a", "alias": "one"}, new),
+            items.write_code({"id": "a", "alias": "two"}, new),
+        )
+
+    def test_code_changes_with_the_new_content(self) -> None:
+        now = {"id": "a", "alias": "now"}
+        self.assertNotEqual(
+            items.write_code(now, {"id": "a", "alias": "one"}),
+            items.write_code(now, {"id": "a", "alias": "two"}),
+        )
+
+    def test_new_item_and_delete_have_different_codes(self) -> None:
+        item = {"id": "a"}
+        self.assertNotEqual(items.write_code(None, item), items.write_code(item, None))
+
+    def test_same_change_has_the_same_code(self) -> None:
+        self.assertEqual(
+            items.write_code({"id": "a", "x": 1}, {"id": "a", "x": 2}),
+            items.write_code({"x": 1, "id": "a"}, {"x": 2, "id": "a"}),
+        )
+
+
+class NewKeyTest(unittest.TestCase):
+    """The ID of a new item."""
+
+    def test_two_keys_differ_and_hold_only_hexadecimal_characters(self) -> None:
+        first, second = items.new_key(), items.new_key()
+        self.assertNotEqual(first, second)
+        self.assertRegex(first, r"^[0-9a-f]{32}$")
+
+
+class OrderedItemTest(unittest.TestCase):
+    """An item for a file has its keys in the order of the editor."""
+
+    def test_id_comes_first_then_the_ordered_keys_then_the_rest(self) -> None:
+        config = {
+            "mode": "single",
+            "actions": [],
+            "extra": 1,
+            "alias": "a",
+            "triggers": [],
+            "description": "d",
+        }
+        item = items.ordered_item("k", config, items.AUTOMATION_KEY_ORDER)
+        self.assertEqual(
+            list(item),
+            ["id", "alias", "description", "triggers", "actions", "mode", "extra"],
+        )
+        self.assertEqual(item["id"], "k")
+
+    def test_id_of_the_configuration_gives_way_to_the_given_id(self) -> None:
+        item = items.ordered_item("k", {"id": "other", "alias": "a"}, ("alias",))
+        self.assertEqual(item, {"id": "k", "alias": "a"})
+
+    def test_configuration_stays_as_it_was(self) -> None:
+        config = {"alias": "a", "id": "other"}
+        items.ordered_item("k", config, ("alias",))
+        self.assertEqual(config, {"alias": "a", "id": "other"})
+
+
+class PutAndRemoveTest(unittest.TestCase):
+    """An item goes into a list, and leaves it, and each other entry stays."""
+
+    def test_put_replaces_the_item_of_that_id_in_its_place(self) -> None:
+        first, last = {"id": "a"}, {"id": "c"}
+        before = [first, {"id": "b", "x": 1}, last]
+        after = items.put_item(before, "b", {"id": "b", "x": 2})
+        self.assertEqual(after, [{"id": "a"}, {"id": "b", "x": 2}, {"id": "c"}])
+        self.assertIs(after[0], first)
+        self.assertIs(after[2], last)
+        self.assertEqual(before[1], {"id": "b", "x": 1})
+
+    def test_put_appends_an_item_with_a_new_id(self) -> None:
+        after = items.put_item([{"id": "a"}], "b", {"id": "b"})
+        self.assertEqual(after, [{"id": "a"}, {"id": "b"}])
+
+    def test_put_into_an_empty_list(self) -> None:
+        self.assertEqual(items.put_item([], "a", {"id": "a"}), [{"id": "a"}])
+
+    def test_put_keeps_an_entry_that_is_no_item(self) -> None:
+        after = items.put_item(["text", {"alias": "no id"}], "a", {"id": "a"})
+        self.assertEqual(after, ["text", {"alias": "no id"}, {"id": "a"}])
+
+    def test_put_finds_a_number_as_an_id(self) -> None:
+        after = items.put_item([{"id": 17}], "17", {"id": "17", "x": 1})
+        self.assertEqual(after, [{"id": "17", "x": 1}])
+
+    def test_remove_takes_out_the_item_and_keeps_the_rest(self) -> None:
+        before = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
+        self.assertEqual(items.remove_item(before, "b"), [{"id": "a"}, {"id": "c"}])
+        self.assertEqual(len(before), 3)
+
+    def test_remove_takes_out_only_the_first_of_two_items_with_one_id(self) -> None:
+        before = [{"id": "a", "n": 1}, {"id": "a", "n": 2}]
+        self.assertEqual(items.remove_item(before, "a"), [{"id": "a", "n": 2}])
+
+    def test_remove_of_an_unknown_id_changes_nothing(self) -> None:
+        self.assertEqual(items.remove_item([{"id": "a"}], "b"), [{"id": "a"}])
+
+
 if __name__ == "__main__":
     unittest.main()

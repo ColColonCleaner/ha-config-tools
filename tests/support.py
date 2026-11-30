@@ -143,16 +143,62 @@ class ConfigFlow:
         return {"type": "create_entry", **arguments}
 
 
+class Invalid(Exception):
+    """Stand-in for probatio.Invalid."""
+
+
+class HomeAssistantError(Exception):
+    """Stand-in for homeassistant.exceptions.HomeAssistantError."""
+
+
+@dataclass(frozen=True, slots=True)
+class Context:
+    """Stand-in for homeassistant.core.Context."""
+
+    user_id: str | None = None
+
+
+# The key of a configuration that the stand-in for the validation of Home Assistant
+# refuses, with the kind of error as its value: "invalid" or "error".
+REFUSED_KEY = "refused_by_the_stand_in"
+# Each call of the stand-in for the validation, as (the ID, the configuration).
+validated: list[tuple[str, dict[str, Any]]] = []
+
+
+async def _validate_automation(hass: Any, key: str, config: dict[str, Any]) -> Any:
+    """Stand-in for automation.config.async_validate_config_item."""
+    validated.append((key, config))
+    if config.get(REFUSED_KEY) == "invalid":
+        raise Invalid(f"extra keys not allowed @ data['{REFUSED_KEY}']")
+    if config.get(REFUSED_KEY) == "error":
+        raise HomeAssistantError("the stand-in refuses this configuration")
+    return config
+
+
+def _write_atomic(path: str, text: str) -> None:
+    """Stand-in for util.file.write_utf8_file_atomic."""
+    with open(path, "w", encoding="utf-8", newline="\n") as file:
+        file.write(text)
+
+
 def install_stand_ins() -> None:
     """Put the stand-ins into sys.modules. A second call changes nothing."""
     if "homeassistant" in sys.modules:
         return
     probatio = _module("probatio")
     probatio.Schema, probatio.Required, probatio.Optional = Schema, Required, Optional
+    probatio.Invalid = Invalid
 
     core = _module("homeassistant.core")
     core.HomeAssistant = object
+    core.Context = Context
     core.callback = lambda function: function
+
+    _module("homeassistant.exceptions").HomeAssistantError = HomeAssistantError
+    _module(
+        "homeassistant.components.automation.config"
+    ).async_validate_config_item = _validate_automation
+    _module("homeassistant.util.file").write_utf8_file_atomic = _write_atomic
 
     _module("homeassistant.config").AUTOMATION_CONFIG_PATH = "automations.yaml"
 
@@ -214,24 +260,58 @@ class EntityRegistry:
                 return entry.entity_id
         return None
 
+    def async_remove(self, entity_id: str) -> None:
+        self.entries = [e for e in self.entries if e.entity_id != entity_id]
+
 
 class Hass:
     """Stand-in for the Home Assistant object.
 
     It has a configuration folder, an entity registry, the config entries that count as
-    loaded, and a record of each function that ran through the executor.
+    loaded, the states of entities, and a record of each function that ran through the
+    executor and of each action call.
+
+    An action call of `automation.reload` does what Home Assistant does for an
+    automation of the UI's file: the automation gets an entity `automation.<its ID>`
+    with the state "on", when the entity registry holds none for it.
     """
 
     def __init__(self, folder: Path, loaded_entries: int = 1) -> None:
-        self.config = SimpleNamespace(path=lambda name: str(folder / name))
+        self.config = SimpleNamespace(path=lambda *parts: str(folder.joinpath(*parts)))
         self.entity_registry = EntityRegistry()
         self.ran_in_executor: list[str] = []
+        self.data: dict[str, Any] = {}
+        self.action_calls: list[tuple[str, str, dict[str, Any], bool, Any]] = []
+        self.state_values: dict[str, str] = {}
+        self.states = SimpleNamespace(get=self._state)
+        self.services = SimpleNamespace(async_call=self._async_call)
         self.config_entries = SimpleNamespace(
             async_loaded_entries=lambda domain: (
                 [object()] * loaded_entries if domain == PACKAGE_NAME else []
             )
         )
 
+    def _state(self, entity_id: str) -> Any:
+        value = self.state_values.get(entity_id)
+        return None if value is None else SimpleNamespace(state=value)
+
+    async def _async_call(
+        self,
+        domain: str,
+        action: str,
+        data: dict[str, Any],
+        blocking: bool = False,
+        context: Any = None,
+    ) -> None:
+        self.action_calls.append((domain, action, data, blocking, context))
+        if (domain, action) == ("automation", "reload") and "id" in data:
+            key = data["id"]
+            registry = self.entity_registry
+            if registry.async_get_entity_id("automation", "automation", key) is None:
+                entity_id = f"automation.{key}"
+                registry.entries.append(RegistryEntry(entity_id, key, "automation"))
+                self.state_values[entity_id] = "on"
+
     async def async_add_executor_job(self, function: Any, *arguments: Any) -> Any:
-        self.ran_in_executor.append(function.__name__)
+        self.ran_in_executor.append(getattr(function, "__name__", repr(function)))
         return function(*arguments)

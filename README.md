@@ -8,9 +8,22 @@ Home Assistant brings its own tools in that set. This integration adds only what
 
 | Tool | What it does |
 |---|---|
-| `config_tools__get_automation` | Returns one automation of the automation editor: its ID, its entity ID, its configuration, the same as YAML text, and a change code of that content. It only reads. |
+| `config_tools__get_automation` | Returns one automation that the automation editor holds. The result has its ID, its entity ID, its configuration, the same as YAML text, and a change code. It only reads. |
+| `config_tools__save_automation` | Saves one automation in the automation editor: a new one, or one that exists, with its whole configuration. Home Assistant validates the configuration, and loads the automation after the save. |
+| `config_tools__delete_automation` | Deletes one automation that the automation editor holds, with its entity. |
 
-An automation of another YAML file, such as a package, is not in the file of the automation editor, and the tool does not find it.
+The tools find only an automation that the automation editor holds. An automation in another YAML file, such as a package, is not in the editor's file.
+
+### How a tool changes something
+
+A tool that changes something works in two calls, so that you see a change before it happens:
+
+1. **The dry run.** A call with no change code changes nothing. It returns the YAML text of the item now, the new YAML text, and a change code.
+2. **The change.** A second call with that change code makes the change. The tool refuses the call when the item changed after the dry run, or when the call names another content than the dry run.
+
+Before a change, the tool writes a record file with the item's configuration before and after, in the folder `config_tools/records` of the configuration folder. To put an item back, save the configuration that its record holds.
+
+The automation editor of the UI can save the same automation at the same moment. The tool reads the file again directly before its write. It cannot take the editor's lock, so one of two saves in the same moment can be lost.
 
 ## What it needs
 

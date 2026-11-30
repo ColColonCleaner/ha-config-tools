@@ -5,15 +5,28 @@ An item is one automation, script or scene, as the file of the UI's editor holds
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import hashlib
 import json
 from typing import Any
+import uuid
 
 # The key that holds the ID of an item in a file that is a list of items.
 ID_KEY = "id"
 # The number of hexadecimal characters of a change code.
 CHANGE_CODE_LENGTH = 16
+# The keys of an automation that come first in the file, in this order, after the ID. The
+# automation editor of the UI writes an automation in this order.
+AUTOMATION_KEY_ORDER: tuple[str, ...] = (
+    "alias",
+    "description",
+    "triggers",
+    "trigger",
+    "conditions",
+    "condition",
+    "actions",
+    "action",
+)
 
 
 def as_json(value: Any) -> Any:
@@ -43,3 +56,60 @@ def find_by_id(items: Sequence[Any], key: str) -> dict[str, Any] | None:
         if isinstance(item, dict) and str(item.get(ID_KEY)) == key:
             return item
     return None
+
+
+def write_code(now: Any, new: Any) -> str:
+    """Return the change code of one write: of the item as it is now, and as it will be.
+
+    A dry run returns this code, and the write takes it back. The write goes on only
+    when the item is still as the dry run saw it, and when the new content is the
+    content of the dry run. None stands for an item that does not exist.
+    """
+    return change_code({"now": now, "new": new})
+
+
+def new_key() -> str:
+    """Return an ID for a new item, which no file holds yet."""
+    return uuid.uuid4().hex
+
+
+def ordered_item(
+    key: str, config: Mapping[str, Any], key_order: Sequence[str]
+) -> dict[str, Any]:
+    """Return the item for a file: the ID, then the ordered keys, then each other key.
+
+    The item always gets the given ID, also when the configuration names another one.
+    """
+    item: dict[str, Any] = {ID_KEY: key}
+    for name in key_order:
+        if name in config:
+            item[name] = config[name]
+    for name, value in config.items():
+        if name != ID_KEY and name not in item:
+            item[name] = value
+    return item
+
+
+def put_item(items: Sequence[Any], key: str, item: dict[str, Any]) -> list[Any]:
+    """Return the list with the item in the place of the first item of that ID.
+
+    With no item of that ID, the new item is the last one. Each other entry stays as it
+    is, also an entry that is no item.
+    """
+    result = list(items)
+    for index, existing in enumerate(result):
+        if isinstance(existing, dict) and str(existing.get(ID_KEY)) == key:
+            result[index] = item
+            return result
+    result.append(item)
+    return result
+
+
+def remove_item(items: Sequence[Any], key: str) -> list[Any]:
+    """Return the list without the first item of that ID. Each other entry stays."""
+    result = list(items)
+    for index, existing in enumerate(result):
+        if isinstance(existing, dict) and str(existing.get(ID_KEY)) == key:
+            del result[index]
+            break
+    return result
