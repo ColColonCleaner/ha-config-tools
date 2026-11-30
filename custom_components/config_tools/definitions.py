@@ -1,0 +1,439 @@
+"""Read and change the automations, scripts and scenes that the UI of Home Assistant edits.
+
+Each of the three editors of the UI keeps its items in one file of the configuration
+folder. automations.yaml and scenes.yaml are lists of items with an ID. scripts.yaml is a
+mapping, in which the key of a script is its object ID. An item of another YAML file,
+such as a package, is not in these files, and the UI cannot edit it.
+
+A change follows what the editor's endpoint of Home Assistant does: Home Assistant
+validates the configuration, the file gets its new content in one step, and Home
+Assistant loads the items again. Before the file changes, a record of the item goes to
+the disk.
+
+The editor's endpoint holds a lock of its own, which this module cannot take. So a
+change here holds the lock of this integration for the file, reads the file under it,
+and writes only when the item is as the caller saw it. A save in the UI at the same
+moment can still lose against it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+import datetime
+import os
+from typing import Any
+
+import probatio
+
+from homeassistant.components.automation.config import (
+    async_validate_config_item as async_validate_automation,
+)
+from homeassistant.components.scene import PLATFORM_SCHEMA as SCENE_SCHEMA
+from homeassistant.components.script.config import (
+    async_validate_config_item as async_validate_script,
+)
+from homeassistant.config import (
+    AUTOMATION_CONFIG_PATH,
+    SCENE_CONFIG_PATH,
+    SCRIPT_CONFIG_PATH,
+)
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.util.file import write_utf8_file_atomic
+from homeassistant.util.yaml import dump, load_yaml
+
+from .const import DOMAIN
+from .items import (
+    AUTOMATION_KEY_ORDER,
+    SCENE_KEY_ORDER,
+    find_by_id,
+    find_by_key,
+    new_key,
+    ordered_item,
+    put_item,
+    put_keyed,
+    remove_item,
+    remove_keyed,
+    write_code,
+)
+from .records import RECORD_FOLDER, record, record_name, write_record
+
+RELOAD = "reload"
+
+
+class WriteRefused(Exception):
+    """A change that this module does not make. The message is for the caller."""
+
+
+@dataclass(frozen=True, slots=True)
+class Kind:
+    """One kind of item, with the file of its editor."""
+
+    # The domain of the kind's entities, which is also its word in a message.
+    domain: str
+    # The file of the kind's editor, in the configuration folder.
+    path: str
+    # True for a file that is a mapping by the item's key. False for a list of items
+    # with an ID.
+    keyed: bool
+    # The keys of an item that come first in a list file, after the ID.
+    key_order: tuple[str, ...]
+    # The platform of the kind's entities in the entity registry.
+    platform: str
+    # True when the action that loads the items again takes the ID of one item.
+    reload_one: bool
+
+
+AUTOMATION = Kind(
+    domain="automation",
+    path=AUTOMATION_CONFIG_PATH,
+    keyed=False,
+    key_order=AUTOMATION_KEY_ORDER,
+    platform="automation",
+    reload_one=True,
+)
+SCRIPT = Kind(
+    domain="script",
+    path=SCRIPT_CONFIG_PATH,
+    keyed=True,
+    key_order=(),
+    platform="script",
+    reload_one=False,
+)
+SCENE = Kind(
+    domain="scene",
+    path=SCENE_CONFIG_PATH,
+    keyed=False,
+    key_order=SCENE_KEY_ORDER,
+    platform="homeassistant",
+    reload_one=False,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Item:
+    """One item of a UI file."""
+
+    # The item's ID in a list file, or its key in a mapping file. It is also the unique
+    # ID of the item's entity in the entity registry.
+    key: str
+    # The entity of the item, or None while Home Assistant holds no entity for it.
+    entity_id: str | None
+    # The item as the file holds it.
+    config: dict[str, Any]
+    # The item as YAML text, as the editor of the UI shows it.
+    yaml: str
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    """One change of one item, as a dry run sees it."""
+
+    key: str
+    entity_id: str | None
+    # The item as the file holds it now, or None for an item that does not exist.
+    now: dict[str, Any] | None
+    # The item as the file will hold it, or None for a delete.
+    new: dict[str, Any] | None
+    # The change code that a write of this change takes.
+    code: str
+
+
+@dataclass(frozen=True, slots=True)
+class Applied:
+    """A change that is made."""
+
+    key: str
+    entity_id: str | None
+    # The item as the file holds it after the change, or None after a delete.
+    after: dict[str, Any] | None
+    # The state of the item's entity after the change, or None with no entity.
+    state: str | None
+    # The path of the record file that holds the item before and after the change.
+    record_path: str
+
+
+def text_of(item: dict[str, Any] | None) -> str | None:
+    """Return an item as YAML text, as the editor of the UI shows it. None stays None."""
+    return None if item is None else str(dump(item))
+
+
+def _read_content(path: str, keyed: bool) -> Any:
+    """Return the content of the file: a mapping for a keyed file, and else a list.
+
+    A file that does not exist, or that holds another shape, counts as empty.
+    """
+    empty: Any = {} if keyed else []
+    if not os.path.isfile(path):
+        return empty
+    content = load_yaml(path)
+    return content if isinstance(content, dict if keyed else list) else empty
+
+
+def _write_content(path: str, content: Any) -> None:
+    """Give the file its new content in one step. The text exists before the file opens."""
+    write_utf8_file_atomic(path, dump(content))
+
+
+async def _async_content(hass: HomeAssistant, kind: Kind) -> Any:
+    path = hass.config.path(kind.path)
+    return await hass.async_add_executor_job(_read_content, path, kind.keyed)
+
+
+def _find(kind: Kind, content: Any, key: str) -> dict[str, Any] | None:
+    return find_by_key(content, key) if kind.keyed else find_by_id(content, key)
+
+
+def _entity_id(hass: HomeAssistant, kind: Kind, key: str) -> str | None:
+    found: str | None = er.async_get(hass).async_get_entity_id(
+        kind.domain, kind.platform, key
+    )
+    return found
+
+
+def _lock(hass: HomeAssistant, kind: Kind) -> asyncio.Lock:
+    """Return the one lock of this integration for the file of a kind."""
+    lock: asyncio.Lock = hass.data.setdefault(DOMAIN, {}).setdefault(
+        f"{kind.domain}_lock", asyncio.Lock()
+    )
+    return lock
+
+
+def item_key(hass: HomeAssistant, kind: Kind, name: str) -> str | None:
+    """Return the key of an item from its entity ID, or from its ID or object ID.
+
+    An entity ID that the entity registry does not hold for this kind gives None.
+    """
+    if not name.startswith(f"{kind.domain}."):
+        return name
+    entry = er.async_get(hass).async_get(name)
+    if entry is None or entry.platform != kind.platform:
+        return None
+    return str(entry.unique_id)
+
+
+async def async_get(hass: HomeAssistant, kind: Kind, name: str) -> Item | None:
+    """Return the item with this entity ID or this key, or None.
+
+    None means that the UI's file of the kind holds no such item.
+    """
+    key = item_key(hass, kind, name)
+    if key is None:
+        return None
+    config = _find(kind, await _async_content(hass, kind), key)
+    if config is None:
+        return None
+    return Item(
+        key=key,
+        entity_id=_entity_id(hass, kind, key),
+        config=config,
+        yaml=str(dump(config)),
+    )
+
+
+async def _async_validate(
+    hass: HomeAssistant, kind: Kind, key: str, config: dict[str, Any]
+) -> None:
+    """Let Home Assistant validate a configuration, as the editor's endpoint does."""
+    try:
+        if kind is AUTOMATION:
+            await async_validate_automation(hass, key, config)
+        elif kind is SCRIPT:
+            cv.slug(key)
+            await async_validate_script(hass, key, config)
+        else:
+            SCENE_SCHEMA(config)
+    except (probatio.Invalid, HomeAssistantError) as error:
+        raise WriteRefused(
+            f"Home Assistant refuses the configuration: {error}"
+        ) from error
+
+
+def _new_key(hass: HomeAssistant, kind: Kind, name: str | None) -> str:
+    """Return the key for a save: the key of the named item, or a new ID."""
+    if name is None:
+        if kind.keyed:
+            raise WriteRefused(
+                f"A new {kind.domain} needs its object ID, because the object ID is "
+                "its key in the file and the name of its entity."
+            )
+        return new_key()
+    key = item_key(hass, kind, name)
+    if key is None:
+        raise WriteRefused(f"The entity registry holds no {kind.domain} {name!r}.")
+    return key
+
+
+async def _async_plan_save(
+    hass: HomeAssistant, kind: Kind, name: str | None, config: dict[str, Any]
+) -> tuple[Change, Any]:
+    """Return the change of a save, and the content of the file as it is now."""
+    key = _new_key(hass, kind, name)
+    await _async_validate(hass, kind, key, config)
+    content = await _async_content(hass, kind)
+    now = _find(kind, content, key)
+    new = dict(config) if kind.keyed else ordered_item(key, config, kind.key_order)
+    change = Change(
+        key=key,
+        entity_id=_entity_id(hass, kind, key),
+        now=now,
+        new=new,
+        code=write_code(now, new),
+    )
+    return change, content
+
+
+async def _async_plan_delete(
+    hass: HomeAssistant, kind: Kind, name: str
+) -> tuple[Change, Any]:
+    """Return the change of a delete, and the content of the file as it is now."""
+    key = item_key(hass, kind, name)
+    content = await _async_content(hass, kind)
+    now = None if key is None else _find(kind, content, key)
+    if key is None or now is None:
+        raise WriteRefused(
+            f"The {kind.domain} file of the UI holds no {kind.domain} {name!r}."
+        )
+    change = Change(
+        key=key,
+        entity_id=_entity_id(hass, kind, key),
+        now=now,
+        new=None,
+        code=write_code(now, None),
+    )
+    return change, content
+
+
+async def async_plan_save(
+    hass: HomeAssistant, kind: Kind, name: str | None, config: dict[str, Any]
+) -> Change:
+    """Return what a save would change, and change nothing.
+
+    With no item named, the change is a new item with a new ID. A mapping file has no
+    ID to make, so a new script needs its object ID.
+    """
+    return (await _async_plan_save(hass, kind, name, config))[0]
+
+
+async def async_plan_delete(hass: HomeAssistant, kind: Kind, name: str) -> Change:
+    """Return what a delete would change, and change nothing."""
+    return (await _async_plan_delete(hass, kind, name))[0]
+
+
+async def _async_record(
+    hass: HomeAssistant,
+    kind: Kind,
+    tool: str,
+    context: Context | None,
+    change: Change,
+) -> str:
+    """Write the record of a change that is about to happen, and return its path."""
+    now = datetime.datetime.now(datetime.UTC)
+    content = record(
+        time=now,
+        tool=tool,
+        user_id=context.user_id if context else None,
+        kind=kind.domain,
+        key=change.key,
+        before=change.now,
+        after=change.new,
+    )
+    folder = hass.config.path(*RECORD_FOLDER)
+    name = record_name(now, kind.domain, change.key)
+    path: str = await hass.async_add_executor_job(write_record, folder, name, content)
+    return path
+
+
+def _check_code(kind: Kind, change: Change, code: str) -> None:
+    if code != change.code:
+        raise WriteRefused(
+            f"The change code is not the code of this change. Either the {kind.domain} "
+            "changed after the dry run, or this call names another content than the "
+            "dry run. Make a new dry run, and use its change code."
+        )
+
+
+async def _async_applied(
+    hass: HomeAssistant, kind: Kind, key: str, record_path: str
+) -> Applied:
+    """Read the item again, and return what Home Assistant holds now."""
+    after = _find(kind, await _async_content(hass, kind), key)
+    entity_id = _entity_id(hass, kind, key)
+    state = hass.states.get(entity_id) if entity_id else None
+    return Applied(
+        key=key,
+        entity_id=entity_id,
+        after=after,
+        state=None if state is None else str(state.state),
+        record_path=record_path,
+    )
+
+
+async def async_save(
+    hass: HomeAssistant,
+    kind: Kind,
+    name: str,
+    config: dict[str, Any],
+    code: str,
+    *,
+    tool: str,
+    context: Context | None,
+) -> Applied:
+    """Save one item, when the code is the change code of this change.
+
+    The file changes under the lock, after the record. Home Assistant then loads the
+    item again, as it does after a save in the editor of the UI: the one automation, or
+    each script, or each scene.
+    """
+    async with _lock(hass, kind):
+        change, content = await _async_plan_save(hass, kind, name, config)
+        _check_code(kind, change, code)
+        assert change.new is not None
+        record_path = await _async_record(hass, kind, tool, context, change)
+        new_content = (
+            put_keyed(content, change.key, change.new)
+            if kind.keyed
+            else put_item(content, change.key, change.new)
+        )
+        await hass.async_add_executor_job(
+            _write_content, hass.config.path(kind.path), new_content
+        )
+    data = {"id": change.key} if kind.reload_one else {}
+    await hass.services.async_call(
+        kind.domain, RELOAD, data, blocking=True, context=context
+    )
+    return await _async_applied(hass, kind, change.key, record_path)
+
+
+async def async_delete(
+    hass: HomeAssistant,
+    kind: Kind,
+    name: str,
+    code: str,
+    *,
+    tool: str,
+    context: Context | None,
+) -> Applied:
+    """Delete one item, when the code is the change code of this change.
+
+    The file changes under the lock, after the record. The entity of the item then
+    leaves the entity registry, as it does after a delete in the editor of the UI.
+    """
+    async with _lock(hass, kind):
+        change, content = await _async_plan_delete(hass, kind, name)
+        _check_code(kind, change, code)
+        record_path = await _async_record(hass, kind, tool, context, change)
+        new_content = (
+            remove_keyed(content, change.key)
+            if kind.keyed
+            else remove_item(content, change.key)
+        )
+        await hass.async_add_executor_job(
+            _write_content, hass.config.path(kind.path), new_content
+        )
+    entity_id = _entity_id(hass, kind, change.key)
+    if entity_id is not None:
+        er.async_get(hass).async_remove(entity_id)
+    return await _async_applied(hass, kind, change.key, record_path)

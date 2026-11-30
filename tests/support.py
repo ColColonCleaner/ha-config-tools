@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import importlib.util
 from pathlib import Path
+import re
 import sys
 import types
 from types import SimpleNamespace
@@ -161,18 +162,38 @@ class Context:
 # The key of a configuration that the stand-in for the validation of Home Assistant
 # refuses, with the kind of error as its value: "invalid" or "error".
 REFUSED_KEY = "refused_by_the_stand_in"
-# Each call of the stand-in for the validation, as (the ID, the configuration).
-validated: list[tuple[str, dict[str, Any]]] = []
+# Each call of a stand-in for the validation, as (the key, the configuration). The
+# validation of a scene gets no key, so its key here is None.
+validated: list[tuple[str | None, dict[str, Any]]] = []
 
 
-async def _validate_automation(hass: Any, key: str, config: dict[str, Any]) -> Any:
-    """Stand-in for automation.config.async_validate_config_item."""
-    validated.append((key, config))
+def _refuse_if_marked(config: dict[str, Any]) -> None:
     if config.get(REFUSED_KEY) == "invalid":
         raise Invalid(f"extra keys not allowed @ data['{REFUSED_KEY}']")
     if config.get(REFUSED_KEY) == "error":
         raise HomeAssistantError("the stand-in refuses this configuration")
+
+
+async def _validate_item(hass: Any, key: str, config: dict[str, Any]) -> Any:
+    """Stand-in for async_validate_config_item of an automation and of a script."""
+    validated.append((key, config))
+    _refuse_if_marked(config)
     return config
+
+
+def _validate_scene(config: dict[str, Any]) -> Any:
+    """Stand-in for the platform schema of a scene, which is no coroutine."""
+    validated.append((None, config))
+    _refuse_if_marked(config)
+    return config
+
+
+def _slug(value: Any) -> str:
+    """Stand-in for helpers.config_validation.slug."""
+    text = str(value)
+    if not re.fullmatch(r"[a-z0-9_]+", text) or text.startswith("_"):
+        raise Invalid(f"invalid slug {value}")
+    return text
 
 
 def _write_atomic(path: str, text: str) -> None:
@@ -195,12 +216,18 @@ def install_stand_ins() -> None:
     core.callback = lambda function: function
 
     _module("homeassistant.exceptions").HomeAssistantError = HomeAssistantError
-    _module(
-        "homeassistant.components.automation.config"
-    ).async_validate_config_item = _validate_automation
+    for domain in ("automation", "script"):
+        _module(
+            f"homeassistant.components.{domain}.config"
+        ).async_validate_config_item = _validate_item
+    _module("homeassistant.components.scene").PLATFORM_SCHEMA = _validate_scene
+    _module("homeassistant.helpers.config_validation").slug = _slug
     _module("homeassistant.util.file").write_utf8_file_atomic = _write_atomic
 
-    _module("homeassistant.config").AUTOMATION_CONFIG_PATH = "automations.yaml"
+    config = _module("homeassistant.config")
+    config.AUTOMATION_CONFIG_PATH = "automations.yaml"
+    config.SCRIPT_CONFIG_PATH = "scripts.yaml"
+    config.SCENE_CONFIG_PATH = "scenes.yaml"
 
     config_entries = _module("homeassistant.config_entries")
     config_entries.ConfigEntry = object
@@ -273,10 +300,14 @@ class Hass:
 
     An action call of `automation.reload` does what Home Assistant does for an
     automation of the UI's file: the automation gets an entity `automation.<its ID>`
-    with the state "on", when the entity registry holds none for it.
+    with the state "on", when the entity registry holds none for it. An action call of
+    `script.reload` or `scene.reload` gives an entity to each item of the file that has
+    none: `script.<its object ID>` with the state "off", or `scene.<its ID>` with the
+    state "unknown".
     """
 
     def __init__(self, folder: Path, loaded_entries: int = 1) -> None:
+        self.folder = folder
         self.config = SimpleNamespace(path=lambda *parts: str(folder.joinpath(*parts)))
         self.entity_registry = EntityRegistry()
         self.ran_in_executor: list[str] = []
@@ -304,14 +335,54 @@ class Hass:
         context: Any = None,
     ) -> None:
         self.action_calls.append((domain, action, data, blocking, context))
-        if (domain, action) == ("automation", "reload") and "id" in data:
-            key = data["id"]
-            registry = self.entity_registry
-            if registry.async_get_entity_id("automation", "automation", key) is None:
-                entity_id = f"automation.{key}"
-                registry.entries.append(RegistryEntry(entity_id, key, "automation"))
-                self.state_values[entity_id] = "on"
+        if action != "reload":
+            return
+        if domain == "automation" and "id" in data:
+            self._give_entity("automation", "automation", data["id"], "on")
+        elif domain == "script":
+            content = self._file_content("scripts.yaml") or {}
+            for key in content:
+                self._give_entity("script", "script", key, "off")
+        elif domain == "scene":
+            for item in self._file_content("scenes.yaml") or []:
+                self._give_entity("scene", "homeassistant", str(item["id"]), "unknown")
+
+    def _file_content(self, name: str) -> Any:
+        path = self.folder / name
+        return (
+            yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
+        )
+
+    def _give_entity(self, domain: str, platform: str, key: str, state: str) -> None:
+        registry = self.entity_registry
+        if registry.async_get_entity_id(domain, platform, key) is None:
+            entity_id = f"{domain}.{key}"
+            registry.entries.append(RegistryEntry(entity_id, key, platform))
+            self.state_values[entity_id] = state
 
     async def async_add_executor_job(self, function: Any, *arguments: Any) -> Any:
         self.ran_in_executor.append(getattr(function, "__name__", repr(function)))
         return function(*arguments)
+
+
+def for_kind(definitions: Any, kind: Any) -> SimpleNamespace:
+    """Return the functions of the module definitions with the kind already given.
+
+    A test of one kind then calls `async_save(hass, name, ...)`, and the kind is the
+    second argument of the real call.
+    """
+
+    def bound(function: Any) -> Any:
+        return lambda hass, *arguments, **named: function(
+            hass, kind, *arguments, **named
+        )
+
+    return SimpleNamespace(
+        WriteRefused=definitions.WriteRefused,
+        item_key=bound(definitions.item_key),
+        async_get=bound(definitions.async_get),
+        async_plan_save=bound(definitions.async_plan_save),
+        async_plan_delete=bound(definitions.async_plan_delete),
+        async_save=bound(definitions.async_save),
+        async_delete=bound(definitions.async_delete),
+    )

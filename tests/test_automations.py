@@ -7,9 +7,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from support import Hass, RegistryEntry, load
+from support import Hass, RegistryEntry, for_kind, load
 
-automations = load("automations")
+definitions = load("definitions")
+automations = for_kind(definitions, definitions.AUTOMATION)
 
 FILE = """\
 - id: '1700000000001'
@@ -46,7 +47,7 @@ class AutomationTest(unittest.TestCase):
         ]
 
     def get(self, automation: str):
-        return asyncio.run(automations.async_get_automation(self.hass, automation))
+        return asyncio.run(automations.async_get(self.hass, automation))
 
     def test_found_by_its_id_with_its_entity(self) -> None:
         found = self.get("1700000000001")
@@ -94,10 +95,10 @@ class AutomationTest(unittest.TestCase):
 
     def test_file_is_read_through_the_executor(self) -> None:
         self.get("evening")
-        self.assertEqual(self.hass.ran_in_executor, ["_read_items"])
+        self.assertEqual(self.hass.ran_in_executor, ["_read_content"])
 
     def test_key_of_an_id_is_the_id_and_needs_no_registry(self) -> None:
-        self.assertEqual(automations.automation_key(self.hass, "evening"), "evening")
+        self.assertEqual(automations.item_key(self.hass, "evening"), "evening")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,13 @@
-"""The tools that this integration adds to the tool set "Home Assistant"."""
+"""The tools that this integration adds to the tool set "Home Assistant".
+
+Each kind of item has three tools: one that reads an item, one that saves an item, and
+one that deletes an item. The kinds are an automation, a script and a scene. The three
+base classes hold what a tool does, and each tool below holds its kind and its texts.
+"""
 
 from __future__ import annotations
+
+from typing import Any, ClassVar
 
 import probatio
 
@@ -8,18 +15,22 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.helpers.llm import LLMContext, ToolAnnotations, ToolInput, ToolResult
 
-from .automations import (
+from .const import DOMAIN, TOOL_PREFIX
+from .definitions import (
+    AUTOMATION,
+    SCENE,
+    SCRIPT,
     Applied,
     Change,
+    Kind,
     WriteRefused,
     async_delete,
-    async_get_automation,
+    async_get,
     async_plan_delete,
     async_plan_save,
     async_save,
     text_of,
 )
-from .const import DOMAIN, TOOL_PREFIX
 from .items import as_json, change_code
 from .records import RecordError
 
@@ -36,6 +47,24 @@ CHANGE_CODE_TEXT = (
     "The change code of the dry run. With no change code, the call is a dry run and "
     "changes nothing."
 )
+DRY_RUN_TEXT = (
+    "A call with no change code is a dry run: it changes nothing, and returns the YAML "
+    "text now, the new YAML text, the ID and a change code. To make the change, call "
+    "again with the same arguments, the returned ID as the item, and that change "
+    "code. The call is refused when the item changed after the dry run. A record "
+    "file keeps the configuration from before the change."
+)
+# How each kind names an item to a caller: the argument's description.
+NAMES: dict[str, str] = {
+    "automation": (
+        "The automation's entity ID, such as automation.morning_lights, or its ID."
+    ),
+    "script": (
+        "The script's entity ID, such as script.morning_routine, or its object ID, "
+        "which is the part of the entity ID after the dot."
+    ),
+    "scene": "The scene's entity ID, such as scene.movie_night, or its ID.",
+}
 
 
 def _refused(error: Exception) -> ToolResult:
@@ -74,46 +103,52 @@ def _done(applied: Applied) -> ToolResult:
     )
 
 
-class GetAutomationTool(llm.Tool):
-    """Return one automation of the UI's file."""
-
-    name = f"{TOOL_PREFIX}get_automation"
-    title = "Get an automation's configuration"
-    description = (
-        "Returns the configuration of one automation that the automation editor of the "
-        "UI can edit: its ID, its entity ID, its configuration, the same as YAML text, "
-        "and a change code of that content. An automation of another YAML file, such "
-        "as a package, is not found."
+def _get_schema(kind: Kind) -> Any:
+    return probatio.Schema(
+        {probatio.Required(kind.domain, description=NAMES[kind.domain]): str}
     )
-    integration = DOMAIN
-    annotations = READS
-    parameters = probatio.Schema(
+
+
+def _save_schema(kind: Kind, config_text: str, name_text: str, required: bool) -> Any:
+    name = probatio.Required if required else probatio.Optional
+    return probatio.Schema(
         {
-            probatio.Required(
-                "automation",
-                description=(
-                    "The automation's entity ID, such as automation.morning_lights, "
-                    "or its ID."
-                ),
-            ): str,
+            probatio.Required("config", description=config_text): dict,
+            name(kind.domain, description=name_text): str,
+            probatio.Optional("change_code", description=CHANGE_CODE_TEXT): str,
         }
     )
+
+
+def _delete_schema(kind: Kind) -> Any:
+    return probatio.Schema(
+        {
+            probatio.Required(kind.domain, description=NAMES[kind.domain]): str,
+            probatio.Optional("change_code", description=CHANGE_CODE_TEXT): str,
+        }
+    )
+
+
+class GetTool(llm.Tool):
+    """Return one item of a UI file."""
+
+    kind: ClassVar[Kind]
+    integration = DOMAIN
+    annotations = READS
 
     async def async_call(
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
-        """Read the automation, and return it or the reason for no result."""
-        asked: str = tool_input.tool_args["automation"]
-        found = await async_get_automation(hass, asked)
+        """Read the item, and return it or the reason for no result."""
+        kind = self.kind
+        asked: str = tool_input.tool_args[kind.domain]
+        found = await async_get(hass, kind, asked)
         if found is None:
-            return ToolResult(
-                data={
-                    "error": (
-                        f"The automation file of the UI holds no automation {asked!r}. "
-                        "An automation of another YAML file is not in that file."
-                    )
-                },
-                error=True,
+            return _refused(
+                WriteRefused(
+                    f"The {kind.domain} file of the UI holds no {kind.domain} "
+                    f"{asked!r}. An item of another YAML file is not in that file."
+                )
             )
         return ToolResult(
             data={
@@ -126,69 +161,40 @@ class GetAutomationTool(llm.Tool):
         )
 
 
-class SaveAutomationTool(llm.Tool):
-    """Make a new automation in the UI's file, or replace one."""
+class SaveTool(llm.Tool):
+    """Make a new item in a UI file, or replace one."""
 
-    name = f"{TOOL_PREFIX}save_automation"
-    title = "Save an automation"
-    description = (
-        "Saves one automation of the automation editor of the UI: a new one, or the "
-        "whole configuration of one that exists. A call with no change code is a dry "
-        "run: it changes nothing, and returns the YAML text now, the new YAML text, "
-        "the automation's ID and a change code. To make the change, call again with "
-        "the same configuration, that ID as the automation, and that change code. "
-        "The call is refused when the automation changed after the dry run. Home "
-        "Assistant validates the configuration, and loads the automation after the "
-        "save. A record file keeps the configuration from before the save."
-    )
+    kind: ClassVar[Kind]
     integration = DOMAIN
     annotations = WRITES
-    parameters = probatio.Schema(
-        {
-            probatio.Required(
-                "config",
-                description=(
-                    "The whole configuration of the automation, with the keys of the "
-                    "automation editor, such as alias, description, triggers, "
-                    "conditions, actions and mode. It needs no id."
-                ),
-            ): dict,
-            probatio.Optional(
-                "automation",
-                description=(
-                    "The entity ID or the ID of the automation to replace. With no "
-                    "value, a dry run plans a new automation and returns its new ID."
-                ),
-            ): str,
-            probatio.Optional("change_code", description=CHANGE_CODE_TEXT): str,
-        }
-    )
 
     async def async_call(
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
         """Plan the save, and make it when the call holds the plan's change code."""
+        kind = self.kind
         arguments = tool_input.tool_args
-        automation: str | None = arguments.get("automation")
+        name: str | None = arguments.get(kind.domain)
         code: str | None = arguments.get("change_code")
         try:
             if code is None:
-                change = await async_plan_save(hass, automation, arguments["config"])
+                change = await async_plan_save(hass, kind, name, arguments["config"])
                 return _dry_run(
                     change,
                     "To make this change, call this tool again with the same config, "
-                    f"automation {change.key!r} and change_code {change.code!r}.",
+                    f"{kind.domain} {change.key!r} and change_code {change.code!r}.",
                 )
-            if automation is None:
+            if name is None:
                 return _refused(
                     WriteRefused(
-                        "A call with a change code needs the automation. For a new "
-                        "automation, give the ID that the dry run returned."
+                        f"A call with a change code needs the {kind.domain}. For a "
+                        f"new {kind.domain}, give the ID that the dry run returned."
                     )
                 )
             applied = await async_save(
                 hass,
-                automation,
+                kind,
+                name,
                 arguments["config"],
                 code,
                 tool=self.name,
@@ -199,53 +205,196 @@ class SaveAutomationTool(llm.Tool):
         return _done(applied)
 
 
-class DeleteAutomationTool(llm.Tool):
-    """Delete one automation of the UI's file."""
+class DeleteTool(llm.Tool):
+    """Delete one item of a UI file."""
 
-    name = f"{TOOL_PREFIX}delete_automation"
-    title = "Delete an automation"
-    description = (
-        "Deletes one automation of the automation editor of the UI. A call with no "
-        "change code is a dry run: it changes nothing, and returns the YAML text of "
-        "the automation and a change code. To delete the automation, call again with "
-        "that change code. The call is refused when the automation changed after the "
-        "dry run. A record file keeps the configuration of the deleted automation."
-    )
+    kind: ClassVar[Kind]
     integration = DOMAIN
     annotations = WRITES
-    parameters = probatio.Schema(
-        {
-            probatio.Required(
-                "automation",
-                description="The entity ID or the ID of the automation to delete.",
-            ): str,
-            probatio.Optional("change_code", description=CHANGE_CODE_TEXT): str,
-        }
-    )
 
     async def async_call(
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
         """Plan the delete, and make it when the call holds the plan's change code."""
+        kind = self.kind
         arguments = tool_input.tool_args
-        automation: str = arguments["automation"]
+        name: str = arguments[kind.domain]
         code: str | None = arguments.get("change_code")
         try:
             if code is None:
-                change = await async_plan_delete(hass, automation)
+                change = await async_plan_delete(hass, kind, name)
                 return _dry_run(
                     change,
-                    "To delete this automation, call this tool again with "
-                    f"automation {change.key!r} and change_code {change.code!r}.",
+                    f"To delete this {kind.domain}, call this tool again with "
+                    f"{kind.domain} {change.key!r} and change_code {change.code!r}.",
                 )
             applied = await async_delete(
-                hass, automation, code, tool=self.name, context=llm_context.context
+                hass, kind, name, code, tool=self.name, context=llm_context.context
             )
         except (WriteRefused, RecordError) as error:
             return _refused(error)
         return _done(applied)
 
 
+class GetAutomationTool(GetTool):
+    """Return one automation of the automation editor."""
+
+    kind = AUTOMATION
+    name = f"{TOOL_PREFIX}get_automation"
+    title = "Get an automation's configuration"
+    description = (
+        "Returns the configuration of one automation that the automation editor of the "
+        "UI can edit: its ID, its entity ID, its configuration, the same as YAML text, "
+        "and a change code of that content. An automation of another YAML file, such "
+        "as a package, is not found."
+    )
+    parameters = _get_schema(AUTOMATION)
+
+
+class SaveAutomationTool(SaveTool):
+    """Make a new automation in the automation editor, or replace one."""
+
+    kind = AUTOMATION
+    name = f"{TOOL_PREFIX}save_automation"
+    title = "Save an automation"
+    description = (
+        "Saves one automation of the automation editor of the UI: a new one, or the "
+        "whole configuration of one that exists. Home Assistant validates the "
+        "configuration, and loads the automation after the save. " + DRY_RUN_TEXT
+    )
+    parameters = _save_schema(
+        AUTOMATION,
+        "The whole configuration of the automation, with the keys of the automation "
+        "editor, such as alias, description, triggers, conditions, actions and mode. "
+        "It needs no id.",
+        "The entity ID or the ID of the automation to replace. With no value, a dry "
+        "run plans a new automation and returns its new ID.",
+        required=False,
+    )
+
+
+class DeleteAutomationTool(DeleteTool):
+    """Delete one automation of the automation editor."""
+
+    kind = AUTOMATION
+    name = f"{TOOL_PREFIX}delete_automation"
+    title = "Delete an automation"
+    description = (
+        "Deletes one automation of the automation editor of the UI, with its entity. "
+        + DRY_RUN_TEXT
+    )
+    parameters = _delete_schema(AUTOMATION)
+
+
+class GetScriptTool(GetTool):
+    """Return one script of the script editor."""
+
+    kind = SCRIPT
+    name = f"{TOOL_PREFIX}get_script"
+    title = "Get a script's configuration"
+    description = (
+        "Returns the configuration of one script that the script editor of the UI can "
+        "edit: its object ID, its entity ID, its configuration, the same as YAML "
+        "text, and a change code of that content. A script of another YAML file, "
+        "such as a package, is not found."
+    )
+    parameters = _get_schema(SCRIPT)
+
+
+class SaveScriptTool(SaveTool):
+    """Make a new script in the script editor, or replace one."""
+
+    kind = SCRIPT
+    name = f"{TOOL_PREFIX}save_script"
+    title = "Save a script"
+    description = (
+        "Saves one script of the script editor of the UI: a new one, or the whole "
+        "configuration of one that exists. Home Assistant validates the "
+        "configuration, and loads the scripts after the save. " + DRY_RUN_TEXT
+    )
+    parameters = _save_schema(
+        SCRIPT,
+        "The whole configuration of the script, with the keys of the script editor, "
+        "such as alias, description, sequence, fields and mode.",
+        "The entity ID or the object ID of the script. A script that does not exist "
+        "is made with this object ID, which becomes the part of its entity ID after "
+        "the dot. It holds only lowercase letters, digits and underscores.",
+        required=True,
+    )
+
+
+class DeleteScriptTool(DeleteTool):
+    """Delete one script of the script editor."""
+
+    kind = SCRIPT
+    name = f"{TOOL_PREFIX}delete_script"
+    title = "Delete a script"
+    description = (
+        "Deletes one script of the script editor of the UI, with its entity. "
+        + DRY_RUN_TEXT
+    )
+    parameters = _delete_schema(SCRIPT)
+
+
+class GetSceneTool(GetTool):
+    """Return one scene of the scene editor."""
+
+    kind = SCENE
+    name = f"{TOOL_PREFIX}get_scene"
+    title = "Get a scene's configuration"
+    description = (
+        "Returns the configuration of one scene that the scene editor of the UI can "
+        "edit: its ID, its entity ID, its configuration, the same as YAML text, and a "
+        "change code of that content. A scene of another YAML file, such as a "
+        "package, is not found."
+    )
+    parameters = _get_schema(SCENE)
+
+
+class SaveSceneTool(SaveTool):
+    """Make a new scene in the scene editor, or replace one."""
+
+    kind = SCENE
+    name = f"{TOOL_PREFIX}save_scene"
+    title = "Save a scene"
+    description = (
+        "Saves one scene of the scene editor of the UI: a new one, or the whole "
+        "configuration of one that exists. Home Assistant validates the "
+        "configuration, and loads the scenes after the save. " + DRY_RUN_TEXT
+    )
+    parameters = _save_schema(
+        SCENE,
+        "The whole configuration of the scene, with the keys of the scene editor: "
+        "name, entities, and optionally icon and metadata. It needs no id.",
+        "The entity ID or the ID of the scene to replace. With no value, a dry run "
+        "plans a new scene and returns its new ID.",
+        required=False,
+    )
+
+
+class DeleteSceneTool(DeleteTool):
+    """Delete one scene of the scene editor."""
+
+    kind = SCENE
+    name = f"{TOOL_PREFIX}delete_scene"
+    title = "Delete a scene"
+    description = (
+        "Deletes one scene of the scene editor of the UI, with its entity. "
+        + DRY_RUN_TEXT
+    )
+    parameters = _delete_schema(SCENE)
+
+
 def all_tools() -> list[llm.Tool]:
     """Return one instance of each tool of the integration."""
-    return [GetAutomationTool(), SaveAutomationTool(), DeleteAutomationTool()]
+    return [
+        GetAutomationTool(),
+        SaveAutomationTool(),
+        DeleteAutomationTool(),
+        GetScriptTool(),
+        SaveScriptTool(),
+        DeleteScriptTool(),
+        GetSceneTool(),
+        SaveSceneTool(),
+        DeleteSceneTool(),
+    ]

@@ -9,10 +9,11 @@ import tempfile
 import unittest
 
 import support
-from support import Context, Hass, RegistryEntry, load
+from support import Context, Hass, RegistryEntry, for_kind, load
 import yaml
 
-automations = load("automations")
+definitions = load("definitions")
+automations = for_kind(definitions, definitions.AUTOMATION)
 items = load("items")
 
 FILE = """\
@@ -187,7 +188,7 @@ class SaveTest(ChangeTest):
         change = self.run_(automations.async_plan_save(self.hass, "evening", NEW))
         self.save("evening", NEW, change.code)
         order = self.hass.ran_in_executor
-        self.assertLess(order.index("write_record"), order.index("_write_items"))
+        self.assertLess(order.index("write_record"), order.index("_write_content"))
 
     def test_save_makes_home_assistant_load_the_one_automation_again(self) -> None:
         change = self.run_(automations.async_plan_save(self.hass, "evening", NEW))

@@ -274,7 +274,7 @@ class WriteToolCallTest(unittest.TestCase):
         )
         records = load("records")
         with mock.patch.object(
-            load("automations"),
+            load("definitions"),
             "write_record",
             side_effect=records.RecordError("The record does not read back."),
         ):
@@ -287,6 +287,129 @@ class WriteToolCallTest(unittest.TestCase):
         self.assertTrue(result.error)
         self.assertIn("does not read back", result.data["error"])
         self.assertEqual(self.file.read_text(encoding="utf-8"), FILE)
+
+
+class KindToolsTest(unittest.TestCase):
+    """The nine tools: three for each kind of item."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.folder = Path(self._tmp.name)
+        (self.folder / "scripts.yaml").write_text(
+            "morning:\n  alias: Morning routine\n  sequence: []\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (self.folder / "scenes.yaml").write_text(
+            "- id: movie\n  name: Movie night\n  entities: {}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        self.hass = Hass(self.folder)
+        self.llm_context = SimpleNamespace(context=Context(user_id="user-1"))
+
+    def call(self, tool, **arguments):
+        tool_input = ToolInput(tool.name, arguments)
+        return asyncio.run(tool().async_call(self.hass, tool_input, self.llm_context))
+
+    def test_each_kind_has_a_get_a_save_and_a_delete_tool(self) -> None:
+        self.assertEqual(
+            [tool.name for tool in tools.all_tools()],
+            [
+                f"config_tools__{verb}_{kind}"
+                for kind in ("automation", "script", "scene")
+                for verb in ("get", "save", "delete")
+            ],
+        )
+
+    def test_each_tool_takes_its_item_by_the_name_of_its_kind(self) -> None:
+        for tool in tools.all_tools():
+            kind = tool.name.rsplit("_", 1)[1]
+            keys = [key.key for key in tool.parameters.schema]
+            self.assertIn(kind, keys, tool.name)
+            self.assertEqual(tool.kind.domain, kind, tool.name)
+
+    def test_a_get_tool_reads_and_a_save_or_delete_tool_writes(self) -> None:
+        for tool in tools.all_tools():
+            reads = tool.name.startswith("config_tools__get_")
+            self.assertIs(tool.annotations.read_only, reads, tool.name)
+            self.assertIs(tool.annotations.destructive, not reads, tool.name)
+
+    def test_save_of_a_script_needs_the_script_and_the_others_do_not(self) -> None:
+        def kind_of_key(tool, name: str) -> str:
+            return next(
+                type(key).__name__ for key in tool.parameters.schema if key.key == name
+            )
+
+        self.assertEqual(kind_of_key(tools.SaveScriptTool, "script"), "Required")
+        self.assertEqual(kind_of_key(tools.SaveSceneTool, "scene"), "Optional")
+        self.assertEqual(
+            kind_of_key(tools.SaveAutomationTool, "automation"), "Optional"
+        )
+
+    def test_script_goes_through_get_dry_run_save_and_delete(self) -> None:
+        got = self.call(tools.GetScriptTool, script="morning")
+        self.assertEqual(got.data["id"], "morning")
+        config = {"alias": "Morning routine", "sequence": [], "mode": "single"}
+        dry = self.call(tools.SaveScriptTool, script="morning", config=config)
+        self.assertIs(dry.data["dry_run"], True)
+        self.assertIn("script 'morning'", dry.data["next"])
+        done = self.call(
+            tools.SaveScriptTool,
+            script="morning",
+            config=config,
+            change_code=dry.data["change_code"],
+        )
+        self.assertIs(done.data["done"], True)
+        self.assertEqual(done.data["config"], config)
+        self.assertEqual(done.data["entity_id"], "script.morning")
+        dry = self.call(tools.DeleteScriptTool, script="script.morning")
+        gone = self.call(
+            tools.DeleteScriptTool,
+            script="script.morning",
+            change_code=dry.data["change_code"],
+        )
+        self.assertIs(gone.data["done"], True)
+        self.assertTrue(self.call(tools.GetScriptTool, script="morning").error)
+
+    def test_new_script_with_no_object_id_is_an_error_result(self) -> None:
+        result = self.call(tools.SaveScriptTool, config={"sequence": []})
+        self.assertTrue(result.error)
+        self.assertIn("needs its object ID", result.data["error"])
+
+    def test_scene_goes_through_get_dry_run_save_and_delete(self) -> None:
+        got = self.call(tools.GetSceneTool, scene="movie")
+        self.assertEqual(got.data["config"]["name"], "Movie night")
+        config = {"name": "Cinema", "entities": {"light.sofa": "off"}}
+        dry = self.call(tools.SaveSceneTool, config=config)
+        self.assertIs(dry.data["exists"], False)
+        key = dry.data["id"]
+        done = self.call(
+            tools.SaveSceneTool,
+            scene=key,
+            config=config,
+            change_code=dry.data["change_code"],
+        )
+        self.assertIs(done.data["done"], True)
+        self.assertEqual(done.data["config"]["id"], key)
+        self.assertEqual(done.data["entity_id"], f"scene.{key}")
+        dry = self.call(tools.DeleteSceneTool, scene=key)
+        gone = self.call(
+            tools.DeleteSceneTool, scene=key, change_code=dry.data["change_code"]
+        )
+        self.assertIs(gone.data["done"], True)
+        self.assertTrue(self.call(tools.GetSceneTool, scene=key).error)
+        self.assertFalse(self.call(tools.GetSceneTool, scene="movie").error)
+
+    def test_unknown_item_names_its_kind_in_the_error(self) -> None:
+        for tool, kind in (
+            (tools.GetScriptTool, "script"),
+            (tools.GetSceneTool, "scene"),
+        ):
+            result = self.call(tool, **{kind: "no_such_item"})
+            self.assertTrue(result.error)
+            self.assertIn(f"holds no {kind} 'no_such_item'", result.data["error"])
 
 
 class PlatformTest(unittest.TestCase):

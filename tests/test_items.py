@@ -185,5 +185,42 @@ class PutAndRemoveTest(unittest.TestCase):
         self.assertEqual(items.remove_item([{"id": "a"}], "b"), [{"id": "a"}])
 
 
+class KeyedFileTest(unittest.TestCase):
+    """An item of a mapping file, such as the script file."""
+
+    def test_find_returns_the_item_under_the_key(self) -> None:
+        mapping = {"a": {"alias": "A"}, "b": {"alias": "B"}}
+        self.assertEqual(items.find_by_key(mapping, "b"), {"alias": "B"})
+        self.assertIsNone(items.find_by_key(mapping, "c"))
+
+    def test_find_passes_over_a_value_that_is_no_item(self) -> None:
+        self.assertIsNone(items.find_by_key({"a": "text", "b": None}, "a"))
+        self.assertIsNone(items.find_by_key({"a": "text", "b": None}, "b"))
+
+    def test_put_replaces_the_item_whole_and_keeps_its_place(self) -> None:
+        before = {"a": {"x": 1}, "b": {"x": 2, "old": True}, "c": {"x": 3}}
+        after = items.put_keyed(before, "b", {"x": 9})
+        self.assertEqual(list(after), ["a", "b", "c"])
+        self.assertEqual(after["b"], {"x": 9})
+        self.assertEqual(before["b"], {"x": 2, "old": True})
+        self.assertIs(after["a"], before["a"])
+
+    def test_put_adds_a_new_item_as_the_last_one(self) -> None:
+        after = items.put_keyed({"a": {}}, "b", {"x": 1})
+        self.assertEqual(list(after), ["a", "b"])
+
+    def test_remove_takes_out_the_key_and_keeps_the_rest(self) -> None:
+        before = {"a": {}, "b": {}, "c": {}}
+        self.assertEqual(list(items.remove_keyed(before, "b")), ["a", "c"])
+        self.assertEqual(list(before), ["a", "b", "c"])
+        self.assertEqual(items.remove_keyed(before, "z"), before)
+
+    def test_scene_has_the_key_order_of_its_editor(self) -> None:
+        item = items.ordered_item(
+            "k", {"icon": "i", "entities": {}, "name": "n"}, items.SCENE_KEY_ORDER
+        )
+        self.assertEqual(list(item), ["id", "name", "entities", "icon"])
+
+
 if __name__ == "__main__":
     unittest.main()

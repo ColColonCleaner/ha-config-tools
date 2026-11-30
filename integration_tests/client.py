@@ -153,11 +153,13 @@ class Instance:
         data = json.loads(texts[0]) if texts else None
         return ToolReply(error=bool(result.get("isError")), data=data)
 
-    def automation_entity(self, key: str, present: bool = True) -> str | None:
-        """Wait until Home Assistant holds an entity for the automation, or none.
+    def entity_of(self, kind: str, key: str, present: bool = True) -> str | None:
+        """Wait until Home Assistant holds an entity for the item, or none.
 
-        Return the entity ID of the automation with this ID, or None when no entity
-        holds it. The wait ends after 20 s with an error.
+        Return the entity ID of the item, or None when no entity holds it. The state
+        of an automation and of a scene names the item's ID in an attribute. A script
+        has no such attribute, and its entity is `script.` and its object ID. The wait
+        ends after 20 s with an error.
         """
         found: str | None = None
         for _attempt in range(40):
@@ -168,8 +170,12 @@ class Instance:
                 (
                     state["entity_id"]
                     for state in states
-                    if state["entity_id"].startswith("automation.")
-                    and state["attributes"].get("id") == key
+                    if state["entity_id"].startswith(f"{kind}.")
+                    and (
+                        state["entity_id"] == f"script.{key}"
+                        if kind == "script"
+                        else state["attributes"].get("id") == key
+                    )
                 ),
                 None,
             )
@@ -177,16 +183,27 @@ class Instance:
                 return found
             time.sleep(0.5)
         raise RuntimeError(
-            f"After 20 s, the automation {key!r} has the entity {found!r}, and the "
+            f"After 20 s, the {kind} {key!r} has the entity {found!r}, and the "
             f"test waits for {'an' if present else 'no'} entity."
         )
 
+    def automation_entity(self, key: str, present: bool = True) -> str | None:
+        """Wait until Home Assistant holds an entity for the automation, or none."""
+        return self.entity_of("automation", key, present)
+
+    def editor(self, kind: str, key: str) -> str:
+        """Return the path of the endpoint of the UI's editor for one item."""
+        return f"/api/config/{kind}/config/{key}"
+
+    def delete_if_present(self, kind: str, key: str) -> None:
+        """Delete a test item through the endpoint of the UI's editor."""
+        status, _body = self.request("GET", self.editor(kind, key))
+        if status == 200:
+            self.request("DELETE", self.editor(kind, key))
+
     def delete_automation_if_present(self, key: str) -> None:
         """Delete a test automation through the endpoint of the UI's editor."""
-        path = f"/api/config/automation/config/{key}"
-        status, _body = self.request("GET", path)
-        if status == 200:
-            self.request("DELETE", path)
+        self.delete_if_present("automation", key)
 
 
 def from_environment() -> Instance:

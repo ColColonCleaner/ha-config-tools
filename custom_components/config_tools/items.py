@@ -27,6 +27,8 @@ AUTOMATION_KEY_ORDER: tuple[str, ...] = (
     "actions",
     "action",
 )
+# The same for a scene, as the scene editor of the UI writes it.
+SCENE_KEY_ORDER: tuple[str, ...] = ("name", "entities")
 
 
 def as_json(value: Any) -> Any:
@@ -113,3 +115,31 @@ def remove_item(items: Sequence[Any], key: str) -> list[Any]:
             del result[index]
             break
     return result
+
+
+def find_by_key(items: Mapping[str, Any], key: str) -> dict[str, Any] | None:
+    """Return the item that a mapping file holds under the key, or None.
+
+    The script file is such a mapping: the key is the script's object ID, and the item
+    holds no ID of its own.
+    """
+    item = items.get(key)
+    return item if isinstance(item, dict) else None
+
+
+def put_keyed(
+    items: Mapping[str, Any], key: str, item: dict[str, Any]
+) -> dict[str, Any]:
+    """Return the mapping with the item under the key.
+
+    An item that exists keeps its place, and a new item is the last one. The item
+    replaces the old one whole.
+    """
+    result = dict(items)
+    result[key] = item
+    return result
+
+
+def remove_keyed(items: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """Return the mapping without the key. Each other entry stays."""
+    return {name: value for name, value in items.items() if name != key}
