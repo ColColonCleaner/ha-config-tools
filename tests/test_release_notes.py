@@ -93,6 +93,21 @@ class SectionTest(unittest.TestCase):
         self.assertEqual(_release.section(CHANGELOG, "Unreleased"), "")
         self.assertIsNone(_release.section(CHANGELOG, "9.9.9"))
 
+    def test_second_heading_of_one_version_is_refused(self) -> None:
+        # The second entry would leave the notes with no word (L19).
+        twice = CHANGELOG + "\n## 1.2.3\n\n- A second entry.\n"
+        with self.assertRaisesRegex(_release.ReleaseError, "two headings"):
+            _release.section(twice, "1.2.3")
+
+    def test_heading_inside_a_fenced_block_does_not_end_the_entry(self) -> None:
+        fenced = CHANGELOG.replace(
+            "- One change.", "- One change.\n\n```text\n## not a heading\n```\n\n- Two."
+        )
+        text = _release.section(fenced, "1.2.3")
+        self.assertIsNotNone(text)
+        assert text is not None
+        self.assertTrue(text.endswith("- Two."))
+
 
 class NotesTest(unittest.TestCase):
     """The checks of a tag against the manifest and the changelog."""
@@ -151,6 +166,7 @@ ENVIRONMENT = {
     "GITHUB_TOKEN": "text-in-the-place-of-the-token",
     "GITHUB_REPOSITORY": "owner/name",
     "GITHUB_API_URL": "https://api.example.test",
+    "GITHUB_ACTIONS": "true",
 }
 
 
@@ -234,6 +250,11 @@ class PublishTest(unittest.TestCase):
         self.assertIn("already_exists", text)
         self.assertNotIn(ENVIRONMENT["GITHUB_TOKEN"], text)
 
+    def test_created_release_with_a_body_that_is_no_json_still_passes(self) -> None:
+        # GitHub made the release, so the run must not fail after it (L19).
+        self.answer = _Response(201, "")
+        self.assertEqual(self._publish(), "")
+
     def test_answer_with_another_status_is_no_release(self) -> None:
         self.answer = _Response(200, "{}")
         with self.assertRaisesRegex(_release.ReleaseError, "answered 200"):
@@ -285,6 +306,17 @@ class PublishCommandTest(unittest.TestCase):
     def test_publish_with_no_tag_sends_no_request(self) -> None:
         code, _out, _errors = self._main("--publish")
         self.assertEqual(code, 2)
+        self.assertEqual(self.requests, [])
+
+    def test_publish_outside_the_release_workflow_sends_no_request(self) -> None:
+        # The workflow checks out the tag before the script runs. GitHub makes a tag
+        # that does not exist on the default branch (M13).
+        environment = {k: v for k, v in ENVIRONMENT.items() if k != "GITHUB_ACTIONS"}
+        out, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors):
+            code = _release.main(["v1.2.3", "--publish"], environment, self._opener)
+        self.assertEqual(code, 1)
+        self.assertIn("release workflow", errors.getvalue())
         self.assertEqual(self.requests, [])
 
 

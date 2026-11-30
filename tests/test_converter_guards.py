@@ -100,6 +100,19 @@ class ResumeTest(EngineCase):
         self.assertEqual(api.made(), [])
 
 
+class OneLoadTest(EngineCase):
+    """L15: a convert parses the YAML configuration once, not once for each entity."""
+
+    def test_convert_of_two_entities_loads_the_yaml_once(self) -> None:
+        api = self.api
+        ids = ["sensor.water_units_per_minute", "sensor.problem_codes"]
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        before = api.loads
+        asyncio.run(engine.convert(api, ids, batch))
+        self.assertEqual(api.loads - before, 1)
+
+
 class BatchCodeFormTest(EngineCase):
     """L12: a batch code goes into file paths only in the form of a dry run's code."""
 

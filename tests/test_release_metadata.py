@@ -14,8 +14,11 @@ class ValidateWorkflowTest(unittest.TestCase):
     def test_validation_workflow_has_no_ignored_checks(self) -> None:
         """Validate runs hassfest and HACS with no ignore list."""
         workflow = (ROOT / ".github" / "workflows" / "validate.yaml").read_text()
-        self.assertIn("home-assistant/actions/hassfest@master", workflow)
-        self.assertIn("hacs/action@main", workflow)
+        # Each action is named by a commit, which cannot move (L20).
+        self.assertRegex(workflow, r"home-assistant/actions/hassfest@[0-9a-f]{40}\n")
+        self.assertRegex(workflow, r"hacs/action@[0-9a-f]{40}\n")
+        self.assertNotRegex(workflow, r"uses: [^\n]*@(v\d+|main|master)\n")
+        self.assertIn("permissions:\n  contents: read", workflow)
         self.assertIn("category: integration", workflow)
         self.assertNotIn("ignore:", workflow)
         self.assertNotIn("ignore ", workflow)

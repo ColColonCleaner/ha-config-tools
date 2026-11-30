@@ -6,6 +6,7 @@ An item is one automation, script or scene, as the file of the UI's editor holds
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import datetime
 import hashlib
 import json
 from typing import Any
@@ -36,7 +37,20 @@ def as_json(value: Any) -> Any:
 
     A value that JSON cannot hold, such as a date that YAML read, becomes its text.
     """
-    return json.loads(json.dumps(value, default=str))
+    return json.loads(json.dumps(value, default=_text))
+
+
+def _text(value: Any) -> str:
+    """Return the text of a value that JSON cannot hold.
+
+    A duration takes the form of Home Assistant's timer, with whole hours, such as
+    24:00:00 for one day (components/timer/entity.py lines 36 to 40 of 2026.11.3).
+    """
+    if isinstance(value, datetime.timedelta):
+        hours, rest = divmod(int(value.total_seconds()), 3600)
+        minutes, seconds = divmod(rest, 60)
+        return f"{hours}:{minutes:02}:{seconds:02}"
+    return str(value)
 
 
 def change_code(value: Any) -> str:

@@ -7,22 +7,30 @@ on:
     - cron: "0 0 * * 0"
   workflow_dispatch:
 
+# The checks only read the repository. Each permission that this list does not name is
+# "none".
+permissions:
+  contents: read
+
+# Each action is named by a commit, because a tag or a branch can move: actions/checkout
+# by the commit of its tag v7, home-assistant/actions by the commit of its branch master
+# and hacs/action by the commit of its branch main, each read on 2026-11-30.
 jobs:
   hassfest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: home-assistant/actions/hassfest@master
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235
   hacs:
     runs-on: ubuntu-latest
     steps:
-      - uses: hacs/action@main
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa
         with:
           category: integration
   tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       # The unit tests run against stand-ins for Home Assistant. They need Python 3.12 or
       # later and the package PyYAML, with which a stand-in reads and writes YAML.
       - run: python3 -m venv .venv
@@ -31,7 +39,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       # The static checks of ruff.toml. The version is fixed, because the rule set is the
       # default set of that version. Use the same version for a local run.
       - run: python3 -m venv .venv

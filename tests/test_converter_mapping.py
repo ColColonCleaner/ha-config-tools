@@ -494,6 +494,15 @@ class HistoryStatsTest(MappingCase):
             mapping.history_stats(day)["steps"][2]["duration"], {"days": 1, **ZERO}
         )
 
+    def test_min_state_duration_goes_into_the_section_of_the_options_step(self) -> None:
+        # The form holds it in the section additional_settings (L14).
+        proposal = mapping.history_stats(dict(self.BAY, min_state_duration="00:00:20"))
+        self.assertEqual(
+            proposal["steps"][2]["additional_settings"],
+            {"min_state_duration": {**ZERO, "days": 0, "seconds": 20}},
+        )
+        self.assertEqual(proposal["steps"][2]["end"], "{{ now() }}")
+
     def test_type_defaults_to_time(self) -> None:
         proposal = mapping.history_stats(self.without("type"))
         self.assertEqual(proposal["steps"][0]["type"], "time")
@@ -510,9 +519,9 @@ class HistoryStatsTest(MappingCase):
 
     def test_option_with_no_field_is_refused(self) -> None:
         self.assert_refused(
-            "min_state_duration",
+            "no_such_option",
             mapping.history_stats,
-            dict(self.BAY, min_state_duration="00:01"),
+            dict(self.BAY, no_such_option="00:01"),
         )
 
     def test_no_source_entity_is_refused(self) -> None:

@@ -131,7 +131,7 @@ class ChecksTest(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "validate.yaml").read_text(
             encoding="utf-8"
         )
-        self.assertIn("home-assistant/actions/hassfest@master", workflow)
+        self.assertRegex(workflow, r"home-assistant/actions/hassfest@[0-9a-f]{40}\n")
         self.assertTrue(
             _validate.HASSFEST_IMAGE.startswith("ghcr.io/home-assistant/hassfest@")
         )
@@ -238,6 +238,14 @@ class HassfestTest(unittest.TestCase):
         # The host's shell gets one string, which splits into the docker command again.
         self.assertEqual(shlex.split(command[6]), _validate.hassfest_command(None))
         self.assertEqual(len(command), 7)
+
+    def test_tar_stream_holds_only_the_files_that_git_tracks(self) -> None:
+        # An untracked file, such as an editor's swap file, stays out (L18).
+        manifest = "custom_components/config_tools/manifest.json"
+        with mock.patch.object(_validate, "tracked_files", return_value=[manifest]):
+            stream = _validate.integration_tar()
+        with tarfile.open(fileobj=io.BytesIO(stream)) as archive:
+            self.assertEqual(archive.getnames(), [manifest])
 
     def test_tar_stream_holds_the_integration_and_no_cache(self) -> None:
         with tarfile.open(fileobj=io.BytesIO(_validate.integration_tar())) as archive:
@@ -515,6 +523,18 @@ class TreeTest(unittest.TestCase):
         passed, output = self._tree_check()
         self.assertFalse(passed)
         self.assertIn("?? new.txt", output)
+
+    def test_change_that_git_status_does_not_show_fails(self) -> None:
+        # git status shows no path with skip-worktree or assume-unchanged (L18).
+        for flag in ("--skip-worktree", "--assume-unchanged"):
+            with self.subTest(flag=flag):
+                _git(self.repo, "update-index", flag, "a.txt")
+                (self.repo / "a.txt").write_text("hidden\n", encoding="utf-8")
+                passed, output = self._tree_check()
+                self.assertFalse(passed)
+                self.assertIn("a.txt", output)
+                _git(self.repo, "update-index", f"--no-{flag[2:]}", "a.txt")
+                (self.repo / "a.txt").write_text("one\n", encoding="utf-8")
 
     def test_staged_change_passes_and_a_change_left_out_fails(self) -> None:
         (self.repo / "a.txt").write_text("two\n", encoding="utf-8")

@@ -316,7 +316,16 @@ def history_stats(
     no_marker(definition)
     _only(
         definition,
-        ("name", "entity_id", "state", "type", "start", "end", "duration"),
+        (
+            "name",
+            "entity_id",
+            "state",
+            "type",
+            "start",
+            "end",
+            "duration",
+            "min_state_duration",
+        ),
         "history_stats",
     )
     kind = definition.get("type", "time")
@@ -336,6 +345,12 @@ def history_stats(
     if len(options) != 2:
         raise Refusal("the form needs exactly two of start, end and duration")
     options["state_class"] = "measurement"
+    if "min_state_duration" in definition:
+        # The options step holds it in its section additional_settings
+        # (components/history_stats/config_flow.py lines 150 to 153 of 2026.11.3).
+        options["additional_settings"] = {
+            "min_state_duration": duration(definition["min_state_duration"], days=True)
+        }
     name = _name(definition, fallback_name)
     return _proposal(
         "history_stats",

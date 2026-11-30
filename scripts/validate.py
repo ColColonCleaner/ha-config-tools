@@ -216,15 +216,26 @@ def full_type_check(environment: Mapping[str, str]) -> Result:
     return python_check(arguments, environment)
 
 
+def tracked_files() -> list[str]:
+    """Return the paths under custom_components that the index of git holds."""
+    done = subprocess.run(
+        ["git", "ls-files", "-z", "--", "custom_components"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+    )
+    return [path for path in done.stdout.decode("utf-8").split("\0") if path]
+
+
 def integration_tar() -> bytes:
-    """Return the folder custom_components as a tar stream, with no bytecode cache."""
+    """Return the tracked files of custom_components as a tar stream.
+
+    An untracked file, such as an editor's swap file, stays out of the build.
+    """
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w") as archive:
-        archive.add(
-            ROOT / "custom_components",
-            arcname="custom_components",
-            filter=lambda member: None if "__pycache__" in member.name else member,
-        )
+        for path in tracked_files():
+            archive.add(ROOT / path, arcname=path, recursive=False)
     return stream.getvalue()
 
 
@@ -350,6 +361,23 @@ def tree_check(environment: Mapping[str, str]) -> Result:
     if done.returncode != 0:
         return False, done.stdout + done.stderr
     left_out = [line for line in done.stdout.splitlines() if line[1:2] != " "]
+    # git status shows no change of a path that is marked skip-worktree or assume
+    # unchanged. `git ls-files -v` tags such a path with S or a lowercase letter.
+    marked = subprocess.run(
+        ["git", "ls-files", "-v"],
+        cwd=ROOT,
+        env=dict(environment),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    left_out += [
+        f"{line} (marked, so git status hides its change)"
+        for line in marked.stdout.splitlines()
+        if line[:1] == "S" or line[:1].islower()
+    ]
     if not left_out:
         return True, ""
     return False, (

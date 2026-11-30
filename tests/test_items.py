@@ -222,6 +222,18 @@ class KeyedFileTest(unittest.TestCase):
         self.assertEqual(list(item), ["id", "name", "entities", "icon"])
 
 
+class DurationTest(unittest.TestCase):
+    """A duration reads as Home Assistant's timer writes it (L9)."""
+
+    def test_duration_of_a_day_has_whole_hours(self) -> None:
+        self.assertEqual(
+            items.as_json(
+                {"a": datetime.timedelta(days=1), "b": datetime.timedelta(seconds=3)}
+            ),
+            {"a": "24:00:00", "b": "0:00:03"},
+        )
+
+
 class ItemWithNoIdTest(unittest.TestCase):
     """An item with no ID is found by no key (L2)."""
 

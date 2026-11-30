@@ -311,9 +311,16 @@ class _Run:
     """
 
     def __init__(
-        self, api: Api, batch: str, item: dict[str, Any], timeout: int
+        self,
+        api: Api,
+        batch: str,
+        item: dict[str, Any],
+        timeout: int,
+        found: Callable[[], Awaitable[list[dict[str, Any]]]],
     ) -> None:
         self.api, self.batch, self.item, self.timeout = api, batch, item, timeout
+        # The YAML entities of now, which one parse serves for each entity of a batch.
+        self.found = found
         self.entity_id: str = item["entity_id"]
         self.path = storage.record_path(api.config_dir, batch, self.entity_id)
         self._record: dict[str, Any] | None = None
@@ -389,7 +396,7 @@ class _Run:
 
     async def precheck(self) -> None:
         api, entry = self.api, self.api.registry_entry(self.entity_id)
-        still = plan.find_yaml(self.entity_id, entry, await api.load_entities())
+        still = plan.find_yaml(self.entity_id, entry, await self.found())
         if still is not None:
             await self.fail(
                 "precheck",
@@ -425,7 +432,7 @@ class _Run:
         if self.record["steps"].get("make") == "ok":
             return
         still = plan.find_yaml(
-            self.entity_id, self.record.get("registry"), await self.api.load_entities()
+            self.entity_id, self.record.get("registry"), await self.found()
         )
         if still is not None:
             await self.fail(
@@ -684,11 +691,21 @@ async def convert(
     with the same batch code continues from the records.
     """
 
+    loaded: list[list[dict[str, Any]]] = []
+
+    async def found() -> list[dict[str, Any]]:
+        # One parse of the YAML serves each entity of the batch. The operator removes
+        # the definitions before the convert, so the parse of its start is current.
+        if not loaded:
+            loaded.append(await api.load_entities())
+        return loaded[0]
+
     async def action() -> dict[str, Any]:
         document = await _document(api, entity_ids, batch)
         assert batch is not None
         results = [
-            await _Run(api, batch, item, timeout).go() for item in document["items"]
+            await _Run(api, batch, item, timeout, found).go()
+            for item in document["items"]
         ]
         return {"batch": batch, "converted": results}
 

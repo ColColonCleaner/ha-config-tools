@@ -61,12 +61,21 @@ def section(changelog: str, name: str) -> str | None:
     ends before the next level 2 heading, and keeps each deeper heading.
     """
     heading = re.compile(rf"^## {re.escape(name)}(?: - .*)?[ \t]*$", re.MULTILINE)
-    found = heading.search(changelog)
-    if found is None:
+    found = list(heading.finditer(changelog))
+    if not found:
         return None
-    rest = changelog[found.end() :]
-    following = re.search(r"^## ", rest, re.MULTILINE)
-    return (rest[: following.start()] if following else rest).strip()
+    if len(found) > 1:
+        raise ReleaseError(f"CHANGELOG.md has two headings for {name}.")
+    kept: list[str] = []
+    fenced = False
+    for line in changelog[found[0].end() :].split("\n"):
+        # A line in a fenced block is text, also when it starts like a heading.
+        if line.startswith("```"):
+            fenced = not fenced
+        elif line.startswith("## ") and not fenced:
+            break
+        kept.append(line)
+    return "\n".join(kept).strip()
 
 
 def notes_for(tag: str, root: Path) -> str:
@@ -160,7 +169,11 @@ def publish(
             f"GitHub answered {status} to the creation of the release {tag}, "
             f"and {CREATED} means that the release exists: {answer[:500]}"
         )
-    return str(json.loads(answer).get("html_url", ""))
+    try:
+        return str(json.loads(answer).get("html_url", ""))
+    except (ValueError, AttributeError):
+        # The release exists. Its address is only a convenience of the output.
+        return ""
 
 
 def main(
@@ -178,6 +191,13 @@ def main(
         return 2
     tag = tags[0]
     try:
+        if to_publish and environment.get("GITHUB_ACTIONS") != "true":
+            # GitHub makes a tag that does not exist on the default branch. The release
+            # workflow checks out the tag and compares it before this script runs.
+            raise ReleaseError(
+                "A release comes only from the release workflow, which checks the tag "
+                "first. Push the tag, or run the workflow by hand."
+            )
         notes = notes_for(tag, ROOT)
         if to_publish:
             print(f"Release {tag}: {publish(tag, notes, environment, opener)}")

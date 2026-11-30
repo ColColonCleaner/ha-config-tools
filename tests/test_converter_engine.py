@@ -162,6 +162,7 @@ class Fake:
             self.states[entity_id] = copy.deepcopy(RESTORED)
 
     async def load_entities(self) -> list[dict[str, Any]]:
+        self.loads = getattr(self, "loads", 0) + 1
         return self.found
 
     def registry_entries(self) -> list[dict[str, Any]]:
