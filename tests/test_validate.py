@@ -251,6 +251,20 @@ class IntegrationCheckTest(unittest.TestCase):
             f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}" '
             f'"{self.seen.as_posix()}"'
         )
+        self.version_seen = folder / "version.txt"
+        version_script = folder / "version.py"
+        version_script.write_text(
+            "import os, sys\n"
+            "when = 'after' if os.path.exists(sys.argv[1]) else 'before'\n"
+            "open(sys.argv[2], 'w', encoding='utf-8').write(when)\n"
+            "print('the version check ran')\n"
+            "sys.exit(int(sys.argv[3]))\n",
+            encoding="utf-8",
+        )
+        self.version_check = (
+            f'"{Path(sys.executable).as_posix()}" "{version_script.as_posix()}" '
+            f'"{self.seen.as_posix()}" "{self.version_seen.as_posix()}"'
+        )
         self.ran: list[tuple[str, ...]] = []
 
         def python_check(arguments, environment):
@@ -320,6 +334,46 @@ class IntegrationCheckTest(unittest.TestCase):
         )
         self.assertFalse(passed)
         self.assertIn("is not on this machine", output)
+        self.assertEqual(self.ran, [])
+
+    def test_run_with_no_version_check_starts_none(self) -> None:
+        passed, output = _validate.integration_check(self._environment())
+        self.assertTrue(passed)
+        self.assertFalse(self.version_seen.exists())
+        self.assertNotIn("the version check ran", output)
+
+    def test_version_check_runs_before_the_deploy(self) -> None:
+        passed, output = _validate.integration_check(
+            self._environment(CONFIG_TOOLS_TEST_VERSION_CHECK=f"{self.version_check} 0")
+        )
+        self.assertTrue(passed)
+        self.assertEqual(self.version_seen.read_text(encoding="utf-8"), "before")
+        self.assertTrue(self.seen.exists())
+        self.assertIn("the version check ran", output)
+        self.assertIn("the build is in place", output)
+
+    def test_failed_version_check_sends_no_build_and_runs_no_test(self) -> None:
+        passed, output = _validate.integration_check(
+            self._environment(CONFIG_TOOLS_TEST_VERSION_CHECK=f"{self.version_check} 1")
+        )
+        self.assertFalse(passed)
+        self.assertIn("The version check ended with exit code 1", output)
+        self.assertIn("no build went to the test instance", output)
+        self.assertIn("the version check ran", output)
+        self.assertFalse(self.seen.exists())
+        self.assertEqual(self.ran, [])
+
+    def test_missing_version_check_program_is_a_failed_check_and_no_crash(
+        self,
+    ) -> None:
+        passed, output = _validate.integration_check(
+            self._environment(
+                CONFIG_TOOLS_TEST_VERSION_CHECK="no-such-program-of-this-test x"
+            )
+        )
+        self.assertFalse(passed)
+        self.assertIn("is not on this machine", output)
+        self.assertFalse(self.seen.exists())
         self.assertEqual(self.ran, [])
 
     def test_failed_tests_fail_the_check(self) -> None:

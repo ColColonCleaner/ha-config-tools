@@ -56,6 +56,8 @@ The validation script takes three environment variables for these tests. `CONFIG
 
 The check fails when one of the three variables has no value. The Validate workflow on GitHub has no test instance, so it does not run this check.
 
+A fourth variable is optional. `CONFIG_TOOLS_TEST_VERSION_CHECK` holds a command that exits with 0 when the test instance runs the Home Assistant version that the tests must prove. The script runs it before the deploy. When it fails, no build goes to the test instance, and no integration test runs.
+
 To run the tests alone, against a build that is on the test instance:
 
 ```bash

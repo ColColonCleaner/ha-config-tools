@@ -27,6 +27,11 @@ CONFIG_TOOLS_TEST_DEPLOY
     A command that puts a build on the test instance and restarts it. The script gives it
     the folder custom_components as a tar stream on its standard input, and takes an exit
     code of 0 as a build that is in place. Write its paths with forward slashes.
+CONFIG_TOOLS_TEST_VERSION_CHECK
+    Optional. A command that exits with 0 when the test instance runs the version of Home
+    Assistant that the tests must prove, such as the version of the instance that will
+    run the integration. The script runs it before the deploy. When it fails, no build
+    goes to the test instance, and no integration test runs.
 
 The integration tests are the files of the folder integration_tests. They first wait
 until the instance runs, and they call each tool over MCP, as an MCP client does.
@@ -140,6 +145,8 @@ INTEGRATION_VARIABLES: tuple[str, ...] = (
     "CONFIG_TOOLS_TEST_DEPLOY",
 )
 DEPLOY_VARIABLE = "CONFIG_TOOLS_TEST_DEPLOY"
+# The optional command that checks the version of the test instance before the deploy.
+VERSION_CHECK_VARIABLE = "CONFIG_TOOLS_TEST_VERSION_CHECK"
 
 type Result = tuple[bool, str]
 type Check = tuple[str, Callable[[], Result]]
@@ -248,7 +255,9 @@ def integration_check(environment: Mapping[str, str]) -> Result:
     """Put the build on the test instance, and run the integration tests against it.
 
     A variable with no value fails the check: a run with no test instance must not look
-    like a run that passed. The deploy command gets the same tar stream as hassfest.
+    like a run that passed. The version check is optional, and it runs first, so a test
+    instance at another version gets no build. The deploy command gets the same tar
+    stream as hassfest.
     """
     missing = [name for name in INTEGRATION_VARIABLES if not environment.get(name)]
     if missing:
@@ -256,6 +265,24 @@ def integration_check(environment: Mapping[str, str]) -> Result:
             f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set. "
             "The comment at the top of scripts/validate.py says what each one holds."
         )
+    output = ""
+    if environment.get(VERSION_CHECK_VARIABLE):
+        command = shlex.split(environment[VERSION_CHECK_VARIABLE])
+        try:
+            checked = subprocess.run(
+                command,
+                env=without_git(environment),
+                capture_output=True,
+                check=False,
+            )
+        except FileNotFoundError:
+            return False, f"The program {command[0]} is not on this machine."
+        output = (checked.stdout + checked.stderr).decode("utf-8", errors="replace")
+        if checked.returncode != 0:
+            return False, (
+                f"The version check ended with exit code {checked.returncode}, so no "
+                f"build went to the test instance, and no integration test ran.\n{output}"
+            )
     command = shlex.split(environment[DEPLOY_VARIABLE])
     try:
         deployed = subprocess.run(
@@ -267,7 +294,7 @@ def integration_check(environment: Mapping[str, str]) -> Result:
         )
     except FileNotFoundError:
         return False, f"The program {command[0]} is not on this machine."
-    output = (deployed.stdout + deployed.stderr).decode("utf-8", errors="replace")
+    output += (deployed.stdout + deployed.stderr).decode("utf-8", errors="replace")
     if deployed.returncode != 0:
         return False, (
             f"The deploy command ended with exit code {deployed.returncode}, so no "
