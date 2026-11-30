@@ -5,6 +5,10 @@ a helper that stores its value, an automation with its trigger that writes the v
 and a template helper that shows it. The test makes the first two with the tools for a
 storage helper and for an automation, and the third with the converter. It measures the
 behaviour of the YAML entity first, and then the same behaviour of the three parts.
+
+The storing helper and the automation take the name of the entity. So the three parts
+have one object ID in three domains, and a search for it shows the three. The automation
+gets a category, which groups the automations of this kind.
 """
 
 from __future__ import annotations
@@ -20,20 +24,25 @@ PLAN = "config_tools__plan_conversion"
 CONVERT = "config_tools__convert_entities"
 SAVE_HELPER = "config_tools__save_helper"
 SAVE_AUTOMATION = "config_tools__save_automation"
+SET_CATEGORY = "config_tools__set_category"
 
 PACKAGE = "config_tools_trigger"
 FILE = Path(__file__).parent / "fixtures" / "config_tools_trigger.yaml"
 SOURCE = "binary_sensor.config_tools_trigger_source"
-HELD = "binary_sensor.config_tools_trigger_held"
 HELD_TITLE = "Config Tools Trigger Held"
-TIMER_ID = "config_tools_trigger_held_hold"
-TIMER = f"timer.{TIMER_ID}"
-AUTOMATION = "config_tools_trigger_hold"
+# The object ID of the YAML entity, which the timer and the automation take too.
+OBJECT_ID = "config_tools_trigger_held"
+HELD = f"binary_sensor.{OBJECT_ID}"
+TIMER_ID = OBJECT_ID
+TIMER = f"timer.{OBJECT_ID}"
+AUTOMATION = OBJECT_ID
+AUTOMATION_ENTITY = f"automation.{OBJECT_ID}"
+CATEGORY = "Config Tools Trigger Test"
 # The auto_off time of the YAML entity, in seconds, which is the duration of the timer.
 HOLD = 3
 STATE = f"{{{{ is_state('{TIMER}', 'active') }}}}"
 AUTOMATION_CONFIG: dict[str, Any] = {
-    "alias": "Config Tools Trigger Held - hold",
+    "alias": HELD_TITLE,
     "description": "An integration test of ha-config-tools made this automation.",
     "triggers": [{"trigger": "state", "entity_id": SOURCE}],
     "conditions": [],
@@ -73,6 +82,9 @@ class TriggerConversionTest(unittest.TestCase):
         for entry in self.instance.registry_entities():
             if entry["entity_id"] == HELD:
                 self.instance.remove_registry_entry(HELD)
+        for category in self.instance.categories("automation"):
+            if category["name"] == CATEGORY:
+                self.instance.delete_category("automation", category["category_id"])
         self.instance.delete_state(SOURCE)
 
     def apply(self, tool: str, **arguments: Any) -> ToolReply:
@@ -116,6 +128,14 @@ class TriggerConversionTest(unittest.TestCase):
         self.seconds_until("on", 3)
         self.source("off")
         self.assertLess(self.seconds_until("off", 3), HOLD - 1)
+        # A further trigger while the source is on starts the time again: the entity
+        # stays on past the first time, and turns off one whole time after that trigger.
+        self.source("on")
+        self.seconds_until("on", 3)
+        time.sleep(HOLD - 1.5)
+        self.instance.set_state(SOURCE, "on", {"again": True})
+        self.assertGreater(self.seconds_until("off", HOLD + 4), HOLD - 0.8)
+        self.source("off")
 
     def test_entity_with_a_trigger_becomes_a_timer_an_automation_and_a_helper(
         self,
@@ -134,12 +154,13 @@ class TriggerConversionTest(unittest.TestCase):
         ]
         self.assertIsNone(yaml_entry["config_entry_id"])
 
-        # The storing helper and the automation, each with its tool.
+        # The storing helper and the automation, each with its tool and with the name of
+        # the entity. Each one gets the object ID of the entity in its own domain.
         timer = self.apply(
             SAVE_HELPER,
             kind="timer",
             config={
-                "name": f"{HELD_TITLE} Hold",
+                "name": HELD_TITLE,
                 "duration": f"00:00:0{HOLD}",
                 "restore": True,
             },
@@ -151,6 +172,14 @@ class TriggerConversionTest(unittest.TestCase):
             SAVE_AUTOMATION, automation=AUTOMATION, config=AUTOMATION_CONFIG
         )
         self.assertEqual(automation.data["id"], AUTOMATION)
+        self.instance.wait_for_state(AUTOMATION_ENTITY)
+        grouped = self.apply(
+            SET_CATEGORY, entity_id=AUTOMATION_ENTITY, category=CATEGORY
+        )
+        self.assertEqual(
+            (grouped.data["scope"], grouped.data["made_category"]),
+            ("automation", True),
+        )
 
         # The plan refuses the entity with no state template, and takes it with one.
         refused = self.instance.call_tool(PLAN, {"entity_ids": [HELD]})
