@@ -20,6 +20,7 @@ dashboard_tools = load("dashboard_tools")
 converter_tools = load("converter_tools")
 entry_tools = load("entry_tools")
 setting_tools = load("setting_tools")
+helper_tools = load("helper_tools")
 llm = load("llm")
 
 FILE = """\
@@ -432,12 +433,13 @@ class PlatformTest(unittest.TestCase):
             *converter_tools.converter_tools(),
             *entry_tools.entry_tools(),
             *setting_tools.setting_tools(),
+            *helper_tools.helper_tools(),
         ]
         self.assertEqual(
             [tool.name for tool in got.tools], [tool.name for tool in expected]
         )
-        self.assertEqual(len(got.tools), 19)
-        self.assertEqual(len({tool.name for tool in got.tools}), 19)
+        self.assertEqual(len(got.tools), 22)
+        self.assertEqual(len({tool.name for tool in got.tools}), 22)
         self.assertIn("config_tools__", got.prompt)
         self.assertIn("dashboards", got.prompt)
 

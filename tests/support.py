@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field, replace
 import importlib.util
+import json
+import logging
 from pathlib import Path
 import re
 import sys
@@ -170,6 +172,139 @@ async def _get_integration(hass: Any, domain: str) -> Any:
     if domain not in hass.integration_types:
         raise IntegrationNotFound(domain)
     return SimpleNamespace(integration_type=hass.integration_types[domain])
+
+
+WEBSOCKET_KEY = "websocket_api"
+
+
+class ActiveConnection:
+    """Stand-in for websocket_api.ActiveConnection: it runs one registered command.
+
+    A command is registered in `hass.data` under the domain of the WebSocket API, as
+    (handler, schema). The answer goes to the function that the connection got: a
+    result as JSON bytes, and an error as a dict, as Home Assistant sends them.
+    """
+
+    def __init__(
+        self,
+        logger: Any,
+        hass: Any,
+        send_message: Any,
+        user: Any,
+        refresh_token: Any,
+        remote: Any,
+    ) -> None:
+        self.hass, self.user, self._send = hass, user, send_message
+        hass.connections.append(self)
+        self.closed = False
+
+    def async_handle(self, message: dict[str, Any]) -> None:
+        registered = self.hass.data.get(WEBSOCKET_KEY, {}).get(message["type"])
+        if registered is None:
+            self.send_error(message["id"], "unknown_command", "Unknown command.")
+            return
+        handler, schema = registered
+        try:
+            handler(self.hass, self, schema(message))
+        except Invalid as error:
+            self.send_error(message["id"], "invalid_format", str(error))
+
+    def send_result(self, message_id: int, result: Any = None) -> None:
+        answer = {"id": message_id, "type": "result", "success": True, "result": result}
+        self._send(json.dumps(answer).encode("utf-8"))
+
+    def send_error(self, message_id: int, code: str, message: str) -> None:
+        self._send(
+            {
+                "id": message_id,
+                "type": "result",
+                "success": False,
+                "error": {"code": code, "message": message},
+            }
+        )
+
+    def async_handle_close(self) -> None:
+        self.closed = True
+
+
+class HelperCollection:
+    """Stand-in for the storage helpers of one kind, with their four commands.
+
+    A helper has a name and the optional fields of `optional`. As in Home Assistant, an
+    update takes the whole fields of a helper, and the ID of a new helper comes from
+    its name. Each helper has an entity in the entity registry.
+    """
+
+    def __init__(self, hass: Any, kind: str, optional: tuple[str, ...]) -> None:
+        self.hass, self.kind, self.optional = hass, kind, optional
+        self.items: dict[str, dict[str, Any]] = {}
+        # The command that gets no answer, for a test of the wait.
+        self.silent: str | None = None
+        commands = hass.data.setdefault(WEBSOCKET_KEY, {})
+        for action in ("list", "create", "update", "delete"):
+            commands[f"{kind}/{action}"] = (
+                getattr(self, f"_{action}"),
+                lambda message, action=action: self._checked(action, message),
+            )
+
+    def _checked(self, action: str, message: dict[str, Any]) -> dict[str, Any]:
+        """Validate a command as the schema of Home Assistant does."""
+        allowed = {"id", "type"}
+        if action in ("update", "delete"):
+            allowed.add(f"{self.kind}_id")
+        if action in ("create", "update"):
+            allowed |= {"name", *self.optional}
+            if "name" not in message:
+                raise Invalid("required key not provided @ data['name']")
+        extra = sorted(set(message) - allowed)
+        if extra:
+            raise Invalid(f"extra keys not allowed @ data['{extra[0]}']")
+        return dict(message)
+
+    def _fields(self, message: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: value
+            for key, value in message.items()
+            if key not in ("id", "type", f"{self.kind}_id")
+        }
+
+    def _list(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
+        if self.silent == "list":
+            return
+        connection.send_result(message["id"], list(self.items.values()))
+
+    def _create(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
+        if not connection.user.is_admin:
+            connection.send_error(message["id"], "unauthorized", "Unauthorized")
+            return
+        fields = self._fields(message)
+        helper_id = re.sub(r"[^a-z0-9]+", "_", str(fields["name"]).lower()).strip("_")
+        item = {"id": helper_id, **fields}
+        self.items[helper_id] = item
+        hass.entity_registry.entries.append(
+            RegistryEntry(f"{self.kind}.{helper_id}", helper_id, self.kind)
+        )
+        connection.send_result(message["id"], item)
+
+    def _update(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
+        helper_id = message[f"{self.kind}_id"]
+        if helper_id not in self.items:
+            connection.send_error(
+                message["id"], "not_found", f"Unable to find {self.kind}_id {helper_id}"
+            )
+            return
+        self.items[helper_id] = {"id": helper_id, **self._fields(message)}
+        connection.send_result(message["id"], self.items[helper_id])
+
+    def _delete(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
+        helper_id = message[f"{self.kind}_id"]
+        if self.items.pop(helper_id, None) is None:
+            connection.send_error(
+                message["id"], "not_found", f"Unable to find {self.kind}_id {helper_id}"
+            )
+            return
+        hass.entity_registry.async_remove(f"{self.kind}.{helper_id}")
+        connection.send_result(message["id"])
 
 
 EXPOSED_KEY = "homeassistant.exposed_entities"
@@ -371,6 +506,12 @@ def install_stand_ins() -> None:
     devices.async_entries_for_config_entry = lambda registry, entry_id: [
         device for device in registry.devices if entry_id in device.config_entries
     ]
+    websocket = _module("homeassistant.components.websocket_api")
+    websocket.DOMAIN = WEBSOCKET_KEY
+    websocket.ActiveConnection = ActiveConnection
+    _module(
+        "homeassistant.components.websocket_api.http"
+    ).WebSocketAdapter = logging.LoggerAdapter
     loader = _module("homeassistant.loader")
     loader.IntegrationNotFound = IntegrationNotFound
     loader.async_get_integration = _get_integration
@@ -530,6 +671,14 @@ class Hass:
         self.entity_registry = EntityRegistry()
         self.ran_in_executor: list[str] = []
         self.task_names: list[str | None] = []
+        # The users of Home Assistant by their IDs, and each connection of the stand-in
+        # for the WebSocket API that a call made.
+        self.users: dict[str, Any] = {
+            "user-1": SimpleNamespace(id="user-1", is_admin=True),
+            "user-2": SimpleNamespace(id="user-2", is_admin=False),
+        }
+        self.auth = SimpleNamespace(async_get_user=self._user)
+        self.connections: list[ActiveConnection] = []
         self.exposure = Exposure()
         self.data: dict[str, Any] = {EXPOSED_KEY: self.exposure}
         self.action_calls: list[tuple[str, str, dict[str, Any], bool, Any]] = []
@@ -554,6 +703,9 @@ class Hass:
             async_get_entry=self._entry,
             async_remove=self._async_remove,
         )
+
+    async def _user(self, user_id: str) -> Any:
+        return self.users.get(user_id)
 
     def _entry(self, entry_id: str) -> ConfigEntry | None:
         return next((e for e in self.entries if e.entry_id == entry_id), None)

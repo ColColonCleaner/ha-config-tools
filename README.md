@@ -23,6 +23,9 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__delete_config_entry` | Deletes one config entry: a helper, or one setup of an integration, with each entity of it. |
 | `config_tools__set_exposure` | Exposes entities to one assistant, or hides them from it. Its dry run reads the exposure of each entity. |
 | `config_tools__set_category` | Sets the category of one automation, script, scene or helper, and makes a category of a new name. |
+| `config_tools__list_helpers` | Returns each helper of one kind that has no config entry: a counter, a timer, a schedule, or one of the six input helpers. It only reads. |
+| `config_tools__save_helper` | Makes such a helper, or changes one that exists. |
+| `config_tools__delete_helper` | Deletes such a helper, with its entity. |
 
 The tools for automations, scripts and scenes find only an item that an editor of the UI holds. An item in another YAML file, such as a package, is not in the editor's file.
 
@@ -54,6 +57,14 @@ Before a change, the tool writes a record file with the item's configuration bef
 `config_tools__set_exposure` also works in two calls, for 1 to 100 entities and one assistant. The assistant is `conversation` for Assist, or `cloud.alexa` or `cloud.google_assistant` for Home Assistant Cloud. Its record keeps the exposure of each entity from before the change.
 
 `config_tools__set_category` takes the entity ID of the item and the name of the category. The UI shows a category on four pages, and each page has its own categories: automations, scripts, scenes and helpers. The tool takes the page from the entity's domain, and you can name it as the `scope`. The empty name takes the item out of its category. The tool deletes no category.
+
+### The helpers with no config entry
+
+Nine kinds of helper have no config entry, so the tools of Home Assistant for config entries do not make them: `counter`, `input_boolean`, `input_button`, `input_datetime`, `input_number`, `input_select`, `input_text`, `schedule` and `timer`. The three helper tools are for these kinds. A helper of another kind, such as a template helper, is a config entry.
+
+`config_tools__save_helper` takes the fields of the helper's form in the UI, such as `name`, `icon`, and `min` and `max` for an `input_number`. Home Assistant validates the fields with its own rules, and the dry run returns its refusal. With no helper ID, the tool makes a new helper, and Home Assistant makes the ID from the name. For a helper that exists, give only the fields to change. A field with the value `null` leaves the helper.
+
+Home Assistant has no function that gives these helpers to an integration. The UI makes them with commands of the WebSocket API, and the tools send the same commands from inside Home Assistant, with the rights of the user of the call. The developer documents of Home Assistant do not describe this use. So the integration tests make, change and delete a helper of each of the nine kinds on a real instance.
 
 An editor of the UI can save the same item at the same moment. The tool reads the file again directly before its write. It cannot take the editor's lock, so one of two saves in the same moment can be lost.
 

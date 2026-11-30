@@ -105,6 +105,8 @@ The integration calls the functions of Home Assistant core, and it copies no tex
 
 The converter sends the values of a YAML definition to the helper forms of Home Assistant, and `converter/api.py` calls private functions of the entity registry and of the template form. A release of Home Assistant can change each of them. So a proof and a conversion stop on a version other than `TESTED_VERSION` in `converter/mapping.py`.
 
+The helper tools also use a part of Home Assistant that its developer documents do not describe for an integration. `commands.py` sends a command of the WebSocket API from inside Home Assistant, through the class `ActiveConnection` of the WebSocket API. The helper tools do not stop on another version. The integration tests make, change and delete a helper of each of the nine kinds, so they find a change of this part before a release.
+
 To move the integration to a new version of Home Assistant:
 
 1. Bring the test instance to that version.

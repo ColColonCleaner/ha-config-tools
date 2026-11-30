@@ -233,6 +233,26 @@ class Instance:
             }
         )
 
+    def storage_helpers(self, kind: str) -> list[dict[str, Any]]:
+        """Return the storage helpers of one kind, as the helpers page of the UI does."""
+        (reply,) = self.websocket({"type": f"{kind}/list"})
+        if not reply["success"]:
+            raise RuntimeError(f"The list of {kind} helpers failed: {reply['error']}")
+        listed: list[dict[str, Any]] = reply["result"]
+        return listed
+
+    def change_storage_helper(
+        self, kind: str, action: str, helper_id: str, **fields: Any
+    ) -> None:
+        """Update or delete one storage helper, as the helpers page of the UI does."""
+        (reply,) = self.websocket(
+            {"type": f"{kind}/{action}", f"{kind}_id": helper_id, **fields}
+        )
+        if not reply["success"]:
+            raise RuntimeError(
+                f"The {action} of the {kind} helper {helper_id} failed: {reply['error']}"
+            )
+
     def exposed_entities(self) -> dict[str, dict[str, bool]]:
         """Return each exposed entity with its assistants, as the UI reads the list."""
         (reply,) = self.websocket({"type": "homeassistant/expose_entity/list"})
