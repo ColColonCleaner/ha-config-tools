@@ -60,7 +60,7 @@ The tools are then part of the set **Home Assistant**. To take them out again, d
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) holds the standards of the repository: the validation before a commit, and the words of its texts.
+[CONTRIBUTING.md](CONTRIBUTING.md) holds the standards of the repository: the validation before a commit, the words of its texts, and the steps of a release.
 
 ## License
 

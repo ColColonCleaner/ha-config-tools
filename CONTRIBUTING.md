@@ -2,7 +2,7 @@
 
 Issues and pull requests are welcome. Please include your Home Assistant version, the name of the tool, and its result.
 
-The [README](README.md) holds what a user of the integration needs. This document holds the standards of the repository: the validation before a commit, and the words of its texts.
+The [README](README.md) holds what a user of the integration needs. This document holds the standards of the repository: the validation before a commit, the words of its texts, and the steps of a release.
 
 ## Validation
 
@@ -84,3 +84,23 @@ This repository uses one word for one thing in each of its texts: the README, th
 | An entry of the issue list on GitHub | **issue** | |
 | Home Assistant sets the integration up | the integration's **setup** | start |
 | The checks before a commit | **validation**, with a **check** as one part of it | |
+
+## Releasing
+
+Each version has a release on GitHub. Its tag is `v` plus the manifest's version, such as `v0.1.0`. Home Assistant shows that tag as the integration's version. For a repository with no release, Home Assistant shows a commit hash.
+
+1. Set `version` in `custom_components/config_tools/manifest.json` to the new version. Give `CHANGELOG.md` an entry for that version, with the date of the release after the version, such as `## 0.1.0 - 2026-12-01`. Leave its section `Unreleased` empty.
+2. Run `python scripts/validate.py`. When each check passes, commit, and push the commit to `main`.
+3. Run `python scripts/release_notes.py` with the tag, such as `python scripts/release_notes.py v0.1.0`. It prints the notes of the release, or it says why the tag is wrong.
+4. Make the tag on that commit, and push it:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The workflow `Release` then runs `scripts/release_notes.py` on GitHub and makes the release, with the changelog entry of the version as its notes. A tag that the script refuses gets no release.
+
+If a run fails for a cause in the workflow, correct the workflow on `main`. Then start the workflow `Release` by hand in the `Actions` tab, and give it the tag. For a cause in the tagged commit, make a new version. In your own fork of this repository, GitHub runs no workflow until you enable GitHub Actions in the `Actions` tab.
+
+Never move a tag that has a release, because Home Assistant installs by the tag. For a correction, make a new version.
