@@ -117,6 +117,14 @@ class ChecksTest(unittest.TestCase):
             tags.extend(found)
         self.assertEqual(len(set(tags)), 1, tags)
         self.assertRegex(tags[0], r"^\d{4}\.\d{1,2}\.\d+$")
+        # The converter stops on another version than the one of its tests, and the
+        # type check reads the core source of that same version.
+        mapping = (
+            ROOT / "custom_components" / "config_tools" / "converter" / "mapping.py"
+        )
+        text = mapping.read_text(encoding="utf-8")
+        tested = re.findall(r'^TESTED_VERSION = "([^"]+)"$', text, re.MULTILINE)
+        self.assertEqual(tested, [tags[0]])
 
     def test_run_holds_each_check_one_time_with_the_integration_tests_last(
         self,

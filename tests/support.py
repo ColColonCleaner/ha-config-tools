@@ -37,6 +37,10 @@ def load(name: str):
     module_name = f"{PACKAGE_NAME}.{name}"
     if module_name in sys.modules:
         return sys.modules[module_name]
+    if "." in name:
+        # A module of a package inside the integration, such as "converter.storage".
+        # The package stand-in names the integration's folder, so the import finds it.
+        return importlib.import_module(module_name)
     spec = importlib.util.spec_from_file_location(module_name, PACKAGE / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
