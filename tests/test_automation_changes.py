@@ -188,7 +188,7 @@ class SaveTest(ChangeTest):
         change = self.run_(automations.async_plan_save(self.hass, "evening", NEW))
         self.save("evening", NEW, change.code)
         order = self.hass.ran_in_executor
-        self.assertLess(order.index("write_record"), order.index("_write_content"))
+        self.assertLess(order.index("write_record"), order.index("_write_if_unchanged"))
 
     def test_save_makes_home_assistant_load_the_one_automation_again(self) -> None:
         change = self.run_(automations.async_plan_save(self.hass, "evening", NEW))

@@ -19,6 +19,8 @@ moment can still lose against it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 from dataclasses import dataclass
 import datetime
 import os
@@ -153,6 +155,8 @@ class Applied:
     state: str | None
     # The path of the record file that holds the item before and after the change.
     record_path: str
+    # The error of the reload after the file write, or None when the reload passed.
+    reload_error: str | None = None
 
 
 def text_of(item: dict[str, Any] | None) -> str | None:
@@ -160,16 +164,30 @@ def text_of(item: dict[str, Any] | None) -> str | None:
     return None if item is None else str(dump(item))
 
 
-def _read_content(path: str, keyed: bool) -> Any:
+def _read_content(path: str, keyed: bool, strict: bool = False) -> Any:
     """Return the content of the file: a mapping for a keyed file, and else a list.
 
-    A file that does not exist, or that holds another shape, counts as empty.
+    A file that does not exist, or that holds nothing, counts as empty. A file whose
+    top level has another shape counts as empty for a read. For a write (`strict`) it
+    raises WriteRefused, because the write would replace the whole file with one item.
     """
     empty: Any = {} if keyed else []
     if not os.path.isfile(path):
         return empty
     content = load_yaml(path)
-    return content if isinstance(content, dict if keyed else list) else empty
+    if not content:
+        # Home Assistant's load_yaml gives an empty mapping for an empty file.
+        return empty
+    if isinstance(content, dict if keyed else list):
+        return content
+    if strict:
+        raise WriteRefused(
+            f"The file {os.path.basename(path)} holds a {type(content).__name__} at "
+            f"its top, and the editor of the UI keeps a "
+            f"{'mapping' if keyed else 'list'} there. The tool changes no such file. "
+            "Correct the file first."
+        )
+    return empty
 
 
 def _write_content(path: str, content: Any) -> None:
@@ -177,9 +195,30 @@ def _write_content(path: str, content: Any) -> None:
     write_utf8_file_atomic(path, dump(content))
 
 
-async def _async_content(hass: HomeAssistant, kind: Kind) -> Any:
+def _write_if_unchanged(path: str, keyed: bool, expected: Any, content: Any) -> None:
+    """Write the new content, when the file still holds what the plan read.
+
+    The editor of the UI takes a lock of its own, so a save there can come between
+    the read of this integration and its write. The new read, the compare and the write
+    run in one job, with no wait between them.
+    """
+    if _read_content(path, keyed, strict=True) != expected:
+        raise WriteRefused(
+            f"The file {os.path.basename(path)} changed after this call read it, for "
+            "example by a save in the UI. Nothing changed. Make a new dry run."
+        )
+    _write_content(path, content)
+
+
+def _remove_record(path: str) -> None:
+    """Remove the record of a change that did not happen."""
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(path)
+
+
+async def _async_content(hass: HomeAssistant, kind: Kind, strict: bool = False) -> Any:
     path = hass.config.path(kind.path)
-    return await hass.async_add_executor_job(_read_content, path, kind.keyed)
+    return await hass.async_add_executor_job(_read_content, path, kind.keyed, strict)
 
 
 def _find(kind: Kind, content: Any, key: str) -> dict[str, Any] | None:
@@ -272,7 +311,7 @@ async def _async_plan_save(
     """Return the change of a save, and the content of the file as it is now."""
     key = _new_key(hass, kind, name)
     await _async_validate(hass, kind, key, config)
-    content = await _async_content(hass, kind)
+    content = await _async_content(hass, kind, strict=True)
     now = _find(kind, content, key)
     new = dict(config) if kind.keyed else ordered_item(key, config, kind.key_order)
     change = Change(
@@ -280,9 +319,24 @@ async def _async_plan_save(
         entity_id=_entity_id(hass, kind, key),
         now=now,
         new=new,
-        code=write_code(now, new),
+        code=_code(kind, key, now, new),
     )
     return change, content
+
+
+def _code(
+    kind: Kind, key: str, now: dict[str, Any] | None, new: dict[str, Any] | None
+) -> str:
+    """Return the change code of one change of one item.
+
+    An item of a keyed file holds no key of its own, so its code also holds the key.
+    Else two scripts with the same content would share one code.
+    """
+    if not kind.keyed:
+        return write_code(now, new)
+    return write_code(
+        {"key": key, "item": now}, None if new is None else {"key": key, "item": new}
+    )
 
 
 async def _async_plan_delete(
@@ -290,7 +344,7 @@ async def _async_plan_delete(
 ) -> tuple[Change, Any]:
     """Return the change of a delete, and the content of the file as it is now."""
     key = item_key(hass, kind, name)
-    content = await _async_content(hass, kind)
+    content = await _async_content(hass, kind, strict=True)
     now = None if key is None else _find(kind, content, key)
     if key is None or now is None:
         raise WriteRefused(
@@ -301,7 +355,7 @@ async def _async_plan_delete(
         entity_id=_entity_id(hass, kind, key),
         now=now,
         new=None,
-        code=write_code(now, None),
+        code=_code(kind, key, now, None),
     )
     return change, content
 
@@ -397,14 +451,31 @@ async def async_save(
             if kind.keyed
             else put_item(content, change.key, change.new)
         )
-        await hass.async_add_executor_job(
-            _write_content, hass.config.path(kind.path), new_content
-        )
+        await _async_write(hass, kind, content, new_content, record_path)
     data = {"id": change.key} if kind.reload_one else {}
-    await hass.services.async_call(
-        kind.domain, RELOAD, data, blocking=True, context=context
-    )
-    return await _async_applied(hass, kind, change.key, record_path)
+    reload_error: str | None = None
+    try:
+        await hass.services.async_call(
+            kind.domain, RELOAD, data, blocking=True, context=context
+        )
+    except HomeAssistantError as error:
+        # The file holds the change, so the result says so, with the reason.
+        reload_error = str(error) or type(error).__name__
+    applied = await _async_applied(hass, kind, change.key, record_path)
+    return dataclasses.replace(applied, reload_error=reload_error)
+
+
+async def _async_write(
+    hass: HomeAssistant, kind: Kind, read: Any, content: Any, record_path: str
+) -> None:
+    """Write the file when it still holds what the plan read, else drop the record."""
+    try:
+        await hass.async_add_executor_job(
+            _write_if_unchanged, hass.config.path(kind.path), kind.keyed, read, content
+        )
+    except WriteRefused:
+        await hass.async_add_executor_job(_remove_record, record_path)
+        raise
 
 
 async def async_delete(
@@ -430,9 +501,7 @@ async def async_delete(
             if kind.keyed
             else remove_item(content, change.key)
         )
-        await hass.async_add_executor_job(
-            _write_content, hass.config.path(kind.path), new_content
-        )
+        await _async_write(hass, kind, content, new_content, record_path)
     entity_id = _entity_id(hass, kind, change.key)
     if entity_id is not None:
         er.async_get(hass).async_remove(entity_id)

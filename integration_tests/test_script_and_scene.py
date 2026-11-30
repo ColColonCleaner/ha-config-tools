@@ -143,6 +143,17 @@ class ScriptTest(KindTest):
         self.assertEqual(list(by_tool), list(by_editor))
         self.assertEqual(self.instance.entity_of("script", other), f"script.{other}")
 
+    def test_change_code_of_one_new_script_does_not_save_another(self) -> None:
+        first, second = SCRIPT_KEY + "_first", SCRIPT_KEY + "_second"
+        self.made.extend([first, second])
+        dry = self.tool("save", script=first, config=SCRIPT)
+        refused = self.tool(
+            "save", script=second, config=SCRIPT, change_code=dry.data["change_code"]
+        )
+        self.assertTrue(refused.error)
+        self.assertIn("The change code is not the code", refused.data["error"])
+        self.assertEqual(self.in_editor(second)[0], 404)
+
     def test_object_id_that_is_no_slug_is_refused(self) -> None:
         refused = self.tool("save", script="Config Tools Bad", config=SCRIPT)
         self.assertTrue(refused.error)

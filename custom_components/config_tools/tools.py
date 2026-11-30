@@ -89,18 +89,30 @@ def _dry_run(change: Change, next_call: str) -> ToolResult:
 
 
 def _done(applied: Applied) -> ToolResult:
-    """Return the result of a change that is made: what Home Assistant holds now."""
-    return ToolResult(
-        data={
-            "done": True,
-            "id": applied.key,
-            "entity_id": applied.entity_id,
-            "state": applied.state,
-            "config": as_json(applied.after),
-            "yaml": text_of(applied.after),
-            "record": applied.record_path,
-        }
+    """Return the result of a change that is made: what Home Assistant holds now.
+
+    When the reload after the write failed, the file holds the change and Home
+    Assistant does not run it yet. The result says both, and a second call with the
+    same change code is refused, because the file holds the change already.
+    """
+    data: dict[str, Any] = {
+        "done": True,
+        "id": applied.key,
+        "entity_id": applied.entity_id,
+        "state": applied.state,
+        "config": as_json(applied.after),
+        "yaml": text_of(applied.after),
+        "record": applied.record_path,
+    }
+    if applied.reload_error is None:
+        return ToolResult(data=data)
+    data["reload_error"] = applied.reload_error
+    data["error"] = (
+        "The file holds the change, and the reload after it failed, so Home Assistant "
+        "does not run the change yet. Correct the cause and reload the domain. Do not "
+        "call this tool again with the same change code."
     )
+    return ToolResult(data=data, error=True)
 
 
 def _get_schema(kind: Kind) -> Any:
