@@ -282,6 +282,11 @@ class IntegrationCheckTest(unittest.TestCase):
             "CONFIG_TOOLS_TEST_TOKEN": "a-test-value",
             "CONFIG_TOOLS_TEST_DEPLOY": f"{self.deploy} {exit_code}",
         }
+        # A pre-commit hook can set the optional variable for the whole validation. A
+        # test that inherits it starts the real version check, which reaches a real
+        # instance and fails the test when the versions differ. So a test gets the
+        # variable only from its own arguments.
+        environment.pop(_validate.VERSION_CHECK_VARIABLE, None)
         environment.update(changes)
         return environment
 
@@ -341,6 +346,15 @@ class IntegrationCheckTest(unittest.TestCase):
         self.assertTrue(passed)
         self.assertFalse(self.version_seen.exists())
         self.assertNotIn("the version check ran", output)
+
+    def test_version_check_of_the_outer_environment_does_not_reach_a_test(
+        self,
+    ) -> None:
+        outer = {_validate.VERSION_CHECK_VARIABLE: f"{self.version_check} 1"}
+        with mock.patch.dict(os.environ, outer):
+            passed, _output = _validate.integration_check(self._environment())
+        self.assertTrue(passed)
+        self.assertFalse(self.version_seen.exists())
 
     def test_version_check_runs_before_the_deploy(self) -> None:
         passed, output = _validate.integration_check(
