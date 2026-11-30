@@ -4,13 +4,18 @@ The tests speak to the instance as an MCP client does: one JSON-RPC request in e
 to the endpoint of the tool set "Home Assistant". They also use the endpoints of the UI's
 editors, to make their test items and to read what Home Assistant holds.
 
-Two environment variables name the instance. CONTRIBUTING.md says how to set them.
+Two environment variables name the instance, and a third one gives the tests a way to
+its YAML files. CONTRIBUTING.md says how to set them.
 
 CONFIG_TOOLS_TEST_URL
     The base URL of a test instance, such as "http://127.0.0.1:8123". The tests make and
     delete items there, so it must not be an instance that a home depends on.
 CONFIG_TOOLS_TEST_TOKEN
     A long-lived access token of an administrator of that instance.
+CONFIG_TOOLS_TEST_PACKAGE
+    A command that changes a YAML package of the test instance, with no restart of Home
+    Assistant. The tests add `<name> <file>` to it, to put a YAML file as the package
+    `<name>`, or `--remove <name>`, to remove that package.
 """
 
 from __future__ import annotations
@@ -18,15 +23,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import os
+from pathlib import Path
+import shlex
+import subprocess
 import time
 from typing import Any
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from websockets.sync.client import connect
 
 URL_VARIABLE = "CONFIG_TOOLS_TEST_URL"
 TOKEN_VARIABLE = "CONFIG_TOOLS_TEST_TOKEN"
+PACKAGE_VARIABLE = "CONFIG_TOOLS_TEST_PACKAGE"
+PACKAGE_TIMEOUT = 600
 DOMAIN = "config_tools"
 TITLE = "Config Tools"
 MCP_ENDPOINT = "/api/mcp/homeassistant"
@@ -146,6 +157,69 @@ class Instance:
             raise RuntimeError(f"The list of the registry failed: {reply['error']}")
         entries: list[dict[str, Any]] = reply["result"]
         return entries
+
+    def update_registry(self, entity_id: str, **changes: Any) -> None:
+        """Change settings of a registry entry, as the entity's dialog of the UI does."""
+        (reply,) = self.websocket(
+            {
+                "type": "config/entity_registry/update",
+                "entity_id": entity_id,
+                **changes,
+            }
+        )
+        if not reply["success"]:
+            raise RuntimeError(
+                f"The registry update of {entity_id} failed: {reply['error']}"
+            )
+
+    def remove_registry_entry(self, entity_id: str) -> None:
+        """Remove a registry entry, as the entity's dialog of the UI does."""
+        (reply,) = self.websocket(
+            {"type": "config/entity_registry/remove", "entity_id": entity_id}
+        )
+        if not reply["success"]:
+            raise RuntimeError(
+                f"The registry removal of {entity_id} failed: {reply['error']}"
+            )
+
+    def set_state(
+        self, entity_id: str, state: str, attributes: dict[str, Any] | None = None
+    ) -> None:
+        """Write the state of an entity ID that no integration holds."""
+        status, body = self.request(
+            "POST",
+            f"/api/states/{entity_id}",
+            {"state": state, "attributes": attributes or {}},
+        )
+        if status not in (200, 201):
+            raise RuntimeError(f"The write of {entity_id} gave {status}: {body}")
+
+    def delete_state(self, entity_id: str) -> None:
+        """Remove a state that `set_state` wrote. No state is no fault."""
+        status, body = self.request("DELETE", f"/api/states/{entity_id}")
+        if status not in (200, 404):
+            raise RuntimeError(f"The delete of {entity_id} gave {status}: {body}")
+
+    def reload_yaml(self, *domains: str) -> None:
+        """Reload the YAML configuration of each domain, as the YAML page of the UI does."""
+        for domain in domains:
+            status, body = self.request("POST", f"/api/services/{domain}/reload", {})
+            if status != 200:
+                raise RuntimeError(f"The reload of {domain} gave {status}: {body}")
+
+    def history(self, entity_id: str, start: str) -> list[dict[str, Any]]:
+        """Return the recorded states of one entity ID from a time on, oldest first.
+
+        `start` is a time in ISO 8601 format with its offset.
+        """
+        query = urllib.parse.urlencode({"filter_entity_id": entity_id})
+        status, body = self.request(
+            "GET", f"/api/history/period/{urllib.parse.quote(start)}?{query}"
+        )
+        if status != 200:
+            raise RuntimeError(f"The history of {entity_id} gave {status}: {body}")
+        states: list[dict[str, Any]] = body[0] if body else []
+        return states
 
     def set_up_integration(self) -> dict[str, Any]:
         """Return the config entry of this integration, and make it when none exists."""
@@ -347,6 +421,43 @@ class Instance:
             raise RuntimeError(f"The list of resources failed: {reply['error']}")
         resources: list[dict[str, Any]] = reply["result"]
         return resources
+
+
+def package_command(*arguments: str) -> None:
+    """Run the command that changes a YAML package of the test instance.
+
+    A missing variable is an error and no skipped test, as for the instance itself.
+    """
+    command = os.environ.get(PACKAGE_VARIABLE)
+    if not command:
+        raise RuntimeError(
+            "The test of a conversion needs a way to the YAML files of the test "
+            f"instance: set {PACKAGE_VARIABLE}."
+        )
+    done = subprocess.run(
+        [*shlex.split(command), *arguments],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=PACKAGE_TIMEOUT,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(
+            f"The package command gave {done.returncode}: "
+            f"{(done.stdout + done.stderr).strip()[-600:]}"
+        )
+
+
+def put_package(name: str, file: Path) -> None:
+    """Put a YAML file on the test instance as the package of this name."""
+    package_command(name, str(file))
+
+
+def remove_package(name: str) -> None:
+    """Remove the package of this name from the test instance. No package is no fault."""
+    package_command("--remove", name)
 
 
 def from_environment() -> Instance:

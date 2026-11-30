@@ -8,7 +8,7 @@ static checks and the format check of ruff, both type checks of mypy, hassfest, 
 integration tests on a test instance of Home Assistant. It prints the result of each
 check. It exits with 1 when a check fails or cannot run, and no option leaves a check out.
 
-Three checks read values from the environment:
+Three checks read values from the environment, in seven variables:
 
 MYPYPATH
     The path of a clone of Home Assistant core, at the tag of the Home Assistant version
@@ -27,6 +27,12 @@ CONFIG_TOOLS_TEST_DEPLOY
     A command that puts a build on the test instance and restarts it. The script gives it
     the folder custom_components as a tar stream on its standard input, and takes an exit
     code of 0 as a build that is in place. Write its paths with forward slashes.
+CONFIG_TOOLS_TEST_PACKAGE
+    A command that changes a YAML package of the test instance, with no restart of Home
+    Assistant. The test of a conversion adds `<name> <file>` to it, to put a YAML file as
+    the package `<name>`, or `--remove <name>`, to remove that package. An exit code of 0
+    says that the configuration of the test instance holds the change and passed the
+    configuration check of Home Assistant. Write its paths with forward slashes.
 CONFIG_TOOLS_TEST_VERSION_CHECK
     Optional. A command that exits with 0 when the test instance runs the version of Home
     Assistant that the tests must prove, such as the version of the instance that will
@@ -143,6 +149,7 @@ INTEGRATION_VARIABLES: tuple[str, ...] = (
     "CONFIG_TOOLS_TEST_URL",
     "CONFIG_TOOLS_TEST_TOKEN",
     "CONFIG_TOOLS_TEST_DEPLOY",
+    "CONFIG_TOOLS_TEST_PACKAGE",
 )
 DEPLOY_VARIABLE = "CONFIG_TOOLS_TEST_DEPLOY"
 # The optional command that checks the version of the test instance before the deploy.
@@ -167,12 +174,28 @@ def without_git(environment: Mapping[str, str]) -> dict[str, str]:
     }
 
 
+def robust_output() -> None:
+    """Let the output streams of this script take each character.
+
+    The output of a check can hold a character that the encoding of a stream lacks, such
+    as on a Windows console. Such a character then shows as its escape. Without this
+    setting, the script stops there, and the output of a failed check is lost.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
+
+
 def python_check(arguments: Sequence[str], environment: Mapping[str, str]) -> Result:
-    """Run one Python module in the root of the repository, with the Python of this run."""
+    """Run one Python module in the root of the repository, with the Python of this run.
+
+    The module writes its output as UTF-8, which this function reads. With no such
+    setting, a Python on Windows writes to a pipe in the encoding of the system.
+    """
     done = subprocess.run(
         [sys.executable, *arguments],
         cwd=ROOT,
-        env=without_git(environment),
+        env={**without_git(environment), "PYTHONIOENCODING": "utf-8"},
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -373,6 +396,7 @@ def run(to_run: Sequence[Check], show: Callable[[str], None] = print) -> int:
 
 def main(arguments: Sequence[str]) -> int:
     """Run the checks. The one option is --tree-is-the-commit."""
+    robust_output()
     unknown = [item for item in arguments if item != "--tree-is-the-commit"]
     if unknown:
         print(f"Unknown argument: {' '.join(unknown)}", file=sys.stderr)

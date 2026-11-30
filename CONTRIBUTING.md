@@ -12,7 +12,7 @@ Before each commit, run the full validation with one command:
 python scripts/validate.py
 ```
 
-The script runs the unit tests, the static checks, two type checks, hassfest and the integration tests, and it has no option that skips a check. It exits with 1 when a check fails or cannot run. The comment at the top of [scripts/validate.py](scripts/validate.py) names the five environment variables that the script reads.
+The script runs the unit tests, the static checks, two type checks, hassfest and the integration tests, and it has no option that skips a check. It exits with 1 when a check fails or cannot run. The comment at the top of [scripts/validate.py](scripts/validate.py) names the seven environment variables that the script reads.
 
 hassfest is the tool that the Home Assistant project uses to validate an integration's manifest, translations and services. The project does not release it as a package. So the script runs the container image of the GitHub action `home-assistant/actions/hassfest` with Docker, on your machine or on a host that the script reaches with `ssh`. The script names the image by its digest, and the container gets no network and no volume. The script also fails for a hassfest warning, which hassfest itself lets pass.
 
@@ -46,7 +46,7 @@ The integration tests are the files of the folder `integration_tests`. They run 
 
 The tests of the dashboard tools make and read their dashboard over the WebSocket API of Home Assistant, because a dashboard has no other interface. So the integration tests need the package `websockets`, and they run with version 17.4.
 
-**Never use an instance that a home depends on.** The tests make and delete automations, scripts, scenes, a dashboard and filter helpers there, and the validation restarts it.
+**Never use an instance that a home depends on.** The tests make and delete automations, scripts, scenes, a dashboard, helpers and a YAML package there, and the validation restarts it.
 
 The test instance needs these four things:
 
@@ -71,13 +71,21 @@ The tests of the converter need YAML entities on the test instance, and Home Ass
 
 The first sensor of the file holds the version of the file as its state. The tests compare that state with `FIXTURE_VERSION` in `integration_tests/test_converter.py`, and they fail with that reason for another version. When you change the file, raise both numbers, and put the file on the test instance again.
 
-The tests plan a conversion of each entity of the package, and they make the proof helpers of its filter sensor and delete them. No integration test converts an entity, because a conversion needs a change of a YAML file between the plan and the conversion.
+The tests of `integration_tests/test_converter.py` plan a conversion of each entity of the package, and they make the proof helpers of its filter sensor and delete them. They convert no entity of the package, so the package stays as it is.
 
-The validation script takes three environment variables for these tests. `CONFIG_TOOLS_TEST_URL` holds the base URL of the test instance, and `CONFIG_TOOLS_TEST_TOKEN` holds the token. `CONFIG_TOOLS_TEST_DEPLOY` holds a command that puts a build on the test instance and restarts it. The script gives that command the folder `custom_components` as a tar stream on its standard input. So the tests always run against the code of the working tree.
+### The test of a whole conversion
 
-The check fails when one of the three variables has no value. The Validate workflow on GitHub has no test instance, so it does not run this check.
+`integration_tests/test_conversion.py` converts a batch of YAML entities, from the plan to the helpers. It puts [integration_tests/fixtures/config_tools_conversion.yaml](integration_tests/fixtures/config_tools_conversion.yaml) on the test instance as a second package, with the command of `CONFIG_TOOLS_TEST_PACKAGE`, and reloads the YAML domains. After the plan and the proof, it removes that package, reloads again, and converts. Then it compares each helper with its YAML entity: the entity ID, the name and the icon of the registry entry, the unit and the classes of the state, and the recorded states before and after the conversion under one entity ID. At its end it deletes each helper that it made.
 
-A fourth variable is optional. `CONFIG_TOOLS_TEST_VERSION_CHECK` holds a command that exits with 0 when the test instance runs the Home Assistant version that the tests must prove. The script runs it before the deploy. When it fails, no build goes to the test instance, and no integration test runs.
+The test reloads the YAML domains `template`, `filter`, `history_stats` and `statistics` with their reload actions. Home Assistant has such an action only for an integration that is loaded, and the fixture package of the section before loads each of the four.
+
+The validation script takes four environment variables for these tests. `CONFIG_TOOLS_TEST_URL` holds the base URL of the test instance, and `CONFIG_TOOLS_TEST_TOKEN` holds the token. `CONFIG_TOOLS_TEST_DEPLOY` holds a command that puts a build on the test instance and restarts it. The script gives that command the folder `custom_components` as a tar stream on its standard input. So the tests always run against the code of the working tree.
+
+`CONFIG_TOOLS_TEST_PACKAGE` holds a command that changes a YAML package of the test instance, with no restart of Home Assistant. The test of a conversion needs it, because a conversion needs a change of a YAML file between the plan and the conversion. The test adds `<name> <file>` to the command, to put a YAML file as the package `<name>`, or `--remove <name>`, to remove that package. The command must exit with 0 only when the configuration of the test instance holds the change and passed the configuration check of Home Assistant.
+
+The check fails when one of the four variables has no value. The Validate workflow on GitHub has no test instance, so it does not run this check.
+
+A fifth variable is optional. `CONFIG_TOOLS_TEST_VERSION_CHECK` holds a command that exits with 0 when the test instance runs the Home Assistant version that the tests must prove. The script runs it before the deploy. When it fails, no build goes to the test instance, and no integration test runs.
 
 To run the tests alone, against a build that is on the test instance:
 

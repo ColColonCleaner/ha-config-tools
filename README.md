@@ -69,6 +69,8 @@ The converter refuses an entity when its helper form cannot hold the YAML defini
 
 A conversion stops at the first check that fails, and it undoes nothing. Its error names the entity and the step. A second call with the same batch code continues from the records. The converter keeps its files in the folder `config_tools/converter` of the configuration folder: the plan of each batch, and under `records` one record for each entity, with its YAML definition, its registry entry and its state before the conversion.
 
+The last step of a conversion compares the helper's state with the state that the YAML entity had at the plan: the unit, the state class and the device class. A difference stops the conversion of that entity. Home Assistant shows a sensor in a unit of the instance's unit system, such as `L/min` for `gal/min`. When the helper shows another unit than the YAML entity showed, the converter sets the helper's display unit to the unit of the YAML entity. The result of the conversion then holds a warning. The recorder keeps the states of the YAML entity and of the helper under one entity ID, so the history of the entity continues.
+
 A proof or a conversion can take longer than the 60 seconds that Home Assistant gives one MCP request. So each one runs inside Home Assistant, and a call waits 45 seconds for it. A call that the run outlives returns `running`, and a second call with the same arguments waits for the result.
 
 ## What it needs

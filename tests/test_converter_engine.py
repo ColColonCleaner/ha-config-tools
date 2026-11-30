@@ -122,6 +122,12 @@ class Fake:
         self.broken: set[str] = set()
         # Helper name to the attributes of its state.
         self.attributes: dict[str, dict[str, Any]] = {}
+        # Helper name to the registry options that its integration writes itself.
+        self.own_options: dict[str, dict[str, Any]] = {}
+        # The option domains that a write of the settings leaves out.
+        self.lost_options: set[str] = set()
+        # The entity IDs whose state does not follow the display unit of the entity.
+        self.fixed_units: set[str] = set()
         for entity_id, platform, unique_id, more in REGISTERED:
             self.entries[entity_id] = {
                 **copy.deepcopy(BLAND),
@@ -187,6 +193,7 @@ class Fake:
             "platform": handler,
             "unique_id": entry_id,
             "config_entry_id": entry_id,
+            "options": copy.deepcopy(self.own_options.get(form["name"], {})),
         }
         self.helpers[entry_id] = entity_id
         attributes = self.attributes.get(
@@ -222,7 +229,25 @@ class Fake:
         self.log.append(("rename", entity_id, new_id))
 
     def apply_settings(self, entity_id: str, settings: dict[str, Any]) -> None:
-        self.entries[entity_id].update(copy.deepcopy(settings))
+        """Write the settings as Home Assistant does.
+
+        The options of a named domain replace the options of that domain, and each
+        other domain of the entry stays. The state of a sensor shows the display unit
+        of its options.
+        """
+        settings = copy.deepcopy(settings)
+        options = settings.pop("options", None) or {}
+        entry = self.entries[entity_id]
+        entry.update(settings)
+        written = {
+            domain: values
+            for domain, values in options.items()
+            if domain not in self.lost_options
+        }
+        entry["options"] = {**entry["options"], **written}
+        unit = written.get("sensor", {}).get(engine.UNIT)
+        if unit and entity_id in self.states and entity_id not in self.fixed_units:
+            self.states[entity_id]["attributes"][engine.UNIT] = unit
 
     def read_settings(self, entity_id: str) -> dict[str, Any]:
         return {key: self.entries[entity_id].get(key) for key in engine.SETTINGS}
@@ -436,6 +461,7 @@ class ConvertTest(EngineCase):
             "unit_of_measurement": "°C",
             "device_class": "humidity",
         }
+        api.fixed_units.add("sensor.zero_num")
         text = self.stop(engine.convert(api, ids, batch))
         record = storage.read_json(path)
         self.assertIn("Step check", text)
@@ -484,6 +510,123 @@ class ConvertTest(EngineCase):
         self.assertEqual(result["helpers"], ["sensor.zero_num"])
         self.assertEqual(len(api.made()), 1)
         self.assertNotIn("failed", storage.read_json(path))
+
+    def test_settings_leave_the_options_that_the_helper_made_itself(self) -> None:
+        api, ids = self.api, ["sensor.zero_num"]
+        own = {"sensor.private": {"suggested_unit_of_measurement": "%"}}
+        api.own_options["Zero Reading"] = own
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        result = asyncio.run(engine.convert(api, ids, batch))["converted"][0]
+        self.assertEqual(result["steps"], dict.fromkeys(engine.STEPS, "ok"))
+        self.assertEqual(
+            api.entries["sensor.zero_num"]["options"],
+            {"sensor": {"display_precision": 1}, **own},
+        )
+
+    def test_unit_that_home_assistant_converts_gets_the_display_unit_of_the_yaml_entity(
+        self,
+    ) -> None:
+        api, ids = self.api, ["sensor.water_units_per_minute"]
+        name = "Water Units Per Minute"
+        api.attributes[name] = {
+            "unit_of_measurement": "L/min",
+            "device_class": "volume_flow_rate",
+        }
+        api.own_options[name] = {"sensor": {"suggested_display_precision": 2}}
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        result = asyncio.run(engine.convert(api, ids, batch))["converted"][0]
+        self.assertEqual(result["steps"], dict.fromkeys(engine.STEPS, "ok"))
+        self.assertEqual(
+            api.entries[ids[0]]["options"],
+            {
+                "sensor": {
+                    "suggested_display_precision": 2,
+                    "unit_of_measurement": "gal/min",
+                }
+            },
+        )
+        self.assertEqual(
+            api.states[ids[0]]["attributes"]["unit_of_measurement"], "gal/min"
+        )
+        (warning,) = result["warnings"]
+        self.assertIn("showed the helper in L/min", warning)
+        self.assertIn("the display unit gal/min", warning)
+
+    def test_unit_that_does_not_follow_the_display_unit_stops_the_entity(self) -> None:
+        api, ids = self.api, ["sensor.water_units_per_minute"]
+        name = "Water Units Per Minute"
+        api.attributes[name] = {
+            "unit_of_measurement": "L/min",
+            "device_class": "volume_flow_rate",
+        }
+        api.own_options[name] = {"sensor": {"suggested_display_precision": 2}}
+        api.fixed_units.add(ids[0])
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        text = self.stop(engine.convert(api, ids, batch))
+        self.assertIn("Step check", text)
+        self.assertIn(
+            "unit_of_measurement is 'L/min', and the YAML entity had 'gal/min'", text
+        )
+        self.assertEqual(
+            api.entries[ids[0]]["options"],
+            {"sensor": {"suggested_display_precision": 2}},
+        )
+
+    def test_unit_that_the_yaml_entity_showed_is_the_unit_to_keep(self) -> None:
+        # The YAML entity showed another unit than its definition holds, as a sensor
+        # does whose unit Home Assistant converts. The helper shows the same unit.
+        api, ids = self.api, ["sensor.zero_num"]
+        api.states["sensor.zero_num"]["attributes"]["unit_of_measurement"] = "shown"
+        api.attributes["Zero Reading"] = {
+            "unit_of_measurement": "shown",
+            "device_class": "humidity",
+        }
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        result = asyncio.run(engine.convert(api, ids, batch))["converted"][0]
+        self.assertEqual(result["steps"], dict.fromkeys(engine.STEPS, "ok"))
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual(
+            api.entries["sensor.zero_num"]["options"],
+            {"sensor": {"display_precision": 1}},
+        )
+
+    def test_attribute_that_the_yaml_entity_did_not_show_is_a_warning_and_no_stop(
+        self,
+    ) -> None:
+        # A sensor that takes its unit and its classes from its source can show none
+        # of them at the moment of the plan, such as directly after its start.
+        api, ids = self.api, ["sensor.zero_num"]
+        api.attributes["Zero Reading"] = {
+            "unit_of_measurement": "%",
+            "device_class": "humidity",
+            "state_class": "measurement",
+        }
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        result = asyncio.run(engine.convert(api, ids, batch))["converted"][0]
+        self.assertEqual(result["steps"], dict.fromkeys(engine.STEPS, "ok"))
+        self.assertEqual(
+            result["warnings"],
+            [
+                (
+                    "the YAML entity showed no state_class at the plan, and the "
+                    "helper has 'measurement'. The two are not compared"
+                )
+            ],
+        )
+
+    def test_option_domain_that_does_not_read_back_stops_the_entity(self) -> None:
+        api, ids = self.api, ["sensor.zero_num"]
+        api.lost_options.add("sensor")
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        text = self.stop(engine.convert(api, ids, batch))
+        self.assertIn("Step settings", text)
+        self.assertIn("these settings do not read back equal: options", text)
 
     def test_flow_that_makes_no_entry_stops_the_batch_at_that_entity(self) -> None:
         api = self.api

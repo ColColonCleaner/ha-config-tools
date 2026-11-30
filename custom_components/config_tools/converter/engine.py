@@ -35,7 +35,11 @@ SETTINGS: tuple[str, ...] = (
     "categories",
     "options",
 )
-ATTRIBUTES: tuple[str, ...] = ("unit_of_measurement", "state_class", "device_class")
+UNIT = "unit_of_measurement"
+ATTRIBUTES: tuple[str, ...] = (UNIT, "state_class", "device_class")
+# How often the check reads the state of a sensor after a change of its display unit,
+# with half a second between two reads.
+UNIT_TRIES = 20
 
 
 class Api(Protocol):
@@ -126,6 +130,18 @@ class Stop(Exception):
             step,
             record,
         )
+
+
+def _reads_back(key: str, wanted: Any, now: Any) -> bool:
+    """Return True when a setting of a registry entry reads back as it was written.
+
+    The options are written for each domain of the old entry. The entry of a new
+    helper can hold further domains, which its own integration wrote, and those stay.
+    """
+    if key != "options":
+        return bool(now == wanted)
+    held = now if isinstance(now, dict) else {}
+    return all(held.get(domain) == options for domain, options in wanted.items())
 
 
 def _steps(proposal: Mapping[str, Any], source: str | None) -> list[dict[str, Any]]:
@@ -450,7 +466,11 @@ class _Run:
             return
         self.api.apply_settings(self.entity_id, wanted)
         now = storage.plain(self.api.read_settings(self.entity_id))
-        differ = [key for key in wanted if now.get(key) != storage.plain(wanted[key])]
+        differ = [
+            key
+            for key in wanted
+            if not _reads_back(key, storage.plain(wanted[key]), now.get(key))
+        ]
         if differ:
             await self.fail(
                 "settings",
@@ -479,16 +499,64 @@ class _Run:
             )
             return
         form = proposal["steps"][1] if proposal["handler"] == "template" else {}
+        old_unit = old["attributes"].get(UNIT)
+        if old_unit is not None:
+            state = await self.keep_unit(old_unit, state)
         differ = []
         for key in ATTRIBUTES:
+            now = storage.plain(state["attributes"].get(key))
+            if key == UNIT and old_unit is not None:
+                # The helper must show the unit that the YAML entity showed. The unit of
+                # the form can differ from it, where Home Assistant converts the unit.
+                if now != old_unit:
+                    differ.append(
+                        f"{key} is {now!r}, and the YAML entity had {old_unit!r}"
+                    )
+                continue
             want = form[key] if key in form else old["attributes"].get(key)
-            if state["attributes"].get(key) != want:
-                differ.append(
-                    f"{key} is {state['attributes'].get(key)!r}, and the record "
-                    f"gives {want!r}"
+            if now == want:
+                continue
+            if want is None:
+                # A sensor that takes this value from its source can show none at the
+                # moment of the plan. The record then holds nothing to compare with.
+                self.warnings.append(
+                    f"the YAML entity showed no {key} at the plan, and the helper has "
+                    f"{now!r}. The two are not compared"
                 )
+                continue
+            differ.append(f"{key} is {now!r}, and the record gives {want!r}")
         if differ:
             await self.fail("check", "; ".join(differ))
+
+    async def keep_unit(self, old_unit: str, state: dict[str, Any]) -> dict[str, Any]:
+        """Give a sensor the display unit of its YAML entity, and return its state.
+
+        Home Assistant shows a sensor with a device class in a unit of the unit system
+        of the instance, such as L/min for gal/min. The display unit of the entity is an
+        option of its registry entry, and it sets the unit that the state shows. When
+        the unit does not follow the option, the options go back to what they were.
+        """
+        api = self.api
+        shown = storage.plain(state["attributes"].get(UNIT))
+        if shown == old_unit or not self.entity_id.startswith("sensor."):
+            return state
+        options = api.read_settings(self.entity_id).get("options") or {}
+        before: dict[str, Any] = dict(options.get("sensor") or {})
+        api.apply_settings(
+            self.entity_id, {"options": {"sensor": {**before, UNIT: old_unit}}}
+        )
+        for _ in range(UNIT_TRIES):
+            now = api.state(self.entity_id)
+            if now is not None and now["attributes"].get(UNIT) == old_unit:
+                self.warnings.append(
+                    f"Home Assistant showed the helper in {shown}, a unit of the unit "
+                    f"system of this instance. The entity now has the display unit "
+                    f"{old_unit}, which the YAML entity showed"
+                )
+                return now
+            await api.sleep(0.5)
+        api.apply_settings(self.entity_id, {"options": {"sensor": before}})
+        return api.state(self.entity_id) or state
 
 
 async def _locked(

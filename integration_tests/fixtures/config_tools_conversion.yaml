@@ -1,0 +1,60 @@
+# The YAML entities that the integration test of a whole conversion converts.
+#
+# The test puts this file on the test instance as the package config_tools_conversion
+# and reloads the YAML domains. It plans the conversion, removes the package, reloads
+# the YAML domains again, and converts. So this file is on the test instance only
+# while that test runs.
+#
+# The filter sensor and the statistics sensor read a source that no YAML file and no
+# integration holds. The test writes the state of that source, so that it can change
+# the state while the conversion waits for the first state of a new helper.
+
+template:
+  - sensor:
+      - name: Config Tools Conversion Constant
+        unique_id: config_tools_conversion_constant
+        state: "{{ 21.5 }}"
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+      - name: Config Tools Conversion Icon
+        unique_id: config_tools_conversion_icon
+        state: "{{ 1 }}"
+        icon: "{{ 'mdi:numeric-1' }}"
+      - name: Config Tools Conversion Flow
+        unique_id: config_tools_conversion_flow
+        state: "{{ 2 }}"
+        unit_of_measurement: gal/min
+        device_class: water
+    binary_sensor:
+      - name: Config Tools Conversion Delayed
+        unique_id: config_tools_conversion_delayed
+        state: "{{ true }}"
+        delay_on: "00:00:02"
+
+sensor:
+  - platform: filter
+    name: Config Tools Conversion Filtered
+    unique_id: config_tools_conversion_filtered
+    entity_id: sensor.config_tools_conversion_source
+    filters:
+      - filter: outlier
+        window_size: 4
+        radius: 2.0
+      - filter: lowpass
+        time_constant: 10
+  - platform: history_stats
+    name: Config Tools Conversion History
+    unique_id: config_tools_conversion_history
+    entity_id: binary_sensor.config_tools_conversion_delayed
+    state: "on"
+    type: time
+    end: "{{ now() }}"
+    duration: "01:00:00"
+  - platform: statistics
+    name: Config Tools Conversion Statistics
+    unique_id: config_tools_conversion_statistics
+    entity_id: sensor.config_tools_conversion_source
+    state_characteristic: mean
+    max_age:
+      minutes: 5

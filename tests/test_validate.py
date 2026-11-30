@@ -74,6 +74,42 @@ def _git(folder: Path, *arguments: str, **environment: str) -> str:
     return done.stdout
 
 
+class OutputTest(unittest.TestCase):
+    """The text of a check, from its module to the output of the script."""
+
+    def test_python_check_reads_each_character_that_its_module_prints(self) -> None:
+        # The outer environment must not give the module its encoding.
+        environment = {
+            name: value
+            for name, value in os.environ.items()
+            if name.upper() not in ("PYTHONIOENCODING", "PYTHONUTF8")
+        }
+        passed, output = _validate.python_check(
+            ("-c", "print('21.5 \\u00b0C \\u2713')"), environment
+        )
+        self.assertEqual((passed, output.strip()), (True, "21.5 °C ✓"))
+
+    def test_output_takes_a_character_that_the_encoding_of_its_stream_lacks(
+        self,
+    ) -> None:
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="cp1252", newline="\n")
+        with (
+            mock.patch.object(sys, "stdout", stream),
+            mock.patch.object(sys, "stderr", stream),
+        ):
+            _validate.robust_output()
+            # The replacement character and a check mark, which cp1252 lacks, and a
+            # degree sign, which it holds.
+            text = f"{chr(0xFFFD)} {chr(0x2713)} {chr(0xB0)}C"
+            code = _validate.run([("a check", lambda: (False, text))])
+            stream.flush()
+        self.assertEqual(code, 1)
+        self.assertIn(b"FAIL  a check", raw.getvalue())
+        escaped = "{0}ufffd {0}u2713 ".format(chr(92)).encode("ascii")
+        self.assertIn(escaped + bytes([0xB0]) + b"C", raw.getvalue())
+
+
 class ChecksTest(unittest.TestCase):
     """Which checks the script runs."""
 
@@ -292,6 +328,9 @@ class IntegrationCheckTest(unittest.TestCase):
             "CONFIG_TOOLS_TEST_URL": "http://127.0.0.1:1",
             "CONFIG_TOOLS_TEST_TOKEN": "a-test-value",
             "CONFIG_TOOLS_TEST_DEPLOY": f"{self.deploy} {exit_code}",
+            # The check only needs a value here. The integration tests run the command,
+            # and the stand-in of this class replaces them.
+            "CONFIG_TOOLS_TEST_PACKAGE": "no-such-program-of-this-test",
         }
         # A pre-commit hook can set the optional variable for the whole validation. A
         # test that inherits it starts the real version check, which reaches a real
