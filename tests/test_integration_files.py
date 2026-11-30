@@ -58,13 +58,14 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(manifest["documentation"], repository)
         self.assertEqual(manifest["issue_tracker"], f"{repository}/issues")
 
-    def test_english_translation_is_the_strings_file(self) -> None:
-        self.assertEqual(
-            _json(PACKAGE / "translations" / "en.json"), _json(PACKAGE / "strings.json")
-        )
+    def test_texts_are_the_english_translation_and_no_strings_file(self) -> None:
+        # A custom integration ships its finished translations. Home Assistant
+        # compiles strings.json only for an integration of its core.
+        self.assertTrue((PACKAGE / "translations" / "en.json").is_file())
+        self.assertFalse((PACKAGE / "strings.json").exists())
 
     def test_texts_hold_the_step_and_the_abort_of_a_second_entry(self) -> None:
-        config = _json(PACKAGE / "strings.json")["config"]
+        config = _json(PACKAGE / "translations" / "en.json")["config"]
         self.assertEqual(config["step"]["user"]["title"], const.TITLE)
         self.assertIn("single_instance_allowed", config["abort"])
 

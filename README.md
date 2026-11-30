@@ -43,9 +43,10 @@ The Marketplace replaced HACS in Home Assistant 2026.11.
 2. Select **Add from link** in the upper-right corner.
 3. Under **GitHub link**, enter `https://github.com/ColColonCleaner/ha-config-tools`, and select **Add**. If the Marketplace asks you to connect GitHub, do that first.
 4. Select **Config Tools** in the Marketplace's list of repositories. Then select **Install**, and **Install** again in the dialog.
-5. Restart Home Assistant. A repair under **Settings → System → Repairs** asks for the restart, and you can restart from that repair.
 
-To update later, open the repository in the Marketplace and install the new version, then restart Home Assistant.
+A first install needs no restart: Home Assistant loads the integration at once, and you can go on with [Setup](#setup).
+
+A new version shows under **Settings → Updates**. After an update, restart Home Assistant. A repair under **Settings → System → Repairs** asks for the restart, and you can restart from that repair.
 
 ### Manual
 
