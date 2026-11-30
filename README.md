@@ -20,6 +20,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__plan_conversion` | Plans the conversion of YAML entities to helpers of the UI. It returns the helpers to make for each entity, or the reason why the converter refuses the entity, and a batch code. It makes no helper. |
 | `config_tools__prove_conversion` | Makes the helpers of a YAML filter sensor beside that sensor, so that both run side by side for a comparison. |
 | `config_tools__convert_entities` | Makes the helpers of a plan, each with the entity ID and the settings of its YAML entity. |
+| `config_tools__delete_config_entry` | Deletes one config entry: a helper, or one setup of an integration, with each entity of it. |
 
 The tools for automations, scripts and scenes find only an item that an editor of the UI holds. An item in another YAML file, such as a package, is not in the editor's file.
 
@@ -45,6 +46,8 @@ A tool that changes something works in two calls, so that you see a change befor
 2. **The change.** A second call with that change code makes the change. The tool refuses the call when the item changed after the dry run, or when the call names another content than the dry run.
 
 Before a change, the tool writes a record file with the item's configuration before and after, in the folder `config_tools/records` of the configuration folder. For a dashboard, the record holds its whole configuration. To put an item back, save the configuration that its record holds.
+
+`config_tools__delete_config_entry` works in the same two calls. Its dry run returns the entry with its entities and its devices, and no value of its configuration. Its record keeps the options of the entry. For a helper, the options hold all of its settings, so the record lets you make the helper again. The record keeps no setup data of an integration, such as a login. Only a new setup makes such an entry again, and the dry run says so. You name an entry by its entry ID or by its short form, such as `template:X001`. The tools of Home Assistant return the short form from version 2026.12 on.
 
 An editor of the UI can save the same item at the same moment. The tool reads the file again directly before its write. It cannot take the editor's lock, so one of two saves in the same moment can be lost.
 

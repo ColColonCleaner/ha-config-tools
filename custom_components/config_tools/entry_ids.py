@@ -1,0 +1,113 @@
+"""How a caller names a config entry, and what a tool shows of one.
+
+This module imports nothing from Home Assistant.
+
+A config entry is one helper, or one setup of an integration. A caller names it by its
+full entry ID, or by the short form that the tools of Home Assistant return from
+version 2026.12 on: the domain of its integration, a colon, and the last characters of
+its entry ID, such as `template:X001`.
+
+The data of an entry can hold a login of its integration. So no function here returns
+a value of the data: a tool shows the identity of an entry, and a record keeps the
+options and only the names of the data.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+# The least number of characters after the colon of a short form.
+SHORT_ID_LENGTH = 4
+# The name that a tool shows for a device with no name.
+NO_NAME = "a device with no name"
+# The keys of an entry that a tool shows as they are.
+IDENTITY: tuple[str, ...] = (
+    "entry_id",
+    "domain",
+    "title",
+    "source",
+    "disabled_by",
+    "integration_type",
+)
+# The keys of an entity of an entry that a record keeps.
+ENTITY_KEYS: tuple[str, ...] = (
+    "entity_id",
+    "unique_id",
+    "name",
+    "original_name",
+    "platform",
+)
+
+
+class EntryNotFound(Exception):
+    """No config entry, or more than one, has the ID that the caller gave."""
+
+
+def find_entry(entries: Sequence[Mapping[str, Any]], given: str) -> Mapping[str, Any]:
+    """Return the one entry that the text names.
+
+    Each entry is a mapping with `entry_id` and `domain`. A full entry ID comes first,
+    so an entry whose ID has the shape of a short form is still found by its ID.
+    """
+    for entry in entries:
+        if entry["entry_id"] == given:
+            return entry
+    domain, colon, end = given.partition(":")
+    if not colon or not domain or len(end) < SHORT_ID_LENGTH:
+        raise EntryNotFound(
+            f"No config entry has the ID {given!r}. Give the full entry ID, or the "
+            f"domain of the integration, a colon and at least {SHORT_ID_LENGTH} of the "
+            "last characters of the entry ID."
+        )
+    matches = [
+        entry
+        for entry in entries
+        if entry["domain"] == domain and entry["entry_id"].endswith(end)
+    ]
+    if not matches:
+        raise EntryNotFound(
+            f"No config entry of {domain} has an ID that ends with {end!r}."
+        )
+    if len(matches) > 1:
+        raise EntryNotFound(
+            f"{len(matches)} config entries of {domain} have an ID that ends with "
+            f"{end!r}. Give more of its last characters."
+        )
+    return matches[0]
+
+
+def described(
+    entry: Mapping[str, Any],
+    entities: Sequence[Mapping[str, Any]],
+    devices: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Return what a tool shows of an entry: its identity, its entities, its devices.
+
+    The view says whether the entry holds setup data, and it holds no value of the
+    data and of the options.
+    """
+    view: dict[str, Any] = {key: entry.get(key) for key in IDENTITY}
+    view["holds_setup_data"] = bool(entry.get("data"))
+    view["entities"] = sorted(entity["entity_id"] for entity in entities)
+    view["devices"] = sorted(device.get("name") or NO_NAME for device in devices)
+    return view
+
+
+def recorded(
+    entry: Mapping[str, Any],
+    entities: Sequence[Mapping[str, Any]],
+    devices: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Return what a record keeps of an entry before its removal.
+
+    The options are the whole configuration of a helper, so they make the helper
+    again. The data keeps only its names.
+    """
+    kept = described(entry, [], devices)
+    kept["options"] = dict(entry.get("options") or {})
+    kept["data_keys"] = sorted(entry.get("data") or {})
+    kept["entities"] = [
+        {key: entity.get(key) for key in ENTITY_KEYS} for entity in entities
+    ]
+    return kept

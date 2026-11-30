@@ -1,0 +1,137 @@
+"""The tool that deletes a config entry, on a test instance of Home Assistant.
+
+Each test makes a template sensor helper through the helper form's flow, as the UI
+does, and reads the config entries through the endpoint of the UI. A test deletes each
+helper that it made.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+import unittest
+
+from client import DOMAIN, Instance, ToolReply, from_environment
+
+DELETE = "config_tools__delete_config_entry"
+TITLE = "Config Tools Test Entry"
+ENTITY = "sensor.config_tools_test_entry"
+RECORDS = "/config_tools/records/"
+
+
+class ConfigEntryTest(unittest.TestCase):
+    """Each test runs against the instance that the environment names."""
+
+    instance: ClassVar[Instance]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.instance = from_environment()
+        cls.instance.wait_until_running()
+        cls.instance.set_up_integration()
+
+    def remove_test_helpers(self) -> None:
+        for entry in self.instance.entries("template"):
+            if entry["title"] == TITLE:
+                self.instance.delete_entry(entry["entry_id"])
+
+    def setUp(self) -> None:
+        self.remove_test_helpers()
+        self.addCleanup(self.remove_test_helpers)
+        self.entry_id = self.instance.make_template_sensor(TITLE, "{{ 7 }}")
+        state = self.instance.wait_for_state(ENTITY)
+        assert state is not None
+        self.assertEqual(state["state"], "7")
+
+    def call(self, **arguments: Any) -> ToolReply:
+        return self.instance.call_tool(DELETE, arguments)
+
+    def held(self) -> bool:
+        """Return True while Home Assistant holds the helper of this test."""
+        return self.entry_id in [
+            entry["entry_id"] for entry in self.instance.entries("template")
+        ]
+
+    def test_tool_is_in_the_set_and_says_that_it_can_destroy(self) -> None:
+        tool = self.instance.tools()[DELETE]
+        self.assertIs(tool["annotations"]["readOnlyHint"], False)
+        self.assertIs(tool["annotations"]["destructiveHint"], True)
+        self.assertEqual(tool["inputSchema"]["required"], ["entry_id"])
+        self.assertNotIn(DELETE, self.instance.tools("/api/mcp/assist"))
+
+    def test_dry_run_shows_the_helper_and_changes_nothing(self) -> None:
+        reply = self.call(entry_id=self.entry_id)
+        self.assertFalse(reply.error, reply.data)
+        self.assertIs(reply.data["dry_run"], True)
+        self.assertEqual(
+            reply.data["entry"],
+            {
+                "entry_id": self.entry_id,
+                "domain": "template",
+                "title": TITLE,
+                "source": "user",
+                "disabled_by": None,
+                "integration_type": "helper",
+                "holds_setup_data": False,
+                "entities": [ENTITY],
+                "devices": [],
+            },
+        )
+        self.assertEqual(reply.data["warnings"], [])
+        self.assertRegex(reply.data["change_code"], r"^[0-9a-f]{16}$")
+        self.assertTrue(self.held())
+        self.assertIsNotNone(self.instance.state(ENTITY))
+
+    def test_short_form_of_the_entry_id_names_the_same_entry(self) -> None:
+        full = self.call(entry_id=self.entry_id)
+        short = self.call(entry_id=f"template:{self.entry_id[-6:]}")
+        self.assertFalse(short.error, short.data)
+        self.assertEqual(short.data["entry"], full.data["entry"])
+        self.assertEqual(short.data["change_code"], full.data["change_code"])
+
+    def test_delete_with_the_code_removes_the_helper_and_its_entity(self) -> None:
+        code = self.call(entry_id=self.entry_id).data["change_code"]
+        reply = self.call(entry_id=self.entry_id, change_code=code)
+        self.assertFalse(reply.error, reply.data)
+        self.assertIs(reply.data["done"], True)
+        self.assertIs(reply.data["require_restart"], False)
+        self.assertEqual(reply.data["entry"]["entities"], [ENTITY])
+        self.assertIn(RECORDS, reply.data["record"].replace("\\", "/"))
+        self.assertIn(self.entry_id, reply.data["record"])
+        self.assertFalse(self.held())
+        self.assertIsNone(self.instance.wait_for_state(ENTITY, present=False))
+        again = self.call(entry_id=self.entry_id, change_code=code)
+        self.assertTrue(again.error)
+        self.assertIn("No config entry", again.data["error"])
+
+    def test_code_of_another_state_of_the_entry_changes_nothing(self) -> None:
+        reply = self.call(entry_id=self.entry_id, change_code="0" * 16)
+        self.assertTrue(reply.error)
+        self.assertIn("not the code of this removal", reply.data["error"])
+        self.assertTrue(self.held())
+
+    def test_entry_of_this_integration_is_refused(self) -> None:
+        (own,) = self.instance.entries(DOMAIN)
+        reply = self.call(entry_id=own["entry_id"])
+        self.assertTrue(reply.error)
+        self.assertIn("its own integration", reply.data["error"])
+        self.assertEqual(len(self.instance.entries(DOMAIN)), 1)
+
+    def test_setup_of_an_integration_gets_a_warning_in_the_dry_run(self) -> None:
+        # Each instance holds entries that are no helpers, such as its backup entry.
+        setups = [
+            entry
+            for entry in self.instance.request(
+                "GET", "/api/config/config_entries/entry"
+            )[1]
+            if entry["domain"] not in ("template", DOMAIN)
+        ]
+        reply = self.call(entry_id=setups[0]["entry_id"])
+        self.assertFalse(reply.error, reply.data)
+        self.assertEqual(reply.data["entry"]["domain"], setups[0]["domain"])
+        if reply.data["entry"]["integration_type"] != "helper":
+            self.assertEqual(len(reply.data["warnings"]), 1)
+            self.assertIn("no helper", reply.data["warnings"][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

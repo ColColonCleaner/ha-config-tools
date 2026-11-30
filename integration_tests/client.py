@@ -113,6 +113,25 @@ class Instance:
             raise RuntimeError(f"The list of config entries gave {status}: {entries}")
         return [entry for entry in entries if entry.get("domain") == domain]
 
+    def make_template_sensor(self, name: str, state: str) -> str:
+        """Make a template sensor helper, as the helper form of the UI does.
+
+        Return the entry ID of its config entry.
+        """
+        flow_path = "/api/config/config_entries/flow"
+        status, menu = self.request("POST", flow_path, {"handler": "template"})
+        if status != 200 or menu.get("type") != "menu":
+            raise RuntimeError(f"The template flow did not start: {status} {menu}")
+        step_path = f"{flow_path}/{menu['flow_id']}"
+        status, form = self.request("POST", step_path, {"next_step_id": "sensor"})
+        if status != 200 or form.get("type") != "form":
+            raise RuntimeError(f"The template flow gave no form: {status} {form}")
+        status, made = self.request("POST", step_path, {"name": name, "state": state})
+        if status != 200 or made.get("type") != "create_entry":
+            raise RuntimeError(f"The template flow made no entry: {status} {made}")
+        entry_id: str = made["result"]["entry_id"]
+        return entry_id
+
     def delete_entry(self, entry_id: str) -> None:
         """Delete one config entry, as the UI does for a helper."""
         status, body = self.request(

@@ -157,6 +157,21 @@ class HomeAssistantError(Exception):
     """Stand-in for homeassistant.exceptions.HomeAssistantError."""
 
 
+class UnknownEntry(HomeAssistantError):
+    """Stand-in for homeassistant.config_entries.UnknownEntry."""
+
+
+class IntegrationNotFound(Exception):
+    """Stand-in for homeassistant.loader.IntegrationNotFound."""
+
+
+async def _get_integration(hass: Any, domain: str) -> Any:
+    """Stand-in for homeassistant.loader.async_get_integration."""
+    if domain not in hass.integration_types:
+        raise IntegrationNotFound(domain)
+    return SimpleNamespace(integration_type=hass.integration_types[domain])
+
+
 class ConfigNotFound(HomeAssistantError):
     """Stand-in for homeassistant.components.lovelace.const.ConfigNotFound."""
 
@@ -316,9 +331,21 @@ def install_stand_ins() -> None:
     config_entries.ConfigEntry = object
     config_entries.ConfigFlow = ConfigFlow
     config_entries.ConfigFlowResult = dict
+    config_entries.UnknownEntry = UnknownEntry
 
     registry = _module("homeassistant.helpers.entity_registry")
     registry.async_get = lambda hass: hass.entity_registry
+    registry.async_entries_for_config_entry = lambda registry, entry_id: [
+        entry for entry in registry.entries if entry.config_entry_id == entry_id
+    ]
+    devices = _module("homeassistant.helpers.device_registry")
+    devices.async_get = lambda hass: hass.device_registry
+    devices.async_entries_for_config_entry = lambda registry, entry_id: [
+        device for device in registry.devices if entry_id in device.config_entries
+    ]
+    loader = _module("homeassistant.loader")
+    loader.IntegrationNotFound = IntegrationNotFound
+    loader.async_get_integration = _get_integration
 
     helpers_llm = _module("homeassistant.helpers.llm")
     helpers_llm.LLM_API_ASSIST = "assist"
@@ -347,6 +374,31 @@ class RegistryEntry:
     entity_id: str
     unique_id: str
     platform: str
+    config_entry_id: str | None = None
+    name: str | None = None
+    original_name: str | None = None
+
+
+@dataclass(slots=True)
+class ConfigEntry:
+    """Stand-in for a config entry: a helper, or one setup of an integration."""
+
+    entry_id: str
+    domain: str
+    title: str
+    source: str = "user"
+    disabled_by: Any = None
+    data: dict[str, Any] = field(default_factory=dict)
+    options: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class Device:
+    """Stand-in for an entry of the device registry."""
+
+    name: str | None
+    config_entries: set[str]
+    name_by_user: str | None = None
 
 
 @dataclass
@@ -402,11 +454,46 @@ class Hass:
         self.state_values: dict[str, str] = {}
         self.states = SimpleNamespace(get=self._state)
         self.services = SimpleNamespace(async_call=self._async_call)
+        # The config entries, the devices, and the type of each integration that
+        # Home Assistant knows. A removal takes an entry with its entities and with
+        # each device that no other entry holds.
+        self.entries: list[ConfigEntry] = []
+        self.device_registry = SimpleNamespace(devices=[])
+        self.integration_types: dict[str, str] = {}
+        # What a removal raises, and whether it leaves the entry in place.
+        self.remove_fault: Exception | None = None
+        self.remove_leaves_the_entry = False
         self.config_entries = SimpleNamespace(
             async_loaded_entries=lambda domain: (
                 [object()] * loaded_entries if domain == PACKAGE_NAME else []
-            )
+            ),
+            async_entries=lambda: list(self.entries),
+            async_get_entry=self._entry,
+            async_remove=self._async_remove,
         )
+
+    def _entry(self, entry_id: str) -> ConfigEntry | None:
+        return next((e for e in self.entries if e.entry_id == entry_id), None)
+
+    async def _async_remove(self, entry_id: str) -> dict[str, Any]:
+        """Stand-in for the removal of a config entry."""
+        if self.remove_fault is not None:
+            raise self.remove_fault
+        if self._entry(entry_id) is None:
+            raise UnknownEntry(entry_id)
+        if self.remove_leaves_the_entry:
+            return {"require_restart": True}
+        self.entries = [e for e in self.entries if e.entry_id != entry_id]
+        registry = self.entity_registry
+        registry.entries = [
+            e for e in registry.entries if e.config_entry_id != entry_id
+        ]
+        for device in self.device_registry.devices:
+            device.config_entries.discard(entry_id)
+        self.device_registry.devices = [
+            device for device in self.device_registry.devices if device.config_entries
+        ]
+        return {"require_restart": False}
 
     def _state(self, entity_id: str) -> Any:
         value = self.state_values.get(entity_id)
