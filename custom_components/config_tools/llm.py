@@ -12,14 +12,15 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT, LLMContext
 
 from .const import DOMAIN
+from .dashboard_tools import dashboard_tools
 from .tools import all_tools
 
 PROMPT = (
     "The tools whose names start with config_tools__ read and change what the editors "
-    "of the UI hold: the automations, the scripts and the scenes. A tool that "
-    "changes something makes a dry run first: a call with no change_code changes "
-    "nothing and returns a change code, and a second call with that code makes the "
-    "change. Show the user the dry run before the second call."
+    "of the UI hold: the automations, the scripts, the scenes and the dashboards. A "
+    "tool that changes something makes a dry run first: a call with no change_code "
+    "changes nothing and returns a change code, and a second call with that code "
+    "makes the change. Show the user the dry run before the second call."
 )
 
 
@@ -35,4 +36,4 @@ def async_get_tools(
         return None
     if not hass.config_entries.async_loaded_entries(DOMAIN):
         return None
-    return llm.LLMTools(tools=all_tools(), prompt=PROMPT)
+    return llm.LLMTools(tools=[*all_tools(), *dashboard_tools()], prompt=PROMPT)

@@ -23,12 +23,15 @@ from typing import Any
 import urllib.error
 import urllib.request
 
+from websockets.sync.client import connect
+
 URL_VARIABLE = "CONFIG_TOOLS_TEST_URL"
 TOKEN_VARIABLE = "CONFIG_TOOLS_TEST_TOKEN"
 DOMAIN = "config_tools"
 TITLE = "Config Tools"
 MCP_ENDPOINT = "/api/mcp/homeassistant"
 MCP_ACCEPT = "application/json, text/event-stream"
+WEBSOCKET_PATH = "/api/websocket"
 REQUEST_TIMEOUT = 60
 
 
@@ -204,6 +207,101 @@ class Instance:
     def delete_automation_if_present(self, key: str) -> None:
         """Delete a test automation through the endpoint of the UI's editor."""
         self.delete_if_present("automation", key)
+
+    def websocket(self, *commands: dict[str, Any]) -> list[dict[str, Any]]:
+        """Send commands over the WebSocket API of Home Assistant, as the UI does.
+
+        One connection logs in with the token and sends the commands in their order.
+        The result is the reply of each command, with `success`, and with `result` or
+        `error`. The dashboards have no other interface than this one. The connection
+        uses no proxy, and it has no limit for the size of a reply, because the
+        configuration of a dashboard can be large.
+        """
+        uri = "ws" + self.url.removeprefix("http") + WEBSOCKET_PATH
+        replies: list[dict[str, Any]] = []
+        with connect(
+            uri, proxy=None, max_size=None, open_timeout=REQUEST_TIMEOUT
+        ) as socket:
+            first = json.loads(socket.recv(REQUEST_TIMEOUT))
+            if first.get("type") != "auth_required":
+                raise RuntimeError(
+                    f"The WebSocket API started with {first.get('type')}"
+                )
+            socket.send(json.dumps({"type": "auth", "access_token": self._token}))
+            answer = json.loads(socket.recv(REQUEST_TIMEOUT))
+            if answer.get("type") != "auth_ok":
+                raise RuntimeError(f"The WebSocket login gave {answer.get('type')}")
+            for number, command in enumerate(commands, start=1):
+                socket.send(json.dumps({"id": number, **command}))
+                reply = json.loads(socket.recv(REQUEST_TIMEOUT))
+                while reply.get("id") != number or reply.get("type") != "result":
+                    reply = json.loads(socket.recv(REQUEST_TIMEOUT))
+                replies.append(reply)
+        return replies
+
+    def dashboard_entries(self) -> list[dict[str, Any]]:
+        """Return the entry of each dashboard that the UI can edit."""
+        (reply,) = self.websocket({"type": "lovelace/dashboards/list"})
+        if not reply["success"]:
+            raise RuntimeError(f"The list of dashboards failed: {reply['error']}")
+        entries: list[dict[str, Any]] = reply["result"]
+        return entries
+
+    def make_dashboard(self, url_path: str, title: str) -> None:
+        """Make a dashboard with no stored configuration, outside the sidebar."""
+        (reply,) = self.websocket(
+            {
+                "type": "lovelace/dashboards/create",
+                "url_path": url_path,
+                "title": title,
+                "mode": "storage",
+                "show_in_sidebar": False,
+                "require_admin": True,
+            }
+        )
+        if not reply["success"]:
+            raise RuntimeError(
+                f"The dashboard {url_path} was not made: {reply['error']}"
+            )
+
+    def delete_dashboard_if_present(self, url_path: str) -> None:
+        """Delete each dashboard entry with this URL path, with its configuration."""
+        for entry in self.dashboard_entries():
+            if entry.get("url_path") == url_path:
+                self.websocket(
+                    {"type": "lovelace/dashboards/delete", "dashboard_id": entry["id"]}
+                )
+
+    def dashboard_config(self, url_path: str) -> dict[str, Any] | None:
+        """Return the stored configuration of a dashboard, as the UI reads it.
+
+        None stands for a dashboard with no stored configuration.
+        """
+        (reply,) = self.websocket(
+            {"type": "lovelace/config", "url_path": url_path, "force": True}
+        )
+        if reply["success"]:
+            config: dict[str, Any] = reply["result"]
+            return config
+        if reply["error"].get("code") == "config_not_found":
+            return None
+        raise RuntimeError(f"The read of the dashboard failed: {reply['error']}")
+
+    def save_dashboard_config(self, url_path: str, config: dict[str, Any]) -> None:
+        """Save the whole configuration of a dashboard, as the editor of the UI does."""
+        (reply,) = self.websocket(
+            {"type": "lovelace/config/save", "url_path": url_path, "config": config}
+        )
+        if not reply["success"]:
+            raise RuntimeError(f"The save of the dashboard failed: {reply['error']}")
+
+    def dashboard_resources(self) -> list[dict[str, Any]]:
+        """Return the resources of the dashboards, as the UI reads them."""
+        (reply,) = self.websocket({"type": "lovelace/resources"})
+        if not reply["success"]:
+            raise RuntimeError(f"The list of resources failed: {reply['error']}")
+        resources: list[dict[str, Any]] = reply["result"]
+        return resources
 
 
 def from_environment() -> Instance:

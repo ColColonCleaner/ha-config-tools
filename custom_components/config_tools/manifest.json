@@ -5,7 +5,7 @@
   "categories": ["ai_voice.ai_models"],
   "codeowners": ["@ColColonCleaner"],
   "config_flow": true,
-  "dependencies": ["automation", "scene", "script"],
+  "dependencies": ["automation", "lovelace", "scene", "script"],
   "documentation": "https://github.com/ColColonCleaner/ha-config-tools",
   "integration_type": "service",
   "iot_class": "calculated",

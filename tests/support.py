@@ -152,6 +152,64 @@ class HomeAssistantError(Exception):
     """Stand-in for homeassistant.exceptions.HomeAssistantError."""
 
 
+class ConfigNotFound(HomeAssistantError):
+    """Stand-in for homeassistant.components.lovelace.const.ConfigNotFound."""
+
+
+class Dashboard:
+    """Stand-in for the object that Home Assistant keeps for one dashboard.
+
+    `stored` is the whole configuration, or None for a dashboard that Home Assistant
+    generates. `entry` is what the dashboard's entry holds, or None for the default
+    dashboard with no entry. A dashboard in the mode yaml refuses a save and a delete,
+    as the base class of Home Assistant does.
+    """
+
+    def __init__(
+        self,
+        stored: dict[str, Any] | None,
+        entry: dict[str, Any] | None = None,
+        mode: str = "storage",
+    ) -> None:
+        self.stored = stored
+        self.config = entry
+        self.mode = mode
+        self.calls: list[str] = []
+
+    async def async_load(self, force: bool) -> dict[str, Any]:
+        self.calls.append("load")
+        if self.stored is None:
+            raise ConfigNotFound
+        return self.stored
+
+    async def async_save(self, config: dict[str, Any]) -> None:
+        self.calls.append("save")
+        if self.mode != "storage":
+            raise HomeAssistantError("Not supported")
+        self.stored = config
+
+    async def async_delete(self) -> None:
+        self.calls.append("delete")
+        if self.mode != "storage":
+            raise HomeAssistantError("Not supported")
+        self.stored = None
+
+
+class Resources:
+    """Stand-in for the collection of the dashboard resources, which loads one time."""
+
+    def __init__(self, items: list[dict[str, Any]]) -> None:
+        self.items = items
+        self.loaded = False
+        self.loads = 0
+
+    async def async_load(self) -> None:
+        self.loads += 1
+
+    def async_items(self) -> list[dict[str, Any]]:
+        return self.items if self.loaded else []
+
+
 @dataclass(frozen=True, slots=True)
 class Context:
     """Stand-in for homeassistant.core.Context."""
@@ -221,6 +279,11 @@ def install_stand_ins() -> None:
             f"homeassistant.components.{domain}.config"
         ).async_validate_config_item = _validate_item
     _module("homeassistant.components.scene").PLATFORM_SCHEMA = _validate_scene
+    lovelace = _module("homeassistant.components.lovelace.const")
+    lovelace.LOVELACE_DATA = "lovelace"
+    lovelace.MODE_STORAGE = "storage"
+    lovelace.MODE_YAML = "yaml"
+    lovelace.ConfigNotFound = ConfigNotFound
     _module("homeassistant.helpers.config_validation").slug = _slug
     _module("homeassistant.util.file").write_utf8_file_atomic = _write_atomic
 

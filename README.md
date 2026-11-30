@@ -13,8 +13,26 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__delete_automation` | Deletes one automation that the automation editor holds, with its entity. |
 | `config_tools__get_script`, `config_tools__save_script`, `config_tools__delete_script` | The same three tools for a script that the script editor holds. A new script needs its object ID, which becomes the part of its entity ID after the dot. |
 | `config_tools__get_scene`, `config_tools__save_scene`, `config_tools__delete_scene` | The same three tools for a scene that the scene editor holds. |
+| `config_tools__list_dashboards` | Returns each dashboard with its URL path, its title, its mode and its number of views. It only reads. |
+| `config_tools__get_dashboard` | Returns an outline of one dashboard, or the part that a path names, as an object and as YAML text, with a change code. It only reads. |
+| `config_tools__save_dashboard` | Changes parts of one dashboard that the UI can edit, such as one card or one view. |
+| `config_tools__list_dashboard_resources` | Returns the resources that the dashboards load, such as the module of a custom card. It only reads. |
 
 The tools find only an item that an editor of the UI holds. An item in another YAML file, such as a package, is not in the editor's file.
+
+### How a tool names a part of a dashboard
+
+A path is a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html)), such as `/views/2/cards/0` for the first card of the third view. The empty path names the whole configuration. A change is a list of operations in the form of a JSON Patch ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902.html)), of the kinds `add`, `remove` and `replace`:
+
+```json
+[
+  {"op": "add", "path": "/views/0/cards/-", "value": {"type": "clock"}},
+  {"op": "replace", "path": "/views/1/title", "value": "Energy"},
+  {"op": "remove", "path": "/views/0/cards/0"}
+]
+```
+
+The tool builds the new whole configuration and saves it, because Home Assistant saves a dashboard only whole. Home Assistant does not validate the configuration of a dashboard, so a wrong card shows its error in the browser. The tool does not change a dashboard of a YAML file. For a dashboard that Home Assistant generates, one `add` with the empty path sets the whole configuration, as **Take control** does in the UI.
 
 ### How a tool changes something
 
@@ -23,7 +41,7 @@ A tool that changes something works in two calls, so that you see a change befor
 1. **The dry run.** A call with no change code changes nothing. It returns the YAML text of the item now, the new YAML text, and a change code.
 2. **The change.** A second call with that change code makes the change. The tool refuses the call when the item changed after the dry run, or when the call names another content than the dry run.
 
-Before a change, the tool writes a record file with the item's configuration before and after, in the folder `config_tools/records` of the configuration folder. To put an item back, save the configuration that its record holds.
+Before a change, the tool writes a record file with the item's configuration before and after, in the folder `config_tools/records` of the configuration folder. For a dashboard, the record holds its whole configuration. To put an item back, save the configuration that its record holds.
 
 An editor of the UI can save the same item at the same moment. The tool reads the file again directly before its write. It cannot take the editor's lock, so one of two saves in the same moment can be lost.
 

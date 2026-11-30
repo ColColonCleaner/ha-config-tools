@@ -44,7 +44,9 @@ On Windows, set `MYPYPATH` with your shell's syntax. The Validate workflow runs 
 
 The integration tests are the files of the folder `integration_tests`. They run against a test instance of Home Assistant, and they speak to it as an MCP client does: one JSON-RPC request in each HTTP POST to `/api/mcp/homeassistant`. A test makes its own items through the endpoints of the UI's editors, calls a tool, compares the result with what Home Assistant holds, and deletes its items.
 
-**Never use an instance that a home depends on.** The tests make and delete automations there, and the validation restarts it.
+The tests of the dashboard tools make and read their dashboard over the WebSocket API of Home Assistant, because a dashboard has no other interface. So the integration tests need the package `websockets`, and they run with version 17.4.
+
+**Never use an instance that a home depends on.** The tests make and delete automations, scripts, scenes and a dashboard there, and the validation restarts it.
 
 The test instance needs these three things:
 
@@ -66,7 +68,7 @@ python -m unittest discover -s integration_tests
 
 ## How the code is split
 
-A module that needs no Home Assistant imports nothing from it, such as `items.py`. Its tests call it directly. A module that calls Home Assistant holds as little logic as possible, such as `automations.py` and `tools.py`. Its tests run it against the stand-ins of `tests/support.py`.
+A module that needs no Home Assistant imports nothing from it, such as `items.py` and `pointers.py`. Its tests call it directly. A module that calls Home Assistant holds as little logic as possible, such as `automations.py` and `tools.py`. Its tests run it against the stand-ins of `tests/support.py`.
 
 The integration calls the functions of Home Assistant core, and it copies no text of core's source.
 

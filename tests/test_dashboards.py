@@ -1,0 +1,430 @@
+"""The four tools for the dashboards, against stand-ins for Home Assistant's objects."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+from typing import Any
+import unittest
+from unittest import mock
+
+from support import Context, Dashboard, Hass, Resources, ToolInput, load
+
+const = load("const")
+items = load("items")
+records = load("records")
+dashboards = load("dashboards")
+dashboard_tools = load("dashboard_tools")
+
+HOME = {
+    "title": "Home",
+    "views": [
+        {"title": "Start", "path": "start", "cards": [{"type": "map"}]},
+        {"title": "Energy", "type": "sections", "sections": [{"cards": []}]},
+    ],
+}
+ENTRY = {
+    "id": "house_plan",
+    "url_path": "house-plan",
+    "title": "House plan",
+    "icon": "mdi:floor-plan",
+    "show_in_sidebar": True,
+    "require_admin": False,
+    "mode": "storage",
+}
+ADD_CARD = [
+    {"op": "add", "path": "/views/0/cards/-", "value": {"type": "clock"}},
+    {"op": "replace", "path": "/views/1/title", "value": "Power"},
+]
+
+
+class DashboardCase(unittest.TestCase):
+    """A Home Assistant stand-in with three dashboards and two resources."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.folder = Path(self._tmp.name)
+        self.hass = Hass(self.folder)
+        self.default = Dashboard(None)
+        self.plan = Dashboard(copy.deepcopy(HOME), dict(ENTRY))
+        self.file = Dashboard(
+            copy.deepcopy(HOME),
+            {"url_path": "from-file", "title": "From a file", "mode": "yaml"},
+            mode="yaml",
+        )
+        self.resources = Resources(
+            [{"id": "abc", "type": "module", "url": "/local/card.js"}]
+        )
+        self.hass.data["lovelace"] = SimpleNamespace(
+            dashboards={
+                None: self.default,
+                "house-plan": self.plan,
+                "from-file": self.file,
+            },
+            resources=self.resources,
+            resource_mode="storage",
+        )
+        self.llm_context = SimpleNamespace(context=Context(user_id="user-1"))
+
+    def call(self, tool: Any, **arguments: Any) -> Any:
+        tool_input = ToolInput(tool.name, arguments)
+        return asyncio.run(tool().async_call(self.hass, tool_input, self.llm_context))
+
+    def record_files(self) -> list[Path]:
+        folder = self.folder.joinpath(*records.RECORD_FOLDER)
+        return sorted(folder.glob("*.json")) if folder.is_dir() else []
+
+
+class FrameTest(unittest.TestCase):
+    """What each of the four tools declares."""
+
+    def test_four_tools_have_the_prefix_and_name_the_integration(self) -> None:
+        tools = dashboard_tools.dashboard_tools()
+        self.assertEqual(
+            [tool.name for tool in tools],
+            [
+                "config_tools__list_dashboards",
+                "config_tools__get_dashboard",
+                "config_tools__save_dashboard",
+                "config_tools__list_dashboard_resources",
+            ],
+        )
+        for tool in tools:
+            self.assertEqual(tool.integration, const.DOMAIN, tool.name)
+            self.assertTrue(tool.title and tool.description, tool.name)
+
+    def test_only_the_save_tool_says_that_it_changes_something(self) -> None:
+        for tool in dashboard_tools.dashboard_tools():
+            reads = tool.name != "config_tools__save_dashboard"
+            self.assertIs(tool.annotations.read_only, reads, tool.name)
+            self.assertIs(tool.annotations.destructive, not reads, tool.name)
+            self.assertIs(tool.annotations.open_world, False, tool.name)
+
+    def test_save_tool_needs_the_dashboard_and_the_operations(self) -> None:
+        schema = dashboard_tools.SaveDashboardTool.parameters.schema
+        kinds = {marker.key: type(marker).__name__ for marker in schema}
+        self.assertEqual(
+            kinds,
+            {
+                "dashboard": "Required",
+                "operations": "Required",
+                "change_code": "Optional",
+            },
+        )
+
+
+class ListTest(DashboardCase):
+    """The list of the dashboards."""
+
+    def test_list_names_each_dashboard_with_its_entry_and_its_views(self) -> None:
+        result = self.call(dashboard_tools.ListDashboardsTool)
+        self.assertFalse(result.error)
+        self.assertEqual(
+            result.data["dashboards"],
+            [
+                {"dashboard": "lovelace", "mode": "storage", "generated": True},
+                {
+                    "dashboard": "house-plan",
+                    "mode": "storage",
+                    "title": "House plan",
+                    "icon": "mdi:floor-plan",
+                    "show_in_sidebar": True,
+                    "require_admin": False,
+                    "views": 2,
+                },
+                {
+                    "dashboard": "from-file",
+                    "mode": "yaml",
+                    "title": "From a file",
+                    "views": 2,
+                },
+            ],
+        )
+
+    def test_dashboard_with_the_url_path_lovelace_stands_for_the_default(self) -> None:
+        own = Dashboard(
+            copy.deepcopy(HOME), {"url_path": "lovelace", "title": "Overview"}
+        )
+        self.hass.data["lovelace"].dashboards["lovelace"] = own
+        listed = self.call(dashboard_tools.ListDashboardsTool).data["dashboards"]
+        named = [entry for entry in listed if entry["dashboard"] == "lovelace"]
+        self.assertEqual(len(named), 1)
+        self.assertEqual(named[0]["title"], "Overview")
+        self.assertEqual(self.default.calls, [])
+
+    def test_instance_with_no_dashboard_data_gives_an_error_of_the_tool(self) -> None:
+        del self.hass.data["lovelace"]
+        for tool in dashboard_tools.dashboard_tools():
+            arguments = {"dashboard": "lovelace", "operations": ADD_CARD}
+            wanted = {key.key for key in tool.parameters.schema}
+            result = self.call(
+                type(tool), **{k: v for k, v in arguments.items() if k in wanted}
+            )
+            self.assertTrue(result.error, tool.name)
+            self.assertIn("lovelace is not loaded", result.data["error"])
+
+
+class GetTest(DashboardCase):
+    """One dashboard, as an outline or as one part."""
+
+    def test_call_with_no_path_returns_the_outline_and_the_change_code(self) -> None:
+        result = self.call(dashboard_tools.GetDashboardTool, dashboard="house-plan")
+        self.assertFalse(result.error)
+        self.assertEqual(result.data["keys"], ["title", "views"])
+        self.assertEqual(
+            [view["pointer"] for view in result.data["views"]], ["/views/0", "/views/1"]
+        )
+        self.assertEqual(result.data["change_code"], items.change_code(HOME))
+        self.assertIs(result.data["generated"], False)
+        self.assertNotIn("config", result.data)
+
+    def test_path_returns_that_part_as_an_object_and_as_yaml_text(self) -> None:
+        result = self.call(
+            dashboard_tools.GetDashboardTool, dashboard="house-plan", path="/views/0"
+        )
+        self.assertEqual(result.data["config"], HOME["views"][0])
+        self.assertIn("title: Start", result.data["yaml"])
+        self.assertEqual(result.data["change_code"], items.change_code(HOME))
+
+    def test_empty_path_returns_the_whole_configuration(self) -> None:
+        result = self.call(
+            dashboard_tools.GetDashboardTool, dashboard="house-plan", path=""
+        )
+        self.assertEqual(result.data["config"], HOME)
+
+    def test_part_that_is_a_text_stays_a_text(self) -> None:
+        result = self.call(
+            dashboard_tools.GetDashboardTool, dashboard="house-plan", path="/title"
+        )
+        self.assertEqual((result.data["config"], result.data["yaml"]), ("Home", "Home"))
+
+    def test_generated_dashboard_has_no_outline(self) -> None:
+        result = self.call(dashboard_tools.GetDashboardTool, dashboard="lovelace")
+        self.assertFalse(result.error)
+        self.assertIs(result.data["generated"], True)
+        self.assertNotIn("views", result.data)
+
+    def test_unknown_dashboard_and_wrong_path_are_errors_of_the_tool(self) -> None:
+        result = self.call(dashboard_tools.GetDashboardTool, dashboard="no-such")
+        self.assertTrue(result.error)
+        self.assertIn("No dashboard has the URL path 'no-such'", result.data["error"])
+        result = self.call(
+            dashboard_tools.GetDashboardTool, dashboard="house-plan", path="/views/7"
+        )
+        self.assertTrue(result.error)
+        self.assertIn("holds 2 element", result.data["error"])
+
+
+class SaveTest(DashboardCase):
+    """A change of one dashboard: the dry run, and the change with its code."""
+
+    def dry_run(self, name: str = "house-plan", operations: Any = None) -> Any:
+        return self.call(
+            dashboard_tools.SaveDashboardTool,
+            dashboard=name,
+            operations=ADD_CARD if operations is None else operations,
+        )
+
+    def apply(self, code: str, name: str = "house-plan", operations: Any = None) -> Any:
+        return self.call(
+            dashboard_tools.SaveDashboardTool,
+            dashboard=name,
+            operations=ADD_CARD if operations is None else operations,
+            change_code=code,
+        )
+
+    def test_dry_run_changes_nothing_and_returns_each_part_and_a_code(self) -> None:
+        result = self.dry_run()
+        self.assertFalse(result.error)
+        self.assertIs(result.data["dry_run"], True)
+        self.assertEqual(self.plan.stored, HOME)
+        self.assertNotIn("save", self.plan.calls)
+        self.assertEqual(self.record_files(), [])
+        first, second = result.data["operations"]
+        self.assertEqual(
+            (first["op"], first["path"], first["now"]),
+            ("add", "/views/0/cards/-", None),
+        )
+        self.assertIn("type: clock", first["new"])
+        self.assertEqual((second["now"], second["new"]), ("Energy", "Power"))
+        self.assertRegex(result.data["change_code"], r"^[0-9a-f]{16}$")
+        self.assertIn(result.data["change_code"], result.data["next"])
+
+    def test_call_with_the_code_saves_the_new_whole_configuration(self) -> None:
+        code = self.dry_run().data["change_code"]
+        result = self.apply(code)
+        self.assertFalse(result.error)
+        self.assertIs(result.data["done"], True)
+        self.assertIs(result.data["as_asked"], True)
+        self.assertEqual(
+            self.plan.stored["views"][0]["cards"], [{"type": "map"}, {"type": "clock"}]
+        )
+        self.assertEqual(self.plan.stored["views"][1]["title"], "Power")
+        self.assertEqual(self.plan.calls.count("save"), 1)
+        self.assertEqual(result.data["views"][0]["cards"], 2)
+
+    def test_record_holds_the_whole_configuration_before_and_after(self) -> None:
+        result = self.apply(self.dry_run().data["change_code"])
+        (path,) = self.record_files()
+        self.assertEqual(result.data["record"], str(path))
+        self.assertIn("-dashboard-house-plan.json", path.name)
+        content = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(content["before"], HOME)
+        self.assertEqual(content["after"], self.plan.stored)
+        self.assertEqual(
+            (content["kind"], content["id"], content["user_id"], content["tool"]),
+            ("dashboard", "house-plan", "user-1", "config_tools__save_dashboard"),
+        )
+
+    def test_wrong_code_changes_nothing_and_writes_no_record(self) -> None:
+        result = self.apply("0000000000000000")
+        self.assertTrue(result.error)
+        self.assertIn("not the code of this change", result.data["error"])
+        self.assertEqual(self.plan.stored, HOME)
+        self.assertEqual(self.record_files(), [])
+
+    def test_code_is_refused_after_the_dashboard_changed(self) -> None:
+        code = self.dry_run().data["change_code"]
+        self.plan.stored = {**HOME, "title": "Changed in the UI"}
+        result = self.apply(code)
+        self.assertTrue(result.error)
+        self.assertEqual(self.plan.stored["title"], "Changed in the UI")
+        self.assertNotIn("save", self.plan.calls)
+
+    def test_code_is_refused_for_other_operations_and_another_dashboard(self) -> None:
+        code = self.dry_run().data["change_code"]
+        other = [{"op": "remove", "path": "/views/1"}]
+        self.assertTrue(self.apply(code, operations=other).error)
+        twin = Dashboard(copy.deepcopy(HOME), {**ENTRY, "url_path": "twin"})
+        self.hass.data["lovelace"].dashboards["twin"] = twin
+        self.assertTrue(self.apply(code, name="twin").error)
+        self.assertEqual(twin.stored, HOME)
+
+    def test_code_fits_one_change_only(self) -> None:
+        code = self.dry_run().data["change_code"]
+        self.assertFalse(self.apply(code).error)
+        self.assertTrue(self.apply(code).error)
+        self.assertEqual(self.plan.calls.count("save"), 1)
+
+    def test_dashboard_of_a_yaml_file_is_refused_at_the_dry_run(self) -> None:
+        result = self.dry_run(name="from-file")
+        self.assertTrue(result.error)
+        self.assertIn("the UI cannot edit it", result.data["error"])
+        self.assertEqual(self.file.calls, [])
+
+    def test_operation_that_does_not_fit_is_an_error_of_the_tool(self) -> None:
+        result = self.dry_run(operations=[{"op": "remove", "path": "/views/9"}])
+        self.assertTrue(result.error)
+        self.assertIn("Operation 1", result.data["error"])
+
+    def test_generated_dashboard_takes_a_whole_configuration(self) -> None:
+        whole = [{"op": "add", "path": "", "value": {"views": [{"title": "Mine"}]}}]
+        dry = self.dry_run(name="lovelace", operations=whole)
+        self.assertFalse(dry.error)
+        self.assertIs(dry.data["generated"], True)
+        self.assertIsNone(dry.data["operations"][0]["now"])
+        result = self.apply(dry.data["change_code"], name="lovelace", operations=whole)
+        self.assertFalse(result.error)
+        self.assertEqual(self.default.stored, {"views": [{"title": "Mine"}]})
+        self.assertIs(result.data["generated"], False)
+
+    def test_generated_dashboard_refuses_a_path_into_it(self) -> None:
+        result = self.dry_run(
+            name="lovelace", operations=[{"op": "add", "path": "/views", "value": []}]
+        )
+        self.assertTrue(result.error)
+        self.assertIn("no document exists", result.data["error"])
+
+    def test_remove_of_the_empty_path_deletes_the_stored_configuration(self) -> None:
+        whole = [{"op": "remove", "path": ""}]
+        dry = self.dry_run(operations=whole)
+        self.assertIsNone(dry.data["operations"][0]["new"])
+        result = self.apply(dry.data["change_code"], operations=whole)
+        self.assertFalse(result.error)
+        self.assertIsNone(self.plan.stored)
+        self.assertIn("delete", self.plan.calls)
+        self.assertNotIn("save", self.plan.calls)
+        self.assertIs(result.data["generated"], True)
+        self.assertNotIn("views", result.data)
+        (path,) = self.record_files()
+        content = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((content["before"], content["after"]), (HOME, None))
+
+    def test_whole_configuration_that_is_no_object_is_refused(self) -> None:
+        result = self.dry_run(operations=[{"op": "replace", "path": "", "value": []}])
+        self.assertTrue(result.error)
+        self.assertIn("is an object", result.data["error"])
+
+    def test_record_that_does_not_reach_the_disk_stops_the_change(self) -> None:
+        code = self.dry_run().data["change_code"]
+        failed = records.RecordError("The record does not read back.")
+        with mock.patch.object(dashboards, "write_record", side_effect=failed):
+            result = self.apply(code)
+        self.assertTrue(result.error)
+        self.assertIn("does not read back", result.data["error"])
+        self.assertEqual(self.plan.stored, HOME)
+        self.assertNotIn("save", self.plan.calls)
+
+    def test_result_says_when_home_assistant_holds_another_configuration(self) -> None:
+        class Rewrites(Dashboard):
+            async def async_save(self, config: dict[str, Any]) -> None:
+                await super().async_save({**config, "title": "Rewritten"})
+
+        self.hass.data["lovelace"].dashboards["house-plan"] = self.plan = Rewrites(
+            copy.deepcopy(HOME), dict(ENTRY)
+        )
+        result = self.apply(self.dry_run().data["change_code"])
+        self.assertFalse(result.error)
+        self.assertIs(result.data["as_asked"], False)
+
+    def test_given_operations_and_the_stored_state_do_not_change_in_a_dry_run(
+        self,
+    ) -> None:
+        operations = copy.deepcopy(ADD_CARD)
+        self.dry_run(operations=operations)
+        self.assertEqual(operations, ADD_CARD)
+        self.assertEqual(self.plan.stored, HOME)
+
+    def test_change_runs_under_one_lock_of_the_integration(self) -> None:
+        self.apply(self.dry_run().data["change_code"])
+        lock = self.hass.data[const.DOMAIN]["dashboard_lock"]
+        self.assertIsInstance(lock, asyncio.Lock)
+        self.assertFalse(lock.locked())
+
+
+class ResourcesTest(DashboardCase):
+    """The resources that the dashboards load."""
+
+    def test_resources_load_one_time_and_come_with_the_mode(self) -> None:
+        first = self.call(dashboard_tools.ListDashboardResourcesTool)
+        second = self.call(dashboard_tools.ListDashboardResourcesTool)
+        self.assertFalse(first.error)
+        self.assertEqual(
+            first.data,
+            {
+                "resource_mode": "storage",
+                "resources": [{"id": "abc", "type": "module", "url": "/local/card.js"}],
+            },
+        )
+        self.assertEqual(second.data, first.data)
+        self.assertEqual(self.resources.loads, 1)
+
+    def test_collection_with_no_load_state_is_read_as_it_is(self) -> None:
+        self.hass.data["lovelace"].resources = SimpleNamespace(
+            async_items=lambda: [{"type": "js", "url": "/local/old.js"}]
+        )
+        self.hass.data["lovelace"].resource_mode = "yaml"
+        result = self.call(dashboard_tools.ListDashboardResourcesTool)
+        self.assertEqual(result.data["resource_mode"], "yaml")
+        self.assertEqual(
+            result.data["resources"], [{"type": "js", "url": "/local/old.js"}]
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
