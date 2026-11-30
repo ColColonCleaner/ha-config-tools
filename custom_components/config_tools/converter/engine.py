@@ -191,7 +191,11 @@ async def dry_run(
         )
         item["rename"] = item["new_id"] != entity_id
     plain_items = storage.plain(items)
-    batch = mapping.batch_code(entity_ids, plain_items, api.boot)
+    # Each dry run gets its own code. With one code for two dry runs of the same
+    # entities in the same state, a convert of the second one would find the complete
+    # records of the first one, and it would make nothing.
+    number = api.memory["dry runs"] = api.memory.get("dry runs", 0) + 1
+    batch = mapping.batch_code(entity_ids, plain_items, f"{api.boot} {number}")
     document: dict[str, Any] = {
         "batch": batch,
         "version": api.version,
@@ -312,6 +316,17 @@ class _Run:
         if self._record is None:
             await self.precheck()
             await self.write_record()
+        elif all(self.record["steps"].get(step) == "ok" for step in STEPS):
+            # The record of a complete conversion is true only while its helper holds
+            # the entity ID.
+            last = self.record["made"][str(len(self.record["proposals"]) - 1)]
+            if self.api.entry_entity(last["entry_id"]) != self.entity_id:
+                raise Stop(
+                    "the record of this batch says that the entity is converted, and "
+                    "its helper is not there. Make a new plan",
+                    entity_id=self.entity_id,
+                    record=str(self.path),
+                )
         for step in STEPS[2:]:
             if self.record["steps"].get(step) == "ok":
                 continue

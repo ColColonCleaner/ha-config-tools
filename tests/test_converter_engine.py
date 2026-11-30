@@ -628,6 +628,52 @@ class ConvertTest(EngineCase):
         self.assertIn("Step settings", text)
         self.assertIn("these settings do not read back equal: options", text)
 
+    def test_each_plan_has_its_own_batch_code(self) -> None:
+        # Two plans of the same entity with the same state in one run of Home
+        # Assistant. With one code for both, a conversion of the second plan would
+        # find the records of the first one.
+        first = self.dry("sensor.zero_num")
+        second = self.dry("sensor.zero_num")
+        self.assertNotEqual(first, second)
+        text = self.stop(engine.convert(self.api, ["sensor.zero_num"], first))
+        self.assertIn("newest dry run", text)
+
+    def test_entity_that_is_a_yaml_entity_again_converts_a_second_time(self) -> None:
+        api, ids = self.api, ["sensor.zero_num"]
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        first = asyncio.run(engine.convert(api, ids, batch))["converted"][0]
+        self.assertEqual(len(api.made()), 1)
+
+        # The helper leaves, and the YAML definition comes back as it was.
+        (entry_id,) = api.helpers
+        asyncio.run(api.remove_entry(entry_id))
+        fresh = self.fake()
+        api.found = fresh.found
+        api.entries[ids[0]] = fresh.entries[ids[0]]
+        api.states[ids[0]] = fresh.states[ids[0]]
+
+        again = self.dry(*ids)
+        self.assertNotEqual(again, batch)
+        api.unload(*ids)
+        second = asyncio.run(engine.convert(api, ids, again))["converted"][0]
+        self.assertEqual(len(api.made()), 2)
+        self.assertEqual(second["steps"], dict.fromkeys(engine.STEPS, "ok"))
+        self.assertNotEqual(second["record"], first["record"])
+        self.assertIsNotNone(api.entries[ids[0]]["config_entry_id"])
+
+    def test_record_of_a_converted_entity_whose_helper_is_gone_stops(self) -> None:
+        api, ids = self.api, ["sensor.zero_num"]
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        asyncio.run(engine.convert(api, ids, batch))
+        (entry_id,) = api.helpers
+        asyncio.run(api.remove_entry(entry_id))
+        text = self.stop(engine.convert(api, ids, batch))
+        self.assertIn("its helper is not there", text)
+        self.assertIn("Make a new plan", text)
+        self.assertEqual(len(api.made()), 1)
+
     def test_flow_that_makes_no_entry_stops_the_batch_at_that_entity(self) -> None:
         api = self.api
         ids = ["sensor.water_units_per_minute", "sensor.problem_codes"]

@@ -34,9 +34,10 @@ WAIT = 45
 MIN_STATE_WAIT = 10
 MAX_STATE_WAIT = 600
 DEFAULT_STATE_WAIT = 120
-# A plan changes nothing in Home Assistant, and it writes its proposal file.
+# A plan changes nothing in Home Assistant, and it writes its proposal file. Each plan
+# has its own batch code, and it makes the code of the plan before invalid.
 PLANS = ToolAnnotations(
-    read_only=False, destructive=False, idempotent=True, open_world=False
+    read_only=False, destructive=False, idempotent=False, open_world=False
 )
 # A proof makes helpers, and it changes nothing that exists.
 ADDS = ToolAnnotations(

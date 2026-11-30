@@ -255,12 +255,14 @@ class FixtureTest(ConverterCase):
         self.assertEqual((row["status"], row["lost"]), ("ready", ["icon template"]))
         self.assertEqual(row["helpers"], ["template: Config Tools Test Icon"])
 
-    def test_second_plan_of_an_entity_with_the_same_state_has_the_same_code(
-        self,
-    ) -> None:
+    def test_each_plan_has_its_own_code_and_only_the_newest_one_counts(self) -> None:
         first, second = self.plan(CONSTANT), self.plan(CONSTANT)
-        self.assertEqual(first.data["batch"], second.data["batch"])
-        self.assertNotEqual(first.data["batch"], self.plan(VERSION).data["batch"])
+        self.assertNotEqual(first.data["batch"], second.data["batch"])
+        reply = self.run_tool(
+            CONVERT, {"entity_ids": [CONSTANT], "batch": first.data["batch"]}
+        )
+        self.assertTrue(reply.error)
+        self.assertIn("not from the newest dry run", reply.data["error"])
 
     def test_proof_makes_the_filter_helpers_beside_the_yaml_sensor(self) -> None:
         self.remove_test_helpers()

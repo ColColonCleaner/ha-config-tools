@@ -520,13 +520,14 @@ def filter_proposal(
     )
 
 
-def batch_code(entity_ids: Sequence[str], proposals: object, boot: str) -> str:
+def batch_code(entity_ids: Sequence[str], proposals: object, unique: str) -> str:
     """Return the code of a dry run.
 
-    It changes when the batch, a proposal or the start of Home Assistant changes, so a
-    convert runs only what the newest dry run showed.
+    `unique` is a text that no other dry run has, such as the start of Home Assistant
+    with the number of the dry run. So each dry run has its own code, and a convert
+    never finds the records of an earlier batch of the same entities.
     """
     text = json.dumps(
-        [sorted(entity_ids), proposals, boot], sort_keys=True, default=str
+        [sorted(entity_ids), proposals, unique], sort_keys=True, default=str
     )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
