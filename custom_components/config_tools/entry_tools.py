@@ -12,13 +12,13 @@ import probatio
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
-from homeassistant.helpers.llm import LLMContext, ToolInput, ToolResult
+from homeassistant.helpers.llm import LLMContext, ToolResult
 
 from .const import DOMAIN, TOOL_PREFIX
 from .definitions import WriteRefused
 from .entries import async_delete, async_plan_delete
 from .records import RecordError
-from .tools import CHANGE_CODE_TEXT, WRITES
+from .tools import CHANGE_CODE_TEXT, WRITES, CheckedTool
 
 ENTRY_TEXT = (
     "The entry ID of the config entry. The short form of an entry ID also names it: the "
@@ -44,7 +44,7 @@ def _warnings(entry: dict[str, Any]) -> list[str]:
     return [NO_HELPER_TEXT]
 
 
-class DeleteConfigEntryTool(llm.Tool):
+class DeleteConfigEntryTool(CheckedTool):
     """Delete one config entry, with its entities."""
 
     name = f"{TOOL_PREFIX}delete_config_entry"
@@ -69,11 +69,10 @@ class DeleteConfigEntryTool(llm.Tool):
         }
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Plan the removal, and make it when the call holds the plan's change code."""
-        arguments = tool_input.tool_args
         given: str = arguments["entry_id"]
         code: str | None = arguments.get("change_code")
         try:

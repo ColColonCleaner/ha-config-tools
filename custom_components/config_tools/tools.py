@@ -129,19 +129,48 @@ def _delete_schema(kind: Kind) -> Any:
     )
 
 
-class GetTool(llm.Tool):
+class CheckedTool(llm.Tool):
+    """A tool that runs its schema on the arguments before its own code.
+
+    `async_call_tool` of Home Assistant's LLM API calls a tool with the client's raw
+    arguments and runs no schema (`helpers/llm.py` line 273 of 2026.11.3). So each tool
+    of Home Assistant checks its own arguments. A fault becomes this integration's error
+    result, so each refusal keeps one form, also on the conversation path.
+    """
+
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Check the arguments with the schema, then run the tool on the result."""
+        try:
+            arguments: dict[str, Any] = self.parameters(tool_input.tool_args)
+        except probatio.Invalid as error:
+            return ToolResult(
+                data={"error": f"The arguments do not fit this tool: {error}"},
+                error=True,
+            )
+        return await self.async_run(hass, arguments, llm_context)
+
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
+    ) -> ToolResult:
+        """Do what the tool does, with the arguments after the schema."""
+        raise NotImplementedError
+
+
+class GetTool(CheckedTool):
     """Return one item of a UI file."""
 
     kind: ClassVar[Kind]
     integration = DOMAIN
     annotations = READS
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Read the item, and return it or the reason for no result."""
         kind = self.kind
-        asked: str = tool_input.tool_args[kind.domain]
+        asked: str = arguments[kind.domain]
         found = await async_get(hass, kind, asked)
         if found is None:
             return _refused(
@@ -161,19 +190,18 @@ class GetTool(llm.Tool):
         )
 
 
-class SaveTool(llm.Tool):
+class SaveTool(CheckedTool):
     """Make a new item in a UI file, or replace one."""
 
     kind: ClassVar[Kind]
     integration = DOMAIN
     annotations = WRITES
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Plan the save, and make it when the call holds the plan's change code."""
         kind = self.kind
-        arguments = tool_input.tool_args
         name: str | None = arguments.get(kind.domain)
         code: str | None = arguments.get("change_code")
         try:
@@ -205,19 +233,18 @@ class SaveTool(llm.Tool):
         return _done(applied)
 
 
-class DeleteTool(llm.Tool):
+class DeleteTool(CheckedTool):
     """Delete one item of a UI file."""
 
     kind: ClassVar[Kind]
     integration = DOMAIN
     annotations = WRITES
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Plan the delete, and make it when the call holds the plan's change code."""
         kind = self.kind
-        arguments = tool_input.tool_args
         name: str = arguments[kind.domain]
         code: str | None = arguments.get("change_code")
         try:

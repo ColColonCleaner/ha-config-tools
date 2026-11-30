@@ -118,9 +118,29 @@ class GetAutomationTest(unittest.TestCase):
         self.assertIsNone(reply.protocol_error)
         self.assertIn(asked, reply.data["error"])
 
-    def test_call_with_no_argument_is_refused(self) -> None:
+    def test_call_with_no_argument_is_an_error_of_the_tool(self) -> None:
         reply = self.instance.call_tool(TOOL, {})
         self.assertTrue(reply.error)
+        self.assertIsNone(reply.protocol_error)
+        self.assertEqual(
+            reply.data["error"],
+            "The arguments do not fit this tool: "
+            "required key not provided at 'automation'",
+        )
+
+    def test_argument_of_the_wrong_type_is_an_error_of_the_tool(self) -> None:
+        reply = self.instance.call_tool(TOOL, {"automation": 123})
+        self.assertTrue(reply.error)
+        self.assertIsNone(reply.protocol_error)
+        self.assertIn("expected str at 'automation'", reply.data["error"])
+
+    def test_argument_that_the_schema_does_not_hold_is_an_error_of_the_tool(
+        self,
+    ) -> None:
+        reply = self.instance.call_tool(TOOL, {"automation": "x", "extra": 1})
+        self.assertTrue(reply.error)
+        self.assertIsNone(reply.protocol_error)
+        self.assertIn("extra", reply.data["error"])
 
     def test_deleted_automation_is_no_longer_found(self) -> None:
         status, body = self.instance.request("DELETE", EDITOR)

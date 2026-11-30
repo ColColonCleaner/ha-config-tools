@@ -13,7 +13,7 @@ import probatio
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
-from homeassistant.helpers.llm import LLMContext, ToolInput, ToolResult
+from homeassistant.helpers.llm import LLMContext, ToolResult
 
 from . import categories
 from .category_names import SCOPES
@@ -21,7 +21,7 @@ from .const import DOMAIN, TOOL_PREFIX
 from .definitions import WriteRefused
 from .exposure import MAX_ENTITIES, async_apply, plan
 from .records import RecordError
-from .tools import CHANGE_CODE_TEXT, WRITES
+from .tools import CHANGE_CODE_TEXT, WRITES, CheckedTool
 
 ASSISTANT_TEXT = (
     "The assistant: conversation for Assist, or cloud.alexa or cloud.google_assistant "
@@ -38,7 +38,7 @@ def _refused(error: Exception) -> ToolResult:
     return ToolResult(data={"error": str(error)}, error=True)
 
 
-class SetExposureTool(llm.Tool):
+class SetExposureTool(CheckedTool):
     """Expose entities to an assistant, or hide them from it."""
 
     name = f"{TOOL_PREFIX}set_exposure"
@@ -64,11 +64,10 @@ class SetExposureTool(llm.Tool):
         }
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Plan the change, and make it when the call holds the plan's change code."""
-        arguments = tool_input.tool_args
         assistant: str = arguments["assistant"]
         entity_ids: list[str] = arguments["entity_ids"]
         expose: bool = arguments["expose"]
@@ -142,7 +141,7 @@ SCOPE_TEXT = (
 )
 
 
-class SetCategoryTool(llm.Tool):
+class SetCategoryTool(CheckedTool):
     """Set the category of an automation, a script, a scene or a helper."""
 
     name = f"{TOOL_PREFIX}set_category"
@@ -168,11 +167,10 @@ class SetCategoryTool(llm.Tool):
         }
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Plan the change, and make it when the call holds the plan's change code."""
-        arguments = tool_input.tool_args
         entity_id: str = arguments["entity_id"]
         name: str = arguments["category"]
         scope: str | None = arguments.get("scope")

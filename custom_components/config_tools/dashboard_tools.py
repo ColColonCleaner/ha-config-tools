@@ -13,7 +13,7 @@ import probatio
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
-from homeassistant.helpers.llm import LLMContext, ToolInput, ToolResult
+from homeassistant.helpers.llm import LLMContext, ToolResult
 
 from .const import DOMAIN, TOOL_PREFIX
 from .dashboards import (
@@ -28,7 +28,7 @@ from .dashboards import (
 from .definitions import WriteRefused
 from .pointers import outline
 from .records import RecordError
-from .tools import CHANGE_CODE_TEXT, READS, WRITES
+from .tools import CHANGE_CODE_TEXT, READS, WRITES, CheckedTool
 
 DASHBOARD_TEXT = (
     "The URL path of the dashboard, as the tool that lists the dashboards returns it. "
@@ -81,7 +81,7 @@ def _done(applied: DashboardApplied) -> ToolResult:
     return ToolResult(data=data)
 
 
-class ListDashboardsTool(llm.Tool):
+class ListDashboardsTool(CheckedTool):
     """Return each dashboard of the UI."""
 
     name = f"{TOOL_PREFIX}list_dashboards"
@@ -96,8 +96,8 @@ class ListDashboardsTool(llm.Tool):
     annotations = READS
     parameters = probatio.Schema({})
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Read the dashboards, and return them or the reason for no result."""
         try:
@@ -107,7 +107,7 @@ class ListDashboardsTool(llm.Tool):
         return ToolResult(data=data)
 
 
-class GetDashboardTool(llm.Tool):
+class GetDashboardTool(CheckedTool):
     """Return the outline of one dashboard, or one part of its configuration."""
 
     name = f"{TOOL_PREFIX}get_dashboard"
@@ -128,11 +128,10 @@ class GetDashboardTool(llm.Tool):
         }
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Read the dashboard, and return it or the reason for no result."""
-        arguments = tool_input.tool_args
         try:
             return ToolResult(
                 data=await async_get(
@@ -143,7 +142,7 @@ class GetDashboardTool(llm.Tool):
             return _refused(error)
 
 
-class SaveDashboardTool(llm.Tool):
+class SaveDashboardTool(CheckedTool):
     """Change parts of one dashboard that the UI can edit."""
 
     name = f"{TOOL_PREFIX}save_dashboard"
@@ -171,11 +170,10 @@ class SaveDashboardTool(llm.Tool):
         }
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Plan the change, and make it when the call holds the plan's change code."""
-        arguments = tool_input.tool_args
         name: str = arguments["dashboard"]
         operations: list[Any] = arguments["operations"]
         code: str | None = arguments.get("change_code")
@@ -206,7 +204,7 @@ class SaveDashboardTool(llm.Tool):
         return _done(applied)
 
 
-class ListDashboardResourcesTool(llm.Tool):
+class ListDashboardResourcesTool(CheckedTool):
     """Return the resources that the dashboards load."""
 
     name = f"{TOOL_PREFIX}list_dashboard_resources"
@@ -220,8 +218,8 @@ class ListDashboardResourcesTool(llm.Tool):
     annotations = READS
     parameters = probatio.Schema({})
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Read the resources, and return them or the reason for no result."""
         try:

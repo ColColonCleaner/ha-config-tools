@@ -12,7 +12,7 @@ import probatio
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
-from homeassistant.helpers.llm import LLMContext, ToolInput, ToolResult
+from homeassistant.helpers.llm import LLMContext, ToolResult
 
 from .const import DOMAIN, TOOL_PREFIX
 from .dashboards import shown
@@ -27,7 +27,7 @@ from .helpers import (
     async_save,
 )
 from .records import RecordError
-from .tools import CHANGE_CODE_TEXT, READS, WRITES
+from .tools import CHANGE_CODE_TEXT, READS, WRITES, CheckedTool
 
 KIND_TEXT = f"The kind of the helper: one of {', '.join(KINDS)}."
 HELPER_ID_TEXT = (
@@ -61,7 +61,7 @@ def _held(applied: HelperApplied) -> dict[str, Any]:
     }
 
 
-class ListHelpersTool(llm.Tool):
+class ListHelpersTool(CheckedTool):
     """Return the storage helpers of one kind."""
 
     name = f"{TOOL_PREFIX}list_helpers"
@@ -79,11 +79,11 @@ class ListHelpersTool(llm.Tool):
         {probatio.Required("kind", description=KIND_TEXT): str}
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Read the helpers, and return them or the reason for no result."""
-        kind: str = tool_input.tool_args["kind"]
+        kind: str = arguments["kind"]
         try:
             helpers = await async_list(hass, llm_context.context, kind)
         except WriteRefused as error:
@@ -92,7 +92,7 @@ class ListHelpersTool(llm.Tool):
         return ToolResult(data=listed)
 
 
-class SaveHelperTool(llm.Tool):
+class SaveHelperTool(CheckedTool):
     """Make a storage helper, or change one."""
 
     name = f"{TOOL_PREFIX}save_helper"
@@ -118,11 +118,10 @@ class SaveHelperTool(llm.Tool):
         }
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Plan the save, and make it when the call holds the plan's change code."""
-        arguments = tool_input.tool_args
         kind: str = arguments["kind"]
         config: dict[str, Any] = arguments["config"]
         helper_id: str | None = arguments.get("helper_id")
@@ -159,7 +158,7 @@ class SaveHelperTool(llm.Tool):
         return ToolResult(data=done, error=applied.after is None)
 
 
-class DeleteHelperTool(llm.Tool):
+class DeleteHelperTool(CheckedTool):
     """Delete a storage helper."""
 
     name = f"{TOOL_PREFIX}delete_helper"
@@ -183,11 +182,10 @@ class DeleteHelperTool(llm.Tool):
         }
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Plan the removal, and make it when the call holds the plan's change code."""
-        arguments = tool_input.tool_args
         kind: str = arguments["kind"]
         helper_id: str = arguments["helper_id"]
         code: str | None = arguments.get("change_code")

@@ -20,12 +20,12 @@ import probatio
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
-from homeassistant.helpers.llm import LLMContext, ToolAnnotations, ToolInput, ToolResult
+from homeassistant.helpers.llm import LLMContext, ToolAnnotations, ToolResult
 
 from .const import DOMAIN, TOOL_PREFIX
 from .converter import engine, mapping, plan
 from .converter.api import Api
-from .tools import READS, WRITES
+from .tools import READS, WRITES, CheckedTool
 
 # How long one call waits for a run, in seconds. The MCP server of Home Assistant ends a
 # request after 60 seconds.
@@ -115,7 +115,7 @@ def _entity_ids_schema() -> Any:
     return probatio.All([str], probatio.Length(min=1, max=plan.MAX_BATCH))
 
 
-class PlanConversionTool(llm.Tool):
+class PlanConversionTool(CheckedTool):
     """Plan the conversion of YAML entities, and change nothing."""
 
     name = f"{TOOL_PREFIX}plan_conversion"
@@ -162,11 +162,10 @@ class PlanConversionTool(llm.Tool):
         }
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Make the dry run, and return its summary or the reason for no plan."""
-        arguments = tool_input.tool_args
         entity_ids: list[str] = arguments["entity_ids"]
         try:
             document = await engine.dry_run(
@@ -187,7 +186,7 @@ class PlanConversionTool(llm.Tool):
         return ToolResult(data=data)
 
 
-class ProveConversionTool(llm.Tool):
+class ProveConversionTool(CheckedTool):
     """Make the helpers of a filter sensor beside its YAML sensor."""
 
     name = f"{TOOL_PREFIX}prove_conversion"
@@ -211,11 +210,10 @@ class ProveConversionTool(llm.Tool):
         }
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Start the proof or find it, and return its result when it ends in time."""
-        arguments = tool_input.tool_args
         entity_ids: list[str] = arguments["entity_ids"]
         batch: str = arguments["batch"]
         api = converter_api(hass)
@@ -224,7 +222,7 @@ class ProveConversionTool(llm.Tool):
         )
 
 
-class ConvertEntitiesTool(llm.Tool):
+class ConvertEntitiesTool(CheckedTool):
     """Make the helpers of a plan, with the entity IDs of the YAML entities."""
 
     name = f"{TOOL_PREFIX}convert_entities"
@@ -261,11 +259,10 @@ class ConvertEntitiesTool(llm.Tool):
         }
     )
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Start the conversion or find it, and return its result when it ends in time."""
-        arguments = tool_input.tool_args
         entity_ids: list[str] = arguments["entity_ids"]
         batch: str = arguments["batch"]
         timeout: int = arguments.get("timeout", DEFAULT_STATE_WAIT)
@@ -277,7 +274,7 @@ class ConvertEntitiesTool(llm.Tool):
         )
 
 
-class ListYamlEntitiesTool(llm.Tool):
+class ListYamlEntitiesTool(CheckedTool):
     """Return the YAML entities that the converter knows."""
 
     name = f"{TOOL_PREFIX}list_yaml_entities"
@@ -295,8 +292,8 @@ class ListYamlEntitiesTool(llm.Tool):
     annotations = READS
     parameters = probatio.Schema({})
 
-    async def async_call(
-        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
         """Read the YAML configuration, and return its entities or the reason for none."""
         api = converter_api(hass)

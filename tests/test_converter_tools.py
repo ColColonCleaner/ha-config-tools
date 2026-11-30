@@ -203,7 +203,9 @@ class PlanTest(ToolsCase):
         many = [f"sensor.x{number}" for number in range(11)]
         result = self.run_call(converter_tools.PlanConversionTool, entity_ids=many)
         self.assertTrue(result.error)
-        self.assertIn("1 to 10", result.data["error"])
+        self.assertIn(
+            "length of value must be at most 10 at 'entity_ids'", result.data["error"]
+        )
 
     def test_configuration_that_does_not_load_is_an_error_of_the_tool(self) -> None:
         async def fails() -> list[dict[str, Any]]:

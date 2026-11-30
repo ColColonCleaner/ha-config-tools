@@ -381,7 +381,7 @@ class KindToolsTest(unittest.TestCase):
     def test_new_script_with_no_object_id_is_an_error_result(self) -> None:
         result = self.call(tools.SaveScriptTool, config={"sequence": []})
         self.assertTrue(result.error)
-        self.assertIn("needs its object ID", result.data["error"])
+        self.assertIn("required key not provided at 'script'", result.data["error"])
 
     def test_scene_goes_through_get_dry_run_save_and_delete(self) -> None:
         got = self.call(tools.GetSceneTool, scene="movie")

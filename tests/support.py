@@ -63,11 +63,115 @@ def _module(name: str) -> types.ModuleType:
     return module
 
 
+def _where(path: list[Any]) -> str:
+    """Return the path of a value as probatio's `render_path` writes it, after " at "."""
+    if not path:
+        return ""
+    text = ""
+    for segment in path:
+        text += f"[{segment}]" if isinstance(segment, int) else f".{segment}"
+    return f" at '{text.lstrip('.')}'"
+
+
+def _check(validator: Any, value: Any, path: list[Any]) -> Any:
+    """Return the value after one validator of the forms that the tools use.
+
+    The rules follow the source of probatio 0.13.0, which core pins: a type is a bare
+    `isinstance`, so `True` passes as an `int` (`src/probatio/_compile.py` lines 183 to
+    205), a list validates each item, and a mapping refuses an extra key and a missing
+    required key (`src/probatio/_engine.py`).
+    """
+    if isinstance(validator, Schema):
+        return validator.check(value, path)
+    if isinstance(validator, dict):
+        return Schema(validator).check(value, path)
+    if isinstance(validator, list):
+        if not isinstance(value, list):
+            raise Invalid(f"expected a list{_where(path)}")
+        return [_check(validator[0], item, [*path, i]) for i, item in enumerate(value)]
+    if isinstance(validator, type):
+        if not isinstance(value, validator):
+            raise Invalid(f"expected {validator.__name__}{_where(path)}")
+        return value
+    return validator.check(value, path)
+
+
 class Schema:
-    """Stand-in for probatio.Schema: it keeps the mapping that it got."""
+    """Stand-in for probatio.Schema. It keeps the mapping that it got, and it validates.
+
+    A call validates the data as probatio does for the forms that the tools use, and
+    raises `Invalid` with probatio's message for the first fault. The messages are those
+    of `_messages.py` of probatio 0.13.0, with the path that `render_path` appends.
+    """
 
     def __init__(self, schema: Any) -> None:
         self.schema = schema
+
+    def __call__(self, data: Any) -> Any:
+        return self.check(data, [])
+
+    def check(self, data: Any, path: list[Any]) -> Any:
+        if not isinstance(self.schema, dict):
+            return _check(self.schema, data, path)
+        if not isinstance(data, dict):
+            raise Invalid(f"expected a mapping{_where(path)}")
+        markers = {marker.key: (marker, value) for marker, value in self.schema.items()}
+        errors: list[str] = []
+        result: dict[str, Any] = {}
+        for key, value in data.items():
+            if key not in markers:
+                errors.append(f"key not allowed{_where([*path, key])}")
+                continue
+            try:
+                result[key] = _check(markers[key][1], value, [*path, key])
+            except Invalid as error:
+                errors.append(str(error))
+        for key, (marker, _value) in markers.items():
+            if key not in data and isinstance(marker, Required):
+                errors.append(f"required key not provided{_where([*path, key])}")
+        if errors:
+            raise Invalid(errors[0], errors)
+        return result
+
+
+class All:
+    """Stand-in for probatio.All: each validator in turn, on the value of the one before."""
+
+    def __init__(self, *validators: Any) -> None:
+        self.validators = validators
+
+    def check(self, value: Any, path: list[Any]) -> Any:
+        for validator in self.validators:
+            value = _check(validator, value, path)
+        return value
+
+
+class Length:
+    """Stand-in for probatio.Length, with the messages `length_min` and `length_max`."""
+
+    def __init__(self, min: int | None = None, max: int | None = None) -> None:
+        self.min, self.max = min, max
+
+    def check(self, value: Any, path: list[Any]) -> Any:
+        if self.min is not None and len(value) < self.min:
+            raise Invalid(f"length of value must be at least {self.min}{_where(path)}")
+        if self.max is not None and len(value) > self.max:
+            raise Invalid(f"length of value must be at most {self.max}{_where(path)}")
+        return value
+
+
+class Range:
+    """Stand-in for probatio.Range, with the messages `range_min` and `range_max`."""
+
+    def __init__(self, min: int | None = None, max: int | None = None) -> None:
+        self.min, self.max = min, max
+
+    def check(self, value: Any, path: list[Any]) -> Any:
+        if self.min is not None and value < self.min:
+            raise Invalid(f"value must be at least {self.min}{_where(path)}")
+        if self.max is not None and value > self.max:
+            raise Invalid(f"value must be at most {self.max}{_where(path)}")
+        return value
 
 
 class Marker:
@@ -152,7 +256,14 @@ class ConfigFlow:
 
 
 class Invalid(Exception):
-    """Stand-in for probatio.Invalid."""
+    """Stand-in for probatio.Invalid. Its text is the first fault, as for MultipleInvalid."""
+
+    def __init__(self, message: str = "", errors: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.errors = errors or [message]
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
 
 
 class HomeAssistantError(Exception):
@@ -447,10 +558,7 @@ def install_stand_ins() -> None:
     probatio = _module("probatio")
     probatio.Schema, probatio.Required, probatio.Optional = Schema, Required, Optional
     probatio.Invalid = Invalid
-    # A validator of probatio keeps its arguments here, for a test that reads a schema.
-    probatio.All = lambda *validators: ("All", validators)
-    probatio.Length = lambda **bounds: ("Length", bounds)
-    probatio.Range = lambda **bounds: ("Range", bounds)
+    probatio.All, probatio.Length, probatio.Range = All, Length, Range
 
     core = _module("homeassistant.core")
     core.HomeAssistant = object
