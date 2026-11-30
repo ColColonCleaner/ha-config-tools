@@ -1,0 +1,15 @@
+{
+  "domain": "config_tools",
+  "name": "Config Tools",
+  "after_dependencies": ["llm"],
+  "codeowners": ["@ColColonCleaner"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/ColColonCleaner/ha-config-tools",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/ColColonCleaner/ha-config-tools/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

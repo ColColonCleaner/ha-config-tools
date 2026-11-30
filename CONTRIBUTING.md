@@ -1,0 +1,64 @@
+# Contributing to ha-config-tools
+
+Issues and pull requests are welcome. Please include your Home Assistant version, the name of the tool, and its result.
+
+The [README](README.md) holds what a user of the integration needs. This document holds the standards of the repository: the validation before a commit, and the words of its texts.
+
+## Validation
+
+Before each commit, run the full validation with one command:
+
+```bash
+python scripts/validate.py
+```
+
+The script runs the unit tests, the static checks, two type checks and hassfest, and it has no option that skips a check. It exits with 1 when a check fails or cannot run. The comment at the top of [scripts/validate.py](scripts/validate.py) names the two environment variables that the script reads.
+
+hassfest is the tool that the Home Assistant project uses to validate an integration's manifest, translations and services. The project does not release it as a package. So the script runs the container image of the GitHub action `home-assistant/actions/hassfest` with Docker, on your machine or on a host that the script reaches with `ssh`. The script names the image by its digest, and the container gets no network and no volume. The script also fails for a hassfest warning, which hassfest itself lets pass.
+
+To make git refuse a commit that fails a check, add a `pre-commit` hook to your clone that runs `python scripts/validate.py --tree-is-the-commit`. With that option, the script first compares the working tree with the staged changes. This check fails when a tracked file holds a change that is not staged, or when a file is untracked. The other checks read the working tree, so they check the commit only when the two are the same.
+
+The Validate workflow also runs the HACS action, with which the HACS project validates a custom repository. That action reads the repository on GitHub, so it cannot run locally.
+
+These commands run the script's checks one at a time from the root of the repository, apart from hassfest and the second type check:
+
+```bash
+python -m unittest discover -s tests
+ruff check .
+ruff format --check .
+mypy
+```
+
+The tests need Python 3.12 or later and the package `PyYAML`. They run against stand-ins, so they need no Home Assistant installation. The static checks and the format check need ruff 0.17.5, and the type checks need mypy 2.4.1. Those are the versions that the Validate workflow installs. `ruff.toml` and `mypy.ini` hold the settings. To format changed code, run `ruff format .`.
+
+The command `mypy` does not read Home Assistant, so its result is the same on every machine. It checks the calls inside the integration, and each name from Home Assistant has the type `Any` there. A second type check reads the types of Home Assistant from the source of its core. It needs a clone of that source at the tag of your Home Assistant version, and it runs no code from that clone:
+
+```bash
+git clone --depth 1 --branch 2026.11.3 https://github.com/home-assistant/core ../home-assistant-core
+MYPYPATH=../home-assistant-core mypy --config-file mypy-homeassistant.ini
+```
+
+On Windows, set `MYPYPATH` with your shell's syntax. The Validate workflow runs both type checks.
+
+## How the code is split
+
+A module that needs no Home Assistant imports nothing from it, such as `items.py`. Its tests call it directly. A module that calls Home Assistant holds as little logic as possible, such as `automations.py` and `tools.py`. Its tests run it against the stand-ins of `tests/support.py`.
+
+The integration calls the functions of Home Assistant core, and it copies no text of core's source.
+
+## One word for one thing
+
+This repository uses one word for one thing in each of its texts: the README, this document, the changelog, the forms, the tool descriptions and the comments. A second word for the same thing makes a reader ask if it is a second thing.
+
+| The thing | Its word | Not for this thing |
+|---|---|---|
+| The tools that Home Assistant offers together to an AI model, such as **Home Assistant** and **Assist** | **tool set** | API, toolbox |
+| One automation, script or scene, as its file holds it | **item** | entry, definition |
+| The file in which an editor of the UI keeps its items, such as `automations.yaml` | **the UI's file**, or the file of that editor | config file |
+| The short code of an item's content, which a tool that writes compares before its write | **change code** | hash, token, version |
+| A program that speaks the Model Context Protocol to Home Assistant, such as Claude Code | **MCP client** | agent, app |
+| The integration, as the thing that acts | **this integration**, or `ha-config-tools` | its display name, which stands only where a step names what Home Assistant shows |
+| A defect | **fault**, and a change **corrects** it | issue, bug |
+| An entry of the issue list on GitHub | **issue** | |
+| Home Assistant sets the integration up | the integration's **setup** | start |
+| The checks before a commit | **validation**, with a **check** as one part of it | |

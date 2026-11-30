@@ -1,0 +1,49 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 0 * * 0"
+  workflow_dispatch:
+
+jobs:
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: home-assistant/actions/hassfest@master
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The unit tests run against stand-ins for Home Assistant. They need Python 3.12 or
+      # later and the package PyYAML, with which a stand-in reads and writes YAML.
+      - run: python3 -m venv .venv
+      - run: .venv/bin/python -m pip install PyYAML==6.0.3
+      - run: .venv/bin/python -m unittest discover -s tests
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The static checks of ruff.toml. The version is fixed, because the rule set is the
+      # default set of that version. Use the same version for a local run.
+      - run: python3 -m venv .venv
+      - run: .venv/bin/python -m pip install ruff==0.17.5
+      - run: .venv/bin/python -m ruff check .
+      # The code has the format of the same ruff version.
+      - run: .venv/bin/python -m ruff format --check .
+      # The type checks of mypy.ini, which read no Home Assistant.
+      - run: .venv/bin/python -m pip install mypy==2.4.1
+      - run: .venv/bin/python -m mypy
+      # The full type checks of mypy-homeassistant.ini. mypy reads the types of Home
+      # Assistant from the source of its core at the tag below. Nothing of that source
+      # runs, and no package of Home Assistant is installed.
+      - run: git clone --depth 1 --branch 2026.11.3 https://github.com/home-assistant/core ../home-assistant-core
+      - run: MYPYPATH=../home-assistant-core .venv/bin/python -m mypy --config-file mypy-homeassistant.ini

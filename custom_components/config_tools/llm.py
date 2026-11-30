@@ -1,0 +1,35 @@
+"""The tools of this integration for the tool set "Home Assistant".
+
+Home Assistant finds this file by its name, and calls async_get_tools for each request
+that builds a tool set. The tools join only the set "Home Assistant", which is for an
+administrator and for work on the configuration.
+"""
+
+from __future__ import annotations
+
+from homeassistant.components import llm
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT, LLMContext
+
+from .const import DOMAIN
+from .tools import all_tools
+
+PROMPT = (
+    "The tools whose names start with config_tools__ read what the editors of the UI "
+    "hold, such as an automation of the automation editor."
+)
+
+
+@callback
+def async_get_tools(
+    hass: HomeAssistant, llm_context: LLMContext, api_id: str
+) -> llm.LLMTools | None:
+    """Return the tools for the set "Home Assistant", and None for each other set.
+
+    While no config entry of the integration is loaded, the integration offers no tool.
+    """
+    if api_id != LLM_API_HOME_ASSISTANT:
+        return None
+    if not hass.config_entries.async_loaded_entries(DOMAIN):
+        return None
+    return llm.LLMTools(tools=all_tools(), prompt=PROMPT)

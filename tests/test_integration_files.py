@@ -1,0 +1,85 @@
+"""The config flow, and the files that describe the integration to Home Assistant."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import unittest
+
+from support import PACKAGE, ROOT, load
+
+const = load("const")
+config_flow = load("config_flow")
+
+
+def _json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+class ConfigFlowTest(unittest.TestCase):
+    """The one step of the config flow."""
+
+    def test_flow_belongs_to_the_domain(self) -> None:
+        self.assertEqual(config_flow.ConfigToolsConfigFlow.domain, const.DOMAIN)
+
+    def test_first_call_shows_the_step_with_no_field(self) -> None:
+        shown = asyncio.run(config_flow.ConfigToolsConfigFlow().async_step_user())
+        self.assertEqual(shown, {"type": "form", "step_id": "user"})
+
+    def test_confirmed_step_makes_the_entry_with_no_data(self) -> None:
+        made = asyncio.run(config_flow.ConfigToolsConfigFlow().async_step_user({}))
+        self.assertEqual(
+            made, {"type": "create_entry", "title": const.TITLE, "data": {}}
+        )
+
+
+class FilesTest(unittest.TestCase):
+    """The manifest, the texts and the file for the Marketplace."""
+
+    def test_manifest_names_the_domain_one_entry_and_a_version(self) -> None:
+        manifest = _json(PACKAGE / "manifest.json")
+        self.assertEqual(manifest["domain"], const.DOMAIN)
+        self.assertEqual(manifest["name"], const.TITLE)
+        self.assertIs(manifest["config_flow"], True)
+        self.assertIs(manifest["single_config_entry"], True)
+        self.assertRegex(manifest["version"], r"^\d+\.\d+\.\d+$")
+        self.assertEqual(manifest["requirements"], [])
+
+    def test_manifest_keys_have_the_order_that_hassfest_asks_for(self) -> None:
+        keys = list(_json(PACKAGE / "manifest.json"))
+        self.assertEqual(keys[:2], ["domain", "name"])
+        self.assertEqual(keys[2:], sorted(keys[2:]))
+
+    def test_manifest_links_go_to_the_repository(self) -> None:
+        manifest = _json(PACKAGE / "manifest.json")
+        repository = "https://github.com/ColColonCleaner/ha-config-tools"
+        self.assertEqual(manifest["documentation"], repository)
+        self.assertEqual(manifest["issue_tracker"], f"{repository}/issues")
+
+    def test_english_translation_is_the_strings_file(self) -> None:
+        self.assertEqual(
+            _json(PACKAGE / "translations" / "en.json"), _json(PACKAGE / "strings.json")
+        )
+
+    def test_texts_hold_the_step_and_the_abort_of_a_second_entry(self) -> None:
+        config = _json(PACKAGE / "strings.json")["config"]
+        self.assertEqual(config["step"]["user"]["title"], const.TITLE)
+        self.assertIn("single_instance_allowed", config["abort"])
+
+    def test_marketplace_file_names_the_integration_and_a_minimum_version(self) -> None:
+        listing = _json(ROOT / "hacs.json")
+        self.assertEqual(listing["name"], const.TITLE)
+        self.assertRegex(listing["homeassistant"], r"^\d{4}\.\d{1,2}\.\d+$")
+
+    def test_tool_prefix_is_the_domain_and_two_underscores(self) -> None:
+        self.assertEqual(const.TOOL_PREFIX, f"{const.DOMAIN}__")
+        self.assertTrue(re.fullmatch(r"[a-z_]+", const.DOMAIN))
+
+    def test_license_is_mit(self) -> None:
+        text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("MIT License\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
