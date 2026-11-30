@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT, LLMContext
 
 from .const import DOMAIN
+from .converter_tools import converter_tools
 from .dashboard_tools import dashboard_tools
 from .tools import all_tools
 
@@ -20,7 +21,10 @@ PROMPT = (
     "of the UI hold: the automations, the scripts, the scenes and the dashboards. A "
     "tool that changes something makes a dry run first: a call with no change_code "
     "changes nothing and returns a change code, and a second call with that code "
-    "makes the change. Show the user the dry run before the second call."
+    "makes the change. Show the user the dry run before the second call. Three of the "
+    "tools make a helper of the UI from an entity that a YAML file defines: "
+    "config_tools__plan_conversion is their dry run, and its batch code is their "
+    "change code."
 )
 
 
@@ -36,4 +40,5 @@ def async_get_tools(
         return None
     if not hass.config_entries.async_loaded_entries(DOMAIN):
         return None
-    return llm.LLMTools(tools=[*all_tools(), *dashboard_tools()], prompt=PROMPT)
+    tools = [*all_tools(), *dashboard_tools(), *converter_tools()]
+    return llm.LLMTools(tools=tools, prompt=PROMPT)

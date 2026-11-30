@@ -17,8 +17,11 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__get_dashboard` | Returns an outline of one dashboard, or the part that a path names, as an object and as YAML text, with a change code. It only reads. |
 | `config_tools__save_dashboard` | Changes parts of one dashboard that the UI can edit, such as one card or one view. |
 | `config_tools__list_dashboard_resources` | Returns the resources that the dashboards load, such as the module of a custom card. It only reads. |
+| `config_tools__plan_conversion` | Plans the conversion of YAML entities to helpers of the UI. It returns the helpers to make for each entity, or the reason why the converter refuses the entity, and a batch code. It makes no helper. |
+| `config_tools__prove_conversion` | Makes the helpers of a YAML filter sensor beside that sensor, so that both run side by side for a comparison. |
+| `config_tools__convert_entities` | Makes the helpers of a plan, each with the entity ID and the settings of its YAML entity. |
 
-The tools find only an item that an editor of the UI holds. An item in another YAML file, such as a package, is not in the editor's file.
+The tools for automations, scripts and scenes find only an item that an editor of the UI holds. An item in another YAML file, such as a package, is not in the editor's file.
 
 ### How a tool names a part of a dashboard
 
@@ -45,9 +48,33 @@ Before a change, the tool writes a record file with the item's configuration bef
 
 An editor of the UI can save the same item at the same moment. The tool reads the file again directly before its write. It cannot take the editor's lock, so one of two saves in the same moment can be lost.
 
+### How the converter makes a helper from a YAML entity
+
+A YAML entity is an entity that a YAML file of the configuration defines, so the UI cannot edit it. A helper is an entity that the UI makes and edits, under **Settings → Devices & services → Helpers**. The converter makes a helper with the values of a YAML definition, and gives it the entity ID of the YAML entity.
+
+The converter handles these YAML entities:
+
+- A template sensor, binary sensor, lock or cover with no trigger.
+- A `history_stats` sensor and a `statistics` sensor.
+- A `filter` sensor. A filter helper holds one filter, so a sensor with several filters becomes a chain of filter helpers, one for each filter.
+
+A conversion is these steps:
+
+1. **The plan.** Call `config_tools__plan_conversion` with 1 to 10 entity IDs. This call is the dry run of the converter. The tool checks the form of each helper with the values of the YAML definition. It makes nothing. It returns the helpers to make for each entity, or the reason why the converter refuses the entity, and a batch code.
+2. **The proof, for a filter sensor.** `config_tools__prove_conversion` makes the helpers of the plan beside the YAML sensor. The last helper gets the entity ID of the YAML sensor with `_proof` at its end, so you can compare the two.
+3. **The YAML.** Take each YAML definition of the batch out of its YAML file, and reload its YAML domain under **Settings → Tools → YAML**. The converter never writes a YAML file, never reloads and never restarts.
+4. **The conversion.** Call `config_tools__convert_entities` with the same entity IDs and the batch code. For each entity, the tool writes a record, removes the old registry entry, makes the helper, gives it the old entity ID and the old settings, and checks its state.
+
+The converter refuses an entity when its helper form cannot hold the YAML definition, and the plan gives the reason. A YAML option with no field in the form refuses the entity, such as an icon template, attributes or a picture. To convert the entity without that option, name the loss for its entity ID in `accept_losses` of the plan. A template entity with a trigger has no helper form, so the converter refuses it.
+
+A conversion stops at the first check that fails, and it undoes nothing. Its error names the entity and the step. A second call with the same batch code continues from the records. The converter keeps its files in the folder `config_tools/converter` of the configuration folder: the plan of each batch, and under `records` one record for each entity, with its YAML definition, its registry entry and its state before the conversion.
+
+A proof or a conversion can take longer than the 60 seconds that Home Assistant gives one MCP request. So each one runs inside Home Assistant, and a call waits 45 seconds for it. A call that the run outlives returns `running`, and a second call with the same arguments waits for the result.
+
 ## What it needs
 
 - Home Assistant 2026.11 or later.
+- For the converter: Home Assistant 2026.11.3. A proof and a conversion stop on another version, because the converter uses the helper forms and private functions of Home Assistant, and its tests ran against that version.
 - An administrator. The tool set **Home Assistant** is for administrators only.
 - For an MCP client: **Model Context Protocol** turned on under **Settings → System → AI**. The client then uses the URL of the set **Home Assistant** on that card, which ends in `/api/mcp/homeassistant`.
 

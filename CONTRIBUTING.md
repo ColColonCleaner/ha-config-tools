@@ -46,13 +46,32 @@ The integration tests are the files of the folder `integration_tests`. They run 
 
 The tests of the dashboard tools make and read their dashboard over the WebSocket API of Home Assistant, because a dashboard has no other interface. So the integration tests need the package `websockets`, and they run with version 17.4.
 
-**Never use an instance that a home depends on.** The tests make and delete automations, scripts, scenes and a dashboard there, and the validation restarts it.
+**Never use an instance that a home depends on.** The tests make and delete automations, scripts, scenes, a dashboard and filter helpers there, and the validation restarts it.
 
-The test instance needs these three things:
+The test instance needs these four things:
 
 - The same Home Assistant version as the instance that runs the integration.
 - **Model Context Protocol** turned on under **Settings → System → AI**.
 - An administrator, and a long-lived access token of that administrator.
+- The fixture package of the converter's tests, which the next section describes.
+
+### The fixture package
+
+The tests of the converter need YAML entities on the test instance, and Home Assistant has no interface that writes a YAML file. So the test instance holds [integration_tests/fixtures/config_tools_test.yaml](integration_tests/fixtures/config_tools_test.yaml) as a package of its configuration. To put it there:
+
+1. Copy the file into the folder `packages` of the test instance's configuration folder, with the name `config_tools_test.yaml`.
+2. Make sure that `configuration.yaml` of the test instance loads that folder:
+
+   ```yaml
+   homeassistant:
+     packages: !include_dir_named packages
+   ```
+
+3. Check the configuration, and restart Home Assistant.
+
+The first sensor of the file holds the version of the file as its state. The tests compare that state with `FIXTURE_VERSION` in `integration_tests/test_converter.py`, and they fail with that reason for another version. When you change the file, raise both numbers, and put the file on the test instance again.
+
+The tests plan a conversion of each entity of the package, and they make the proof helpers of its filter sensor and delete them. No integration test converts an entity, because a conversion needs a change of a YAML file between the plan and the conversion.
 
 The validation script takes three environment variables for these tests. `CONFIG_TOOLS_TEST_URL` holds the base URL of the test instance, and `CONFIG_TOOLS_TEST_TOKEN` holds the token. `CONFIG_TOOLS_TEST_DEPLOY` holds a command that puts a build on the test instance and restarts it. The script gives that command the folder `custom_components` as a tar stream on its standard input. So the tests always run against the code of the working tree.
 
@@ -70,7 +89,19 @@ python -m unittest discover -s integration_tests
 
 A module that needs no Home Assistant imports nothing from it, such as `items.py` and `pointers.py`. Its tests call it directly. A module that calls Home Assistant holds as little logic as possible, such as `automations.py` and `tools.py`. Its tests run it against the stand-ins of `tests/support.py`.
 
+The package `converter` follows the same split. Its modules `mapping.py`, `loader.py`, `plan.py`, `storage.py` and `engine.py` import nothing from Home Assistant. The engine reaches Home Assistant only through an object of the form `engine.Api`, and `api.py` holds the real one, with one thin method for each call. So the tests of the engine run its steps against a stand-in.
+
 The integration calls the functions of Home Assistant core, and it copies no text of core's source.
+
+## A new Home Assistant version
+
+The converter sends the values of a YAML definition to the helper forms of Home Assistant, and `converter/api.py` calls private functions of the entity registry and of the template form. A release of Home Assistant can change each of them. So a proof and a conversion stop on a version other than `TESTED_VERSION` in `converter/mapping.py`.
+
+To move the integration to a new version of Home Assistant:
+
+1. Bring the test instance to that version.
+2. Set `TESTED_VERSION` to it. Set the same tag in each command that clones the core source: in this document, in `mypy-homeassistant.ini` and in the Validate workflow. Name the version in the README and in the changelog. A unit test compares these places.
+3. Clone the core source at that tag for `MYPYPATH`, and run the validation. The second type check finds a changed signature, and the integration tests find a changed form.
 
 ## One word for one thing
 
@@ -82,6 +113,12 @@ This repository uses one word for one thing in each of its texts: the README, th
 | One automation, script or scene, as its file holds it | **item** | entry, definition |
 | The file in which an editor of the UI keeps its items, such as `automations.yaml` | **the UI's file**, or the file of that editor | config file |
 | The short code of an item's content, which a tool that writes compares before its write | **change code** | hash, token, version |
+| An entity that a YAML file of the configuration defines, so the UI cannot edit it | **YAML entity** | legacy entity, manual entity |
+| An entity that the UI makes and edits, under **Helpers** | **helper** | UI entity |
+| A call that changes nothing, and that returns what a second call will do, with the code for that call | **dry run** | preview, simulation |
+| The result of the converter's dry run for a batch of YAML entities: the helpers to make for each entity, or the reason of a refusal | **plan** | preview |
+| The values of one helper's form in a plan | **proposal** | plan |
+| The short code of a plan, which a proof and a conversion take | **batch code** | plan ID |
 | A program that speaks the Model Context Protocol to Home Assistant, such as Claude Code | **MCP client** | agent, app |
 | The integration, as the thing that acts | **this integration**, or `ha-config-tools` | its display name, which stands only where a step names what Home Assistant shows |
 | A defect | **fault**, and a change **corrects** it | issue, bug |

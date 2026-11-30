@@ -8,6 +8,7 @@ for the Home Assistant object, with a configuration folder and an entity registr
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 import importlib.util
 from pathlib import Path
@@ -271,6 +272,10 @@ def install_stand_ins() -> None:
     probatio = _module("probatio")
     probatio.Schema, probatio.Required, probatio.Optional = Schema, Required, Optional
     probatio.Invalid = Invalid
+    # A validator of probatio keeps its arguments here, for a test that reads a schema.
+    probatio.All = lambda *validators: ("All", validators)
+    probatio.Length = lambda **bounds: ("Length", bounds)
+    probatio.Range = lambda **bounds: ("Range", bounds)
 
     core = _module("homeassistant.core")
     core.HomeAssistant = object
@@ -278,6 +283,16 @@ def install_stand_ins() -> None:
     core.callback = lambda function: function
 
     _module("homeassistant.exceptions").HomeAssistantError = HomeAssistantError
+    # The names that the module converter.api imports. No unit test calls that module:
+    # the tests of the converter's tools give the engine a stand-in of their own.
+    _module("homeassistant.const").__version__ = "0.0.0"
+    flow = _module("homeassistant.data_entry_flow")
+    flow.FlowResultType = SimpleNamespace(
+        FORM="form", MENU="menu", CREATE_ENTRY="create_entry"
+    )
+    flow.InvalidData = type("InvalidData", (Exception,), {})
+    flow.UnknownFlow = type("UnknownFlow", (Exception,), {})
+    _module("homeassistant.util").slugify = lambda text: str(text).lower()
     for domain in ("automation", "script"):
         _module(
             f"homeassistant.components.{domain}.config"
@@ -297,6 +312,7 @@ def install_stand_ins() -> None:
     config.SCENE_CONFIG_PATH = "scenes.yaml"
 
     config_entries = _module("homeassistant.config_entries")
+    config_entries.SOURCE_USER = "user"
     config_entries.ConfigEntry = object
     config_entries.ConfigFlow = ConfigFlow
     config_entries.ConfigFlowResult = dict
@@ -375,9 +391,12 @@ class Hass:
 
     def __init__(self, folder: Path, loaded_entries: int = 1) -> None:
         self.folder = folder
-        self.config = SimpleNamespace(path=lambda *parts: str(folder.joinpath(*parts)))
+        self.config = SimpleNamespace(
+            path=lambda *parts: str(folder.joinpath(*parts)), config_dir=str(folder)
+        )
         self.entity_registry = EntityRegistry()
         self.ran_in_executor: list[str] = []
+        self.task_names: list[str | None] = []
         self.data: dict[str, Any] = {}
         self.action_calls: list[tuple[str, str, dict[str, Any], bool, Any]] = []
         self.state_values: dict[str, str] = {}
@@ -426,6 +445,11 @@ class Hass:
             entity_id = f"{domain}.{key}"
             registry.entries.append(RegistryEntry(entity_id, key, platform))
             self.state_values[entity_id] = state
+
+    def async_create_task(self, coroutine: Any, name: str | None = None) -> Any:
+        """Start a coroutine as a task of the running loop, as Home Assistant does."""
+        self.task_names.append(name)
+        return asyncio.ensure_future(coroutine)
 
     async def async_add_executor_job(self, function: Any, *arguments: Any) -> Any:
         self.ran_in_executor.append(getattr(function, "__name__", repr(function)))

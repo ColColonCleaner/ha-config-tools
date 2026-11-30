@@ -1,0 +1,78 @@
+# The YAML entities for the integration tests of the converter of ha-config-tools.
+#
+# A test instance holds this file as a package of its configuration, with the name
+# config_tools_test. CONTRIBUTING.md says how. The tests plan a conversion of each
+# entity here against the helper forms of the instance, and they make the proof helpers
+# of the filter sensor beside it. They never remove a definition of this file, so no
+# test converts one of these entities.
+#
+# The first sensor holds the version of this file as its state. The tests compare it
+# with their own number, so an instance with an older copy fails with that reason.
+#
+# The sensor Mismatch has a unit that its device class does not take. Home Assistant
+# loads it from YAML with a warning in its log, and the helper form refuses it.
+
+template:
+  - sensor:
+      - name: Config Tools Test Fixture Version
+        unique_id: config_tools_test_fixture_version
+        state: "{{ 1 }}"
+      - name: Config Tools Test Constant
+        unique_id: config_tools_test_constant
+        state: "{{ 21.5 }}"
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+      - name: Config Tools Test Icon
+        unique_id: config_tools_test_icon
+        state: "{{ 1 }}"
+        icon: "{{ 'mdi:numeric-1' }}"
+      - name: Config Tools Test Flow
+        unique_id: config_tools_test_flow
+        state: "{{ 2 }}"
+        unit_of_measurement: gal/min
+        device_class: water
+      - name: Config Tools Test Mismatch
+        unique_id: config_tools_test_mismatch
+        state: "{{ 3 }}"
+        unit_of_measurement: gal
+        device_class: temperature
+    binary_sensor:
+      - name: Config Tools Test Delayed
+        unique_id: config_tools_test_delayed
+        state: "{{ true }}"
+        delay_on: "00:00:05"
+  - triggers:
+      - trigger: time_pattern
+        hours: "/1"
+    sensor:
+      - name: Config Tools Test Triggered
+        unique_id: config_tools_test_triggered
+        state: "{{ now().hour }}"
+
+sensor:
+  - platform: filter
+    name: Config Tools Test Filtered
+    unique_id: config_tools_test_filtered
+    entity_id: sensor.config_tools_test_constant
+    filters:
+      - filter: outlier
+        window_size: 4
+        radius: 2.0
+      - filter: lowpass
+        time_constant: 10
+  - platform: history_stats
+    name: Config Tools Test History
+    unique_id: config_tools_test_history
+    entity_id: binary_sensor.config_tools_test_delayed
+    state: "on"
+    type: time
+    end: "{{ now() }}"
+    duration: "01:00:00"
+  - platform: statistics
+    name: Config Tools Test Statistics
+    unique_id: config_tools_test_statistics
+    entity_id: sensor.config_tools_test_constant
+    state_characteristic: mean
+    max_age:
+      minutes: 5

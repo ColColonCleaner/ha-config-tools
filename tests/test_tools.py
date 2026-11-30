@@ -17,6 +17,7 @@ const = load("const")
 items = load("items")
 tools = load("tools")
 dashboard_tools = load("dashboard_tools")
+converter_tools = load("converter_tools")
 llm = load("llm")
 
 FILE = """\
@@ -423,14 +424,27 @@ class PlatformTest(unittest.TestCase):
 
     def test_set_home_assistant_gets_each_tool_and_a_prompt(self) -> None:
         got = llm.async_get_tools(Hass(self.folder), object(), "homeassistant")
-        expected = [*tools.all_tools(), *dashboard_tools.dashboard_tools()]
+        expected = [
+            *tools.all_tools(),
+            *dashboard_tools.dashboard_tools(),
+            *converter_tools.converter_tools(),
+        ]
         self.assertEqual(
             [tool.name for tool in got.tools], [tool.name for tool in expected]
         )
-        self.assertEqual(len(got.tools), 13)
-        self.assertEqual(len({tool.name for tool in got.tools}), 13)
+        self.assertEqual(len(got.tools), 16)
+        self.assertEqual(len({tool.name for tool in got.tools}), 16)
         self.assertIn("config_tools__", got.prompt)
         self.assertIn("dashboards", got.prompt)
+
+    def test_readme_and_changelog_name_each_tool(self) -> None:
+        got = llm.async_get_tools(Hass(self.folder), object(), "homeassistant")
+        root = Path(__file__).resolve().parents[1]
+        for document in ("README.md", "CHANGELOG.md"):
+            text = (root / document).read_text(encoding="utf-8")
+            for tool in got.tools:
+                with self.subTest(document=document, tool=tool.name):
+                    self.assertIn(f"`{tool.name}`", text)
 
     def test_each_other_set_gets_nothing(self) -> None:
         hass = Hass(self.folder)

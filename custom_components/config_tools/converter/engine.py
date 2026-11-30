@@ -189,10 +189,14 @@ async def dry_run(
 
 
 def summary(document: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the part of a dry run for a caller: no definition and no state."""
+    """Return the part of a dry run for a caller: no definition and no state.
+
+    A refused entity gets no helper, so its row names none, also when a form refused
+    the proposal of the entity.
+    """
     rows: list[dict[str, Any]] = []
     for item in document["items"]:
-        proposals = item["proposals"]
+        proposals = item["proposals"] if item["status"] == "ready" else []
         rows.append(
             {
                 "entity_id": item["entity_id"],

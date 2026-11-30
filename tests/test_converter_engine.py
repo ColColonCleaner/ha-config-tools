@@ -345,6 +345,16 @@ class DryRunTest(EngineCase):
         self.assertEqual(refused["status"], "refused")
         self.assertIn("not a valid unit", refused["reason"])
 
+    def test_summary_of_a_refused_item_names_no_helper(self) -> None:
+        self.api.faults["Zero Reading"] = ["unit_of_measurement: not a valid unit"]
+        document = asyncio.run(engine.dry_run(self.api, ["sensor.zero_num"]))
+        self.assertEqual(len(document["items"][0]["proposals"]), 1)
+        row = engine.summary(document)["entities"][0]
+        self.assertEqual(
+            (row["status"], row["helpers"], row["lost"], row["notes"]),
+            ("refused", [], [], []),
+        )
+
     def test_accepted_loss_reaches_the_plan(self) -> None:
         self.api.found[0]["definition"]["icon"] = "{{ 'mdi:a' }}"
         refused = asyncio.run(engine.dry_run(self.api, ["sensor.zero_num"]))

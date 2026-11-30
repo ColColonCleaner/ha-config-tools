@@ -125,6 +125,9 @@ class ChecksTest(unittest.TestCase):
         text = mapping.read_text(encoding="utf-8")
         tested = re.findall(r'^TESTED_VERSION = "([^"]+)"$', text, re.MULTILINE)
         self.assertEqual(tested, [tags[0]])
+        # The README and the changelog tell a user which version the converter takes.
+        for name in ("README.md", "CHANGELOG.md"):
+            self.assertIn(tags[0], (ROOT / name).read_text(encoding="utf-8"), name)
 
     def test_run_holds_each_check_one_time_with_the_integration_tests_last(
         self,

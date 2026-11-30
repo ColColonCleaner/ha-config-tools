@@ -170,6 +170,76 @@ class IncludeTest(LoaderCase):
         )
 
 
+class FolderIncludeTest(LoaderCase):
+    """The include tags of a folder, in the cases that annotatedyaml 1.0.2 decides."""
+
+    def test_include_of_a_missing_folder_gives_no_content(self) -> None:
+        config = loader.load_config(
+            self.make(
+                {
+                    "configuration.yaml": """
+                        a: !include_dir_named nowhere
+                        b: !include_dir_merge_named nowhere
+                        c: !include_dir_list nowhere
+                        d: !include_dir_merge_list nowhere
+                    """
+                }
+            )
+        )
+        self.assertEqual(config, {"a": {}, "b": {}, "c": [], "d": []})
+
+    def test_empty_file_is_an_empty_mapping_or_no_item(self) -> None:
+        config = loader.load_config(
+            self.make(
+                {
+                    "configuration.yaml": """
+                        a: !include empty.yaml
+                        b: !include_dir_named some
+                        c: !include_dir_list some
+                    """,
+                    "empty.yaml": "",
+                    "some/none.yaml": "",
+                    "some/one.yaml": "x: 1\n",
+                }
+            )
+        )
+        self.assertEqual(
+            config, {"a": {}, "b": {"none": {}, "one": {"x": 1}}, "c": [{"x": 1}]}
+        )
+
+    def test_files_of_a_folder_come_before_the_files_of_its_subfolders(self) -> None:
+        config = loader.load_config(
+            self.make(
+                {
+                    "configuration.yaml": """
+                        a: !include_dir_merge_list deep
+                        b: !include_dir_merge_named deep_named
+                    """,
+                    "deep/z.yaml": "- z\n",
+                    "deep/a/b.yaml": "- b\n",
+                    "deep/a/.c.yaml": "- hidden file\n",
+                    "deep/.d/e.yaml": "- hidden folder\n",
+                    "deep_named/z.yaml": "key: folder\n",
+                    "deep_named/a/b.yaml": "key: subfolder\n",
+                }
+            )
+        )
+        self.assertEqual(config, {"a": ["z", "b"], "b": {"key": "subfolder"}})
+
+    def test_file_with_another_ending_than_yaml_is_no_file_of_the_folder(self) -> None:
+        config = loader.load_config(
+            self.make(
+                {
+                    "configuration.yaml": "a: !include_dir_named endings\n",
+                    "endings/one.yaml": "x: 1\n",
+                    "endings/two.yml": "x: 2\n",
+                    "endings/THREE.YAML": "x: 3\n",
+                }
+            )
+        )
+        self.assertEqual(config, {"a": {"one": {"x": 1}}})
+
+
 class EntitiesTest(LoaderCase):
     """The YAML entities that the converter knows."""
 
@@ -268,9 +338,13 @@ class LoadErrorTest(LoaderCase):
         text = self.error({"configuration.yaml": "a: !include ../x.yaml\n"})
         self.assertIn("outside the configuration folder", text)
 
-    def test_include_of_a_missing_folder_stops_the_load(self) -> None:
-        text = self.error({"configuration.yaml": "a: !include_dir_named nowhere\n"})
-        self.assertIn("does not exist", text)
+    def test_include_tag_with_no_argument_names_the_tag_and_its_place(self) -> None:
+        for tag in loader.INCLUDES:
+            with self.subTest(tag=tag):
+                text = self.error({"configuration.yaml": f"x: 1\na: {tag}\n"})
+                self.assertEqual(
+                    text, f"configuration.yaml line 2: the tag {tag} needs an argument"
+                )
 
     def test_file_that_is_no_yaml_names_the_file(self) -> None:
         self.assertIn("customize.yaml", self.error({"customize.yaml": "a: [1, 2\n"}))

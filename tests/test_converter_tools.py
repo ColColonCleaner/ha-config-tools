@@ -1,0 +1,306 @@
+"""The three tools of the converter, with the engine's stand-in for Home Assistant."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+import tempfile
+from typing import Any
+import unittest
+from unittest import mock
+
+from support import Hass, ToolInput, load
+from test_converter_engine import Fake
+
+const = load("const")
+engine = load("converter.engine")
+converter_tools = load("converter_tools")
+
+ZERO = "sensor.zero_num"
+
+
+class ToolsCase(unittest.TestCase):
+    """A Home Assistant stand-in, and the engine's stand-in as its converter API."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.folder = Path(self._tmp.name)
+        self.hass = Hass(self.folder)
+        self.api = Fake(self.folder)
+        patched = mock.patch.object(
+            converter_tools, "converter_api", lambda hass: self.api
+        )
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    async def call(self, tool: Any, **arguments: Any) -> Any:
+        return await tool().async_call(
+            self.hass, ToolInput(tool.name, arguments), object()
+        )
+
+    def run_call(self, tool: Any, **arguments: Any) -> Any:
+        return asyncio.run(self.call(tool, **arguments))
+
+
+class FrameTest(unittest.TestCase):
+    """What each of the three tools declares."""
+
+    def test_three_tools_have_the_prefix_and_name_the_integration(self) -> None:
+        tools = converter_tools.converter_tools()
+        self.assertEqual(
+            [tool.name for tool in tools],
+            [
+                "config_tools__plan_conversion",
+                "config_tools__prove_conversion",
+                "config_tools__convert_entities",
+            ],
+        )
+        for tool in tools:
+            self.assertEqual(tool.integration, const.DOMAIN, tool.name)
+            self.assertTrue(tool.title and tool.description, tool.name)
+
+    def test_no_tool_says_that_it_only_reads_and_only_the_convert_destroys(
+        self,
+    ) -> None:
+        plan, prove, convert = converter_tools.converter_tools()
+        for tool in (plan, prove, convert):
+            self.assertIs(tool.annotations.read_only, False, tool.name)
+            self.assertIs(tool.annotations.open_world, False, tool.name)
+        self.assertEqual(
+            (
+                plan.annotations.destructive,
+                prove.annotations.destructive,
+                convert.annotations.destructive,
+            ),
+            (False, False, True),
+        )
+
+    def test_proof_and_convert_need_the_batch_code_and_the_plan_does_not(self) -> None:
+        def kinds(tool: Any) -> dict[str, str]:
+            return {
+                marker.key: type(marker).__name__ for marker in tool.parameters.schema
+            }
+
+        self.assertEqual(
+            kinds(converter_tools.PlanConversionTool),
+            {"entity_ids": "Required", "accept_losses": "Optional"},
+        )
+        self.assertEqual(
+            kinds(converter_tools.ProveConversionTool),
+            {"entity_ids": "Required", "batch": "Required"},
+        )
+        self.assertEqual(
+            kinds(converter_tools.ConvertEntitiesTool),
+            {"entity_ids": "Required", "batch": "Required", "timeout": "Optional"},
+        )
+
+    def test_one_call_waits_less_than_the_60_seconds_of_an_mcp_request(self) -> None:
+        self.assertLess(converter_tools.WAIT, 60)
+
+
+class PlanTest(ToolsCase):
+    """The plan of a conversion."""
+
+    def test_plan_returns_the_summary_a_batch_code_and_the_next_step(self) -> None:
+        result = self.run_call(converter_tools.PlanConversionTool, entity_ids=[ZERO])
+        self.assertFalse(result.error)
+        self.assertRegex(result.data["batch"], r"^[0-9a-f]{8}$")
+        row = result.data["entities"][0]
+        self.assertEqual(
+            (row["entity_id"], row["status"], row["helpers"]),
+            (ZERO, "ready", ["template: Zero Reading"]),
+        )
+        self.assertIn(result.data["batch"], result.data["next"])
+        self.assertIn("config_tools__convert_entities", result.data["next"])
+
+    def test_plan_makes_no_helper_and_removes_no_entry(self) -> None:
+        self.run_call(converter_tools.PlanConversionTool, entity_ids=[ZERO])
+        self.assertEqual(self.api.made(), [])
+        self.assertIn(ZERO, self.api.entries)
+
+    def test_accepted_losses_reach_the_dry_run(self) -> None:
+        self.api.found[0]["definition"]["icon"] = "{{ 'mdi:a' }}"
+        refused = self.run_call(converter_tools.PlanConversionTool, entity_ids=[ZERO])
+        self.assertEqual(refused.data["entities"][0]["status"], "refused")
+        accepted = self.run_call(
+            converter_tools.PlanConversionTool,
+            entity_ids=[ZERO],
+            accept_losses={ZERO: ["icon template"]},
+        )
+        self.assertEqual(accepted.data["entities"][0]["status"], "ready")
+        self.assertEqual(accepted.data["entities"][0]["lost"], ["icon template"])
+
+    def test_batch_that_is_too_large_is_an_error_of_the_tool(self) -> None:
+        many = [f"sensor.x{number}" for number in range(11)]
+        result = self.run_call(converter_tools.PlanConversionTool, entity_ids=many)
+        self.assertTrue(result.error)
+        self.assertIn("1 to 10", result.data["error"])
+
+    def test_configuration_that_does_not_load_is_an_error_of_the_tool(self) -> None:
+        async def fails() -> list[dict[str, Any]]:
+            raise engine.ApiError("the YAML configuration does not load: a fault")
+
+        self.api.load_entities = fails
+        result = self.run_call(converter_tools.PlanConversionTool, entity_ids=[ZERO])
+        self.assertTrue(result.error)
+        self.assertIn("does not load", result.data["error"])
+
+
+class ConvertTest(ToolsCase):
+    """The conversion and the proof, each as a run that a call waits for."""
+
+    def test_plan_then_convert_makes_the_helper_under_the_old_entity_id(self) -> None:
+        async def scenario() -> Any:
+            planned = await self.call(
+                converter_tools.PlanConversionTool, entity_ids=[ZERO]
+            )
+            self.api.unload(ZERO)
+            return await self.call(
+                converter_tools.ConvertEntitiesTool,
+                entity_ids=[ZERO],
+                batch=planned.data["batch"],
+                timeout=10,
+            )
+
+        result = asyncio.run(scenario())
+        self.assertFalse(result.error, result.data)
+        converted = result.data["converted"][0]
+        self.assertEqual(converted["entity_id"], ZERO)
+        self.assertEqual(converted["helpers"], [ZERO])
+        self.assertEqual(converted["steps"]["check"], "ok")
+        self.assertEqual(self.api.entries[ZERO]["platform"], "template")
+        self.assertIsNotNone(self.api.entries[ZERO]["config_entry_id"])
+
+    def test_stop_of_the_engine_is_an_error_of_the_tool(self) -> None:
+        result = self.run_call(
+            converter_tools.ConvertEntitiesTool, entity_ids=[ZERO], batch="00000000"
+        )
+        self.assertTrue(result.error)
+        self.assertIn("no dry run has the batch code", result.data["error"])
+        self.assertEqual(self.hass.data[const.DOMAIN]["converter_runs"], {})
+
+    def test_convert_with_a_definition_still_in_yaml_stops_and_changes_nothing(
+        self,
+    ) -> None:
+        async def scenario() -> Any:
+            planned = await self.call(
+                converter_tools.PlanConversionTool, entity_ids=[ZERO]
+            )
+            return await self.call(
+                converter_tools.ConvertEntitiesTool,
+                entity_ids=[ZERO],
+                batch=planned.data["batch"],
+            )
+
+        result = asyncio.run(scenario())
+        self.assertTrue(result.error)
+        self.assertIn("still defines the entity", result.data["error"])
+        self.assertEqual(self.api.made(), [])
+
+    def test_proof_makes_the_cascade_beside_the_yaml_sensor(self) -> None:
+        async def scenario() -> Any:
+            planned = await self.call(
+                converter_tools.PlanConversionTool, entity_ids=["sensor.temp_node"]
+            )
+            return await self.call(
+                converter_tools.ProveConversionTool,
+                entity_ids=["sensor.temp_node"],
+                batch=planned.data["batch"],
+            )
+
+        result = asyncio.run(scenario())
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(
+            result.data["proof"],
+            [{"entity_id": "sensor.temp_node", "proof": "sensor.temp_node_proof"}],
+        )
+        self.assertIn("sensor.temp_node", self.api.entries)
+
+    def test_call_that_the_run_outlives_returns_running_and_the_next_call_waits(
+        self,
+    ) -> None:
+        release = asyncio.Event
+        started: list[tuple[Any, ...]] = []
+
+        async def scenario() -> tuple[Any, Any, Any, int]:
+            gate = release()
+
+            async def slow_convert(
+                api: Any, entity_ids: Any, batch: Any, timeout: Any
+            ) -> dict[str, Any]:
+                started.append((tuple(entity_ids), batch, timeout))
+                await gate.wait()
+                return {"batch": batch, "converted": []}
+
+            arguments = {"entity_ids": [ZERO], "batch": "0a1b2c3d"}
+            with (
+                mock.patch.object(engine, "convert", slow_convert),
+                mock.patch.object(converter_tools, "WAIT", 0.01),
+            ):
+                first = await self.call(
+                    converter_tools.ConvertEntitiesTool, **arguments
+                )
+                second = await self.call(
+                    converter_tools.ConvertEntitiesTool, **arguments
+                )
+                runs = len(self.hass.data[const.DOMAIN]["converter_runs"])
+                gate.set()
+                third = await self.call(
+                    converter_tools.ConvertEntitiesTool, **arguments
+                )
+            return first, second, third, runs
+
+        first, second, third, runs = asyncio.run(scenario())
+        self.assertIs(first.data["running"], True)
+        self.assertEqual(first.data["batch"], "0a1b2c3d")
+        self.assertFalse(first.error)
+        self.assertIs(second.data["running"], True)
+        self.assertEqual(runs, 1)
+        self.assertEqual(started, [((ZERO,), "0a1b2c3d", 120)])
+        self.assertEqual(third.data, {"batch": "0a1b2c3d", "converted": []})
+        self.assertEqual(self.hass.data[const.DOMAIN]["converter_runs"], {})
+        self.assertEqual(self.hass.task_names, ["config_tools convert 0a1b2c3d"])
+
+    def test_run_goes_on_when_the_call_that_started_it_is_cancelled(self) -> None:
+        async def scenario() -> tuple[bool, Any]:
+            gate = asyncio.Event()
+
+            async def slow_convert(*_arguments: Any) -> dict[str, Any]:
+                await gate.wait()
+                return {"batch": "0a1b2c3d", "converted": ["after the cancel"]}
+
+            arguments = {"entity_ids": [ZERO], "batch": "0a1b2c3d"}
+            with mock.patch.object(engine, "convert", slow_convert):
+                call = asyncio.ensure_future(
+                    self.call(converter_tools.ConvertEntitiesTool, **arguments)
+                )
+                await asyncio.sleep(0.01)
+                call.cancel()
+                await asyncio.gather(call, return_exceptions=True)
+                gate.set()
+                later = await self.call(
+                    converter_tools.ConvertEntitiesTool, **arguments
+                )
+            return call.cancelled(), later
+
+        cancelled, later = asyncio.run(scenario())
+        self.assertTrue(cancelled)
+        self.assertEqual(later.data["converted"], ["after the cancel"])
+
+
+class ApiObjectTest(unittest.TestCase):
+    """The one object through which the engine reaches Home Assistant."""
+
+    def test_each_call_gets_the_same_object_with_the_same_start_text(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            hass = Hass(Path(folder))
+            first = converter_tools.converter_api(hass)
+            second = converter_tools.converter_api(hass)
+            self.assertIs(first, second)
+            self.assertEqual(first.config_dir, Path(folder))
+            self.assertRegex(first.boot, r"^[0-9a-f]{32}$")
+
+
+if __name__ == "__main__":
+    unittest.main()

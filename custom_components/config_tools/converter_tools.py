@@ -1,0 +1,266 @@
+"""The three tools of the converter, which makes a helper of the UI from a YAML entity.
+
+One tool plans a conversion, and it is the dry run of the other two. One tool makes the
+helpers of a filter sensor beside its YAML sensor, for a comparison. One tool makes the
+helpers of a plan. The package converter holds what the tools do.
+
+A proof and a conversion can take longer than one request of an MCP client may take, so
+each one runs as a task of Home Assistant. A call waits for the task for a limited time.
+A call that the task outlives returns that the run goes on, and a second call with the
+same arguments waits for the same task.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+import probatio
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import llm
+from homeassistant.helpers.llm import LLMContext, ToolAnnotations, ToolInput, ToolResult
+
+from .const import DOMAIN, TOOL_PREFIX
+from .converter import engine, mapping, plan
+from .converter.api import Api
+from .tools import WRITES
+
+# How long one call waits for a run, in seconds. The MCP server of Home Assistant ends a
+# request after 60 seconds.
+WAIT = 45
+# The longest and the shortest wait for the first state of a new helper, in seconds.
+MIN_STATE_WAIT = 10
+MAX_STATE_WAIT = 600
+DEFAULT_STATE_WAIT = 120
+# A plan changes nothing in Home Assistant, and it writes its proposal file.
+PLANS = ToolAnnotations(
+    read_only=False, destructive=False, idempotent=True, open_world=False
+)
+# A proof makes helpers, and it changes nothing that exists.
+ADDS = ToolAnnotations(
+    read_only=False, destructive=False, idempotent=False, open_world=False
+)
+ENTITY_IDS_TEXT = (
+    "The entity IDs of the YAML entities, such as sensor.zero_reading. A batch holds 1 "
+    f"to {plan.MAX_BATCH} entities."
+)
+BATCH_TEXT = (
+    "The batch code that the plan of the same entities returned. It must be the code "
+    "of the newest plan of these entities since the last start of Home Assistant."
+)
+RUNNING_TEXT = (
+    f"A call waits {WAIT} seconds for the run. When the run takes longer, the call "
+    "returns running, and a second call with the same arguments waits for the result."
+)
+_ERRORS = (engine.Stop, engine.ApiError, mapping.Refusal)
+
+
+def _refused(error: Exception) -> ToolResult:
+    """Return the result of a call that stopped, with the reason."""
+    return ToolResult(data={"error": str(error)}, error=True)
+
+
+def converter_api(hass: HomeAssistant) -> engine.Api:
+    """Return the one object through which the engine reaches this Home Assistant.
+
+    It lives as long as Home Assistant runs, because it holds the newest batch code of
+    each dry run.
+    """
+    data: dict[str, Any] = hass.data.setdefault(DOMAIN, {})
+    if "converter_api" not in data:
+        made: engine.Api = Api(hass)
+        data["converter_api"] = made
+    api: engine.Api = data["converter_api"]
+    return api
+
+
+async def _wait_for_run(
+    hass: HomeAssistant,
+    key: tuple[str, str],
+    start: Callable[[], Coroutine[Any, Any, dict[str, Any]]],
+) -> ToolResult:
+    """Start the run of this key, or find it, and wait for its result.
+
+    The run is a task of Home Assistant, so it goes on when this call ends first. The
+    result of a run goes to one call only.
+    """
+    runs: dict[tuple[str, str], asyncio.Task[dict[str, Any]]] = hass.data.setdefault(
+        DOMAIN, {}
+    ).setdefault("converter_runs", {})
+    task = runs.get(key)
+    if task is None:
+        task = hass.async_create_task(start(), f"{DOMAIN} {key[0]} {key[1]}")
+        runs[key] = task
+    done, _pending = await asyncio.wait({task}, timeout=WAIT)
+    if not done:
+        running: dict[str, Any] = {
+            "running": True,
+            "batch": key[1],
+            "next": f"The run goes on in Home Assistant. It did not end in {WAIT} "
+            "seconds. Call this tool again with the same arguments to wait for its "
+            "result.",
+        }
+        return ToolResult(data=running)
+    del runs[key]
+    try:
+        return ToolResult(data=task.result())
+    except _ERRORS as error:
+        return _refused(error)
+
+
+def _entity_ids_schema() -> Any:
+    return probatio.All([str], probatio.Length(min=1, max=plan.MAX_BATCH))
+
+
+class PlanConversionTool(llm.Tool):
+    """Plan the conversion of YAML entities, and change nothing."""
+
+    name = f"{TOOL_PREFIX}plan_conversion"
+    title = "Plan a conversion of YAML entities"
+    description = (
+        "Plans the conversion of YAML entities to helpers of the UI. A YAML entity is "
+        "an entity that a YAML file of the configuration defines, so the UI cannot "
+        "edit it. The tool handles a template entity with no trigger, and a "
+        "history_stats, a statistics and a filter sensor. This is the dry run of the "
+        "converter: it makes no helper and changes no entity. It checks the form of "
+        "each helper with the values of the YAML definition, and it keeps the plan in "
+        "a file of its own. It returns a batch code, and for each entity the helpers "
+        "to make, or the reason why the converter refuses it. A YAML option with no "
+        "field in the form, such as an icon template, refuses the entity until the "
+        "call accepts that loss for it."
+    )
+    integration = DOMAIN
+    annotations = PLANS
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "entity_ids", description=ENTITY_IDS_TEXT
+            ): _entity_ids_schema(),
+            probatio.Optional(
+                "accept_losses",
+                description=(
+                    "The losses that the caller accepts: an object with an entity ID "
+                    "as each key and a list of losses as its value. The losses are "
+                    "icon template, attributes and picture."
+                ),
+            ): dict,
+        }
+    )
+
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Make the dry run, and return its summary or the reason for no plan."""
+        arguments = tool_input.tool_args
+        entity_ids: list[str] = arguments["entity_ids"]
+        try:
+            document = await engine.dry_run(
+                converter_api(hass), entity_ids, arguments.get("accept_losses")
+            )
+        except _ERRORS as error:
+            return _refused(error)
+        data = engine.summary(document)
+        data["next"] = (
+            "This plan changed nothing. To make the helpers, first take each YAML "
+            "definition of the batch out of its YAML file and reload its YAML domain. "
+            f"Then call {TOOL_PREFIX}convert_entities with the same entity_ids and "
+            f"the batch {document['batch']!r}."
+        )
+        return ToolResult(data=data)
+
+
+class ProveConversionTool(llm.Tool):
+    """Make the helpers of a filter sensor beside its YAML sensor."""
+
+    name = f"{TOOL_PREFIX}prove_conversion"
+    title = "Prove the conversion of a filter sensor"
+    description = (
+        "Makes the helpers of a YAML filter sensor beside that sensor, so that both "
+        "run side by side for a comparison. A chain of filters becomes one filter "
+        "helper for each filter. The last helper gets the entity ID of the YAML "
+        "sensor with _proof at its end. The YAML sensor stays as it is. A later "
+        "conversion deletes the proof helper and keeps the helpers before it. "
+        + RUNNING_TEXT
+    )
+    integration = DOMAIN
+    annotations = ADDS
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "entity_ids", description=ENTITY_IDS_TEXT
+            ): _entity_ids_schema(),
+            probatio.Required("batch", description=BATCH_TEXT): str,
+        }
+    )
+
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Start the proof or find it, and return its result when it ends in time."""
+        arguments = tool_input.tool_args
+        entity_ids: list[str] = arguments["entity_ids"]
+        batch: str = arguments["batch"]
+        api = converter_api(hass)
+        return await _wait_for_run(
+            hass, ("proof", batch), lambda: engine.proof(api, entity_ids, batch)
+        )
+
+
+class ConvertEntitiesTool(llm.Tool):
+    """Make the helpers of a plan, with the entity IDs of the YAML entities."""
+
+    name = f"{TOOL_PREFIX}convert_entities"
+    title = "Convert YAML entities to helpers"
+    description = (
+        "Makes the helpers of a plan, each with the entity ID and the settings of its "
+        "YAML entity. Before this call, each YAML definition of the batch must be out "
+        "of its YAML file, and its YAML domain reloaded: the tool stops with the "
+        "reason when a definition or a state of it is still there. For each entity, "
+        "the tool writes a record, removes the old registry entry, makes the helper, "
+        "gives it the old entity ID and the old settings, and checks its state. It "
+        "stops at the first check that fails, and it undoes nothing. A second call "
+        "with the same batch code continues from the records. The tool never writes "
+        "a YAML file, never reloads and never restarts. " + RUNNING_TEXT
+    )
+    integration = DOMAIN
+    annotations = WRITES
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "entity_ids", description=ENTITY_IDS_TEXT
+            ): _entity_ids_schema(),
+            probatio.Required("batch", description=BATCH_TEXT): str,
+            probatio.Optional(
+                "timeout",
+                description=(
+                    "How long the tool waits for the first state of each new helper, "
+                    f"in seconds, from {MIN_STATE_WAIT} to {MAX_STATE_WAIT}. The "
+                    f"default is {DEFAULT_STATE_WAIT}."
+                ),
+            ): probatio.All(
+                int, probatio.Range(min=MIN_STATE_WAIT, max=MAX_STATE_WAIT)
+            ),
+        }
+    )
+
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Start the conversion or find it, and return its result when it ends in time."""
+        arguments = tool_input.tool_args
+        entity_ids: list[str] = arguments["entity_ids"]
+        batch: str = arguments["batch"]
+        timeout: int = arguments.get("timeout", DEFAULT_STATE_WAIT)
+        api = converter_api(hass)
+        return await _wait_for_run(
+            hass,
+            ("convert", batch),
+            lambda: engine.convert(api, entity_ids, batch, timeout),
+        )
+
+
+def converter_tools() -> list[llm.Tool]:
+    """Return one instance of each tool of the converter."""
+    return [PlanConversionTool(), ProveConversionTool(), ConvertEntitiesTool()]

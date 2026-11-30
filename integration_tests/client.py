@@ -102,6 +102,51 @@ class Instance:
             raise RuntimeError(f"The list of config entries gave {status}: {entries}")
         return [entry for entry in entries if entry.get("domain") == domain]
 
+    def delete_entry(self, entry_id: str) -> None:
+        """Delete one config entry, as the UI does for a helper."""
+        status, body = self.request(
+            "DELETE", f"/api/config/config_entries/entry/{entry_id}"
+        )
+        if status != 200:
+            raise RuntimeError(
+                f"The delete of the entry {entry_id} gave {status}: {body}"
+            )
+
+    def state(self, entity_id: str) -> dict[str, Any] | None:
+        """Return the state of an entity with its attributes, or None for no state."""
+        status, state = self.request("GET", f"/api/states/{entity_id}")
+        if status == 404:
+            return None
+        if status != 200:
+            raise RuntimeError(f"The state of {entity_id} gave {status}: {state}")
+        found: dict[str, Any] = state
+        return found
+
+    def wait_for_state(
+        self, entity_id: str, present: bool = True
+    ) -> dict[str, Any] | None:
+        """Wait until an entity has a state, or none, and return the state.
+
+        The wait ends after 20 s with an error.
+        """
+        for _attempt in range(40):
+            state = self.state(entity_id)
+            if (state is not None) == present:
+                return state
+            time.sleep(0.5)
+        raise RuntimeError(
+            f"After 20 s, {entity_id} has {'no' if present else 'a'} state, and the "
+            f"test waits for {'a' if present else 'no'} state."
+        )
+
+    def registry_entities(self) -> list[dict[str, Any]]:
+        """Return each entry of the entity registry, as the UI reads the list."""
+        (reply,) = self.websocket({"type": "config/entity_registry/list"})
+        if not reply["success"]:
+            raise RuntimeError(f"The list of the registry failed: {reply['error']}")
+        entries: list[dict[str, Any]] = reply["result"]
+        return entries
+
     def set_up_integration(self) -> dict[str, Any]:
         """Return the config entry of this integration, and make it when none exists."""
         found = self.entries(DOMAIN)

@@ -3,9 +3,14 @@
 This module needs PyYAML and nothing of Home Assistant.
 
 - It follows `!include`, `!include_dir_named`, `!include_dir_merge_named`,
-  `!include_dir_list` and `!include_dir_merge_list`, as Home Assistant does.
-- It never opens `secrets.yaml`. Each other tag, such as `!secret x`, becomes the text
-  `<!secret x>`, a marker with no value, which the module mapping refuses.
+  `!include_dir_list` and `!include_dir_merge_list`, as annotatedyaml 1.0.2 does,
+  the YAML loader of Home Assistant 2026.11. A folder that does not exist holds no
+  file. An empty file is an empty mapping, and no item of `!include_dir_list`.
+- It differs from that loader in three points. It never opens `secrets.yaml`, and
+  each other tag, such as `!secret x`, becomes the text `<!secret x>`, a marker with
+  no value, which the module mapping refuses. It reads no file outside the
+  configuration folder. It reads the subfolders of an included folder in the order
+  of their names, where that loader takes the order of the operating system.
 - Each mapping keeps the file and the line where it starts, for the record of the
   converter.
 """
@@ -13,6 +18,7 @@ This module needs PyYAML and nothing of Home Assistant.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+import os
 from pathlib import Path
 from typing import Any
 
@@ -69,20 +75,22 @@ def _mapping(loader: _Loader, node: Any) -> Iterator[Located]:
 
 
 def _yaml_files(folder: Path) -> list[Path]:
-    """Return the YAML files under a folder, in the order of their paths.
+    """Return the YAML files under a folder, in the order in which they load.
 
-    Home Assistant skips a file or a folder whose name starts with a dot, and
-    `secrets.yaml`.
+    The files of a folder come before the files of its subfolders, and each group is
+    in the order of its names. A folder that does not exist holds no file. A file
+    counts when its name ends with `.yaml` in lowercase. A file or a subfolder whose
+    name starts with a dot does not count, and `secrets.yaml` does not.
     """
-    if not folder.is_dir():
-        raise LoadError(f"the folder {folder} of an include tag does not exist")
-    files = [
-        path
-        for path in folder.rglob("*.yaml")
-        if path.name != SECRETS
-        and not any(part.startswith(".") for part in path.relative_to(folder).parts)
-    ]
-    return sorted(files)
+    found: list[Path] = []
+    for here, folders, names in os.walk(folder, topdown=True):
+        folders[:] = sorted(name for name in folders if not name.startswith("."))
+        found += [
+            Path(here) / name
+            for name in sorted(names)
+            if name.endswith(".yaml") and not name.startswith(".") and name != SECRETS
+        ]
+    return found
 
 
 def _tag(loader: _Loader, suffix: str, node: Any) -> Any:
@@ -91,14 +99,26 @@ def _tag(loader: _Loader, suffix: str, node: Any) -> Any:
     text = node.value if isinstance(node, yaml.ScalarNode) else ""
     if tag not in INCLUDES:
         return f"<{tag} {text}>".replace(" >", ">")
+    if not text:
+        # Without this stop, the target is the folder of the file itself, and a
+        # folder tag then loads that file again with no end.
+        file = loader.path.relative_to(loader.root).as_posix()
+        line = node.start_mark.line + 1
+        raise LoadError(f"{file} line {line}: the tag {tag} needs an argument")
     target = loader.path.parent / text
     if tag == "!include":
-        return load_file(loader.root, target)
+        content = load_file(loader.root, target)
+        return {} if content is None else content
     files = _yaml_files(target)
     if tag == "!include_dir_named":
-        return {path.stem: load_file(loader.root, path) for path in files}
+        named: dict[str, Any] = {}
+        for path in files:
+            content = load_file(loader.root, path)
+            named[path.stem] = {} if content is None else content
+        return named
     if tag == "!include_dir_list":
-        return [load_file(loader.root, path) for path in files]
+        loaded = [load_file(loader.root, path) for path in files]
+        return [content for content in loaded if content is not None]
     if tag == "!include_dir_merge_named":
         merged: dict[str, Any] = {}
         for path in files:
