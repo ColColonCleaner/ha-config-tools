@@ -12,7 +12,7 @@ Before each commit, run the full validation with one command:
 python scripts/validate.py
 ```
 
-The script runs the unit tests, the static checks, two type checks and hassfest, and it has no option that skips a check. It exits with 1 when a check fails or cannot run. The comment at the top of [scripts/validate.py](scripts/validate.py) names the two environment variables that the script reads.
+The script runs the unit tests, the static checks, two type checks, hassfest and the integration tests, and it has no option that skips a check. It exits with 1 when a check fails or cannot run. The comment at the top of [scripts/validate.py](scripts/validate.py) names the five environment variables that the script reads.
 
 hassfest is the tool that the Home Assistant project uses to validate an integration's manifest, translations and services. The project does not release it as a package. So the script runs the container image of the GitHub action `home-assistant/actions/hassfest` with Docker, on your machine or on a host that the script reaches with `ssh`. The script names the image by its digest, and the container gets no network and no volume. The script also fails for a hassfest warning, which hassfest itself lets pass.
 
@@ -39,6 +39,28 @@ MYPYPATH=../home-assistant-core mypy --config-file mypy-homeassistant.ini
 ```
 
 On Windows, set `MYPYPATH` with your shell's syntax. The Validate workflow runs both type checks.
+
+## Integration tests
+
+The integration tests are the files of the folder `integration_tests`. They run against a test instance of Home Assistant, and they speak to it as an MCP client does: one JSON-RPC request in each HTTP POST to `/api/mcp/homeassistant`. A test makes its own items through the endpoints of the UI's editors, calls a tool, compares the result with what Home Assistant holds, and deletes its items.
+
+**Never use an instance that a home depends on.** The tests make and delete automations there, and the validation restarts it.
+
+The test instance needs these three things:
+
+- The same Home Assistant version as the instance that runs the integration.
+- **Model Context Protocol** turned on under **Settings → System → AI**.
+- An administrator, and a long-lived access token of that administrator.
+
+The validation script takes three environment variables for these tests. `CONFIG_TOOLS_TEST_URL` holds the base URL of the test instance, and `CONFIG_TOOLS_TEST_TOKEN` holds the token. `CONFIG_TOOLS_TEST_DEPLOY` holds a command that puts a build on the test instance and restarts it. The script gives that command the folder `custom_components` as a tar stream on its standard input. So the tests always run against the code of the working tree.
+
+The check fails when one of the three variables has no value. The Validate workflow on GitHub has no test instance, so it does not run this check.
+
+To run the tests alone, against a build that is on the test instance:
+
+```bash
+python -m unittest discover -s integration_tests
+```
 
 ## How the code is split
 

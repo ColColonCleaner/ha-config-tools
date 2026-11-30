@@ -118,10 +118,17 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual(len(set(tags)), 1, tags)
         self.assertRegex(tags[0], r"^\d{4}\.\d{1,2}\.\d+$")
 
-    def test_run_holds_each_check_one_time_and_hassfest_last(self) -> None:
+    def test_run_holds_each_check_one_time_with_the_integration_tests_last(
+        self,
+    ) -> None:
         names = [name for name, _check in _validate.checks({}, False)]
         self.assertEqual(
-            names, [*(name for name, _a in _validate.PYTHON_CHECKS), "hassfest"]
+            names,
+            [
+                *(name for name, _a in _validate.PYTHON_CHECKS),
+                "hassfest",
+                "integration tests",
+            ],
         )
         with_tree = [name for name, _check in _validate.checks({}, True)]
         self.assertEqual(with_tree, ["the working tree is the commit", *names])
@@ -215,6 +222,124 @@ class HassfestTest(unittest.TestCase):
             _validate.HASSFEST_DOCKER = saved
         self.assertFalse(passed)
         self.assertIn("is not on this machine", output)
+
+
+class IntegrationCheckTest(unittest.TestCase):
+    """The check that puts the build on a test instance and runs the integration tests.
+
+    No test here reaches an instance. A stand-in for the deploy command records what it
+    got, and a stand-in for the run of the test files records its arguments.
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        folder = Path(self._tmp.name)
+        self.seen = folder / "members.txt"
+        script = folder / "deploy.py"
+        script.write_text(
+            "import io, sys, tarfile\n"
+            "data = sys.stdin.buffer.read()\n"
+            "with tarfile.open(fileobj=io.BytesIO(data)) as archive:\n"
+            "    names = archive.getnames()\n"
+            "open(sys.argv[1], 'w', encoding='utf-8').write('\\n'.join(names))\n"
+            "print('the build is in place')\n"
+            "sys.exit(int(sys.argv[2]))\n",
+            encoding="utf-8",
+        )
+        self.deploy = (
+            f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}" '
+            f'"{self.seen.as_posix()}"'
+        )
+        self.ran: list[tuple[str, ...]] = []
+
+        def python_check(arguments, environment):
+            self.ran.append(tuple(arguments))
+            return True, "the integration tests ran\n"
+
+        patched = mock.patch.object(_validate, "python_check", python_check)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def _environment(self, exit_code: int = 0, **changes: str) -> dict[str, str]:
+        environment = {
+            **_validate.without_git(os.environ),
+            "CONFIG_TOOLS_TEST_URL": "http://127.0.0.1:1",
+            "CONFIG_TOOLS_TEST_TOKEN": "a-test-value",
+            "CONFIG_TOOLS_TEST_DEPLOY": f"{self.deploy} {exit_code}",
+        }
+        environment.update(changes)
+        return environment
+
+    def test_each_variable_with_no_value_fails_the_check_and_nothing_runs(self) -> None:
+        for name in _validate.INTEGRATION_VARIABLES:
+            with self.subTest(name=name):
+                passed, output = _validate.integration_check(
+                    self._environment(**{name: ""})
+                )
+                self.assertFalse(passed)
+                self.assertIn(f"{name} is not set", output)
+        self.assertEqual(self.ran, [])
+        self.assertFalse(self.seen.exists())
+
+    def test_no_variable_at_all_names_each_one(self) -> None:
+        passed, output = _validate.integration_check({})
+        self.assertFalse(passed)
+        for name in _validate.INTEGRATION_VARIABLES:
+            self.assertIn(name, output)
+        self.assertIn("are not set", output)
+
+    def test_deploy_command_gets_the_integration_as_a_tar_stream(self) -> None:
+        passed, output = _validate.integration_check(self._environment())
+        self.assertTrue(passed)
+        names = self.seen.read_text(encoding="utf-8").splitlines()
+        self.assertIn("custom_components/config_tools/manifest.json", names)
+        self.assertEqual([name for name in names if "__pycache__" in name], [])
+        self.assertIn("the build is in place", output)
+
+    def test_tests_run_after_the_deploy_from_the_folder_of_the_integration_tests(
+        self,
+    ) -> None:
+        passed, output = _validate.integration_check(self._environment())
+        self.assertTrue(passed)
+        self.assertEqual(
+            self.ran, [("-m", "unittest", "discover", "-s", "integration_tests")]
+        )
+        self.assertIn("the integration tests ran", output)
+
+    def test_failed_deploy_fails_the_check_and_no_test_runs(self) -> None:
+        passed, output = _validate.integration_check(self._environment(exit_code=3))
+        self.assertFalse(passed)
+        self.assertIn("exit code 3", output)
+        self.assertIn("no integration test ran", output)
+        self.assertEqual(self.ran, [])
+
+    def test_missing_deploy_program_is_a_failed_check_and_no_crash(self) -> None:
+        passed, output = _validate.integration_check(
+            self._environment(CONFIG_TOOLS_TEST_DEPLOY="no-such-program-of-this-test x")
+        )
+        self.assertFalse(passed)
+        self.assertIn("is not on this machine", output)
+        self.assertEqual(self.ran, [])
+
+    def test_failed_tests_fail_the_check(self) -> None:
+        with mock.patch.object(
+            _validate,
+            "python_check",
+            lambda arguments, environment: (False, "1 failed"),
+        ):
+            passed, output = _validate.integration_check(self._environment())
+        self.assertFalse(passed)
+        self.assertIn("1 failed", output)
+
+    def test_output_holds_no_value_of_the_token_variable(self) -> None:
+        _passed, output = _validate.integration_check(self._environment())
+        self.assertNotIn("a-test-value", output)
+
+    def test_folder_of_the_integration_tests_holds_test_files(self) -> None:
+        folder = ROOT / "integration_tests"
+        self.assertTrue((folder / "client.py").is_file())
+        self.assertTrue(list(folder.glob("test_*.py")))
 
 
 class TreeTest(unittest.TestCase):

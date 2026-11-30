@@ -4,11 +4,11 @@
 
 Run it from any folder, before each commit, with a Python that holds the packages of the
 checks. CONTRIBUTING.md names them with their versions. The script runs the unit tests, the
-static checks and the format check of ruff, both type checks of mypy, and hassfest. It
-prints the result of each check. It exits with 1 when a check fails or cannot run, and
-no option leaves a check out.
+static checks and the format check of ruff, both type checks of mypy, hassfest, and the
+integration tests on a test instance of Home Assistant. It prints the result of each
+check. It exits with 1 when a check fails or cannot run, and no option leaves a check out.
 
-Two checks read a value from the environment:
+Three checks read values from the environment:
 
 MYPYPATH
     The path of a clone of Home Assistant core, at the tag of the Home Assistant version
@@ -17,6 +17,19 @@ CONFIG_TOOLS_HASSFEST_SSH
     Optional. The arguments of ssh for a host that runs Docker: its options, then the
     destination, such as "-o ConnectTimeout=20 builder@buildhost". hassfest then runs in
     a container on that host. With no value, the script calls docker on this machine.
+CONFIG_TOOLS_TEST_URL
+    The base URL of a test instance of Home Assistant, such as "http://127.0.0.1:8123".
+    The integration tests make and delete items there, so it must not be an instance
+    that a home depends on.
+CONFIG_TOOLS_TEST_TOKEN
+    A long-lived access token of an administrator of that instance.
+CONFIG_TOOLS_TEST_DEPLOY
+    A command that puts a build on the test instance and restarts it. The script gives it
+    the folder custom_components as a tar stream on its standard input, and takes an exit
+    code of 0 as a build that is in place. Write its paths with forward slashes.
+
+The integration tests are the files of the folder integration_tests. They first wait
+until the instance runs, and they call each tool over MCP, as an MCP client does.
 
 hassfest is the validation of Home Assistant for an integration's manifest, translations,
 services and other files. It has no release as a package, so the script runs the container
@@ -111,6 +124,22 @@ HASSFEST_PASS = "Invalid integrations: 0"
 # hassfest marks each finding with one of these. It exits with 0 for a warning, and this
 # script fails for both.
 HASSFEST_FINDINGS = ("[ERROR]", "[WARNING]")
+
+# The integration tests, as arguments after the Python executable.
+INTEGRATION_TESTS: tuple[str, ...] = (
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "integration_tests",
+)
+# The environment variables that the integration tests need. Each one is necessary.
+INTEGRATION_VARIABLES: tuple[str, ...] = (
+    "CONFIG_TOOLS_TEST_URL",
+    "CONFIG_TOOLS_TEST_TOKEN",
+    "CONFIG_TOOLS_TEST_DEPLOY",
+)
+DEPLOY_VARIABLE = "CONFIG_TOOLS_TEST_DEPLOY"
 
 type Result = tuple[bool, str]
 type Check = tuple[str, Callable[[], Result]]
@@ -215,6 +244,39 @@ def hassfest_check(environment: Mapping[str, str]) -> Result:
     return hassfest_verdict(done.returncode, output), output
 
 
+def integration_check(environment: Mapping[str, str]) -> Result:
+    """Put the build on the test instance, and run the integration tests against it.
+
+    A variable with no value fails the check: a run with no test instance must not look
+    like a run that passed. The deploy command gets the same tar stream as hassfest.
+    """
+    missing = [name for name in INTEGRATION_VARIABLES if not environment.get(name)]
+    if missing:
+        return False, (
+            f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set. "
+            "The comment at the top of scripts/validate.py says what each one holds."
+        )
+    command = shlex.split(environment[DEPLOY_VARIABLE])
+    try:
+        deployed = subprocess.run(
+            command,
+            input=integration_tar(),
+            env=without_git(environment),
+            capture_output=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return False, f"The program {command[0]} is not on this machine."
+    output = (deployed.stdout + deployed.stderr).decode("utf-8", errors="replace")
+    if deployed.returncode != 0:
+        return False, (
+            f"The deploy command ended with exit code {deployed.returncode}, so no "
+            f"integration test ran.\n{output}"
+        )
+    passed, tests_output = python_check(INTEGRATION_TESTS, environment)
+    return passed, output + tests_output
+
+
 def tree_check(environment: Mapping[str, str]) -> Result:
     """Fail when the working tree holds more than the commit that git prepares.
 
@@ -261,6 +323,7 @@ def checks(environment: Mapping[str, str], tree_is_the_commit: bool) -> list[Che
                 (name, lambda arguments=arguments: python_check(arguments, environment))
             )
     found.append(("hassfest", lambda: hassfest_check(environment)))
+    found.append(("integration tests", lambda: integration_check(environment)))
     return found
 
 
