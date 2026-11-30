@@ -42,6 +42,13 @@ class FindEntryTest(unittest.TestCase):
         found = entry_ids.find_entry(ENTRIES, "filter:001X")
         self.assertEqual(found["domain"], "filter")
 
+    def test_short_form_takes_the_domain_in_any_letter_case(self) -> None:
+        # Core's resolver looks the domain up in lower case (L10).
+        self.assertEqual(
+            entry_ids.find_entry(ENTRIES, "Template:WX001"),
+            entry_ids.find_entry(ENTRIES, "template:WX001"),
+        )
+
     def test_short_form_of_another_domain_finds_nothing(self) -> None:
         self.assertIn("No config entry of filter", self.error("filter:X002"))
 

@@ -134,7 +134,11 @@ class TriggerConversionTest(unittest.TestCase):
         self.seconds_until("on", 3)
         time.sleep(HOLD - 1.5)
         self.instance.set_state(SOURCE, "on", {"again": True})
-        self.assertGreater(self.seconds_until("off", HOLD + 4), HOLD - 0.8)
+        # A timer starts at the current second with its microseconds cut off
+        # (components/timer/entity.py line 181 of 2026.11.3), so a restarted timer
+        # ends 2 to 3 s after the trigger. One that did not restart ends at most about
+        # 1.5 s after it, and the limit lies between the two.
+        self.assertGreater(self.seconds_until("off", HOLD + 4), HOLD - 1.2)
         self.source("off")
 
     def test_entity_with_a_trigger_becomes_a_timer_an_automation_and_a_helper(

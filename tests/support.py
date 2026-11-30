@@ -499,6 +499,12 @@ class Resources:
         self.items = items
         self.loaded = False
         self.loads = 0
+        # What the store file holds, or None with no file.
+        self.stored: dict[str, Any] | None = {"items": items}
+        self.store = SimpleNamespace(async_load=self._async_stored)
+
+    async def _async_stored(self) -> dict[str, Any] | None:
+        return self.stored
 
     async def async_load(self) -> None:
         self.loads += 1

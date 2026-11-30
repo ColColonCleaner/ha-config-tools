@@ -121,6 +121,14 @@ class WriteRecordTest(unittest.TestCase):
         self.assertNotIn(b"\r", data)
         self.assertTrue(data.endswith(b"}\n"))
 
+    def test_folder_that_cannot_be_made_is_a_record_error(self) -> None:
+        # A file in the place of the folder fails the write itself (L4).
+        self.folder.parent.mkdir(parents=True)
+        self.folder.write_text("in the way", encoding="utf-8")
+        with self.assertRaises(records.RecordError) as raised:
+            records.write_record(str(self.folder), "r.json", self.content)
+        self.assertIn("does not reach the disk", str(raised.exception))
+
     def test_no_temporary_file_stays(self) -> None:
         records.write_record(str(self.folder), "r.json", self.content)
         self.assertEqual([p.name for p in self.folder.iterdir()], ["r.json"])

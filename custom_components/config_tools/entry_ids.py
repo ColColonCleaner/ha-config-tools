@@ -3,9 +3,9 @@
 This module imports nothing from Home Assistant.
 
 A config entry is one helper, or one setup of an integration. A caller names it by its
-full entry ID, or by the short form that the tools of Home Assistant return from
-version 2026.12 on: the domain of its integration, a colon, and the last characters of
-its entry ID, such as `template:X001`.
+full entry ID, or by the short form that `config__get_config_entries` of Home Assistant
+returns: the domain of its integration, a colon, and the last characters of its entry
+ID, such as `template:X001`.
 
 The data of an entry can hold a login of its integration. So no function here returns
 a value of the data: a tool shows the identity of an entry, and a record keeps the
@@ -60,6 +60,8 @@ def find_entry(entries: Sequence[Mapping[str, Any]], given: str) -> Mapping[str,
             f"domain of the integration, a colon and at least {SHORT_ID_LENGTH} of the "
             "last characters of the entry ID."
         )
+    # Core's resolver of the short form looks the domain up in lower case.
+    domain = domain.lower()
     matches = [
         entry
         for entry in entries

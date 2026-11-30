@@ -100,6 +100,25 @@ class ResumeTest(EngineCase):
         self.assertEqual(api.made(), [])
 
 
+class BatchCodeFormTest(EngineCase):
+    """L12: a batch code goes into file paths only in the form of a dry run's code."""
+
+    def test_text_that_is_no_batch_code_is_refused(self) -> None:
+        for code in ("../x", "ABCDEF12", "abc", "0123456789"):
+            with self.subTest(code=code):
+                text = self.stop(engine.convert(self.api, IDS, code))
+                self.assertIn("8 characters", text)
+
+
+class VersionGateTest(EngineCase):
+    """L13: the dry run uses private functions of core, so it runs on the tested version."""
+
+    def test_dry_run_on_another_version_is_refused(self) -> None:
+        self.api.version = "2026.12.0"
+        text = self.stop(engine.dry_run(self.api, IDS))
+        self.assertIn("is tested with Home Assistant", text)
+
+
 class NoStateTest(EngineCase):
     """M11: a helper with no state passes when its YAML entity had none either."""
 

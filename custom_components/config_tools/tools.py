@@ -61,7 +61,8 @@ NAMES: dict[str, str] = {
     ),
     "script": (
         "The script's entity ID, such as script.morning_routine, or its object ID, "
-        "which is the part of the entity ID after the dot."
+        "which is its key in scripts.yaml. A rename of the entity keeps the old key, "
+        "so after a rename, give the entity ID."
     ),
     "scene": "The scene's entity ID, such as scene.movie_night, or its ID.",
 }
@@ -309,8 +310,9 @@ class SaveAutomationTool(SaveTool):
         "The whole configuration of the automation, with the keys of the automation "
         "editor, such as alias, description, triggers, conditions, actions and mode. "
         "It needs no id.",
-        "The entity ID or the ID of the automation to replace. With no value, a dry "
-        "run plans a new automation and returns its new ID.",
+        "The entity ID or the ID of the automation to replace. An ID that the file "
+        "does not hold makes a new automation with that ID. With no value, a dry run "
+        "plans a new automation and returns its new ID.",
         required=False,
     )
 
@@ -359,9 +361,10 @@ class SaveScriptTool(SaveTool):
         SCRIPT,
         "The whole configuration of the script, with the keys of the script editor, "
         "such as alias, description, sequence, fields and mode.",
-        "The entity ID or the object ID of the script. A script that does not exist "
-        "is made with this object ID, which becomes the part of its entity ID after "
-        "the dot. It holds only lowercase letters, digits and underscores.",
+        "The entity ID or the object ID of the script. A new script needs its object "
+        "ID, which holds only lowercase letters, digits and underscores, and which "
+        "becomes the part of its entity ID after the dot. An entity ID names only a "
+        "script that exists.",
         required=True,
     )
 
@@ -409,8 +412,9 @@ class SaveSceneTool(SaveTool):
         SCENE,
         "The whole configuration of the scene, with the keys of the scene editor: "
         "name, entities, and optionally icon and metadata. It needs no id.",
-        "The entity ID or the ID of the scene to replace. With no value, a dry run "
-        "plans a new scene and returns its new ID.",
+        "The entity ID or the ID of the scene to replace. An ID that the file does "
+        "not hold makes a new scene with that ID. With no value, a dry run plans a "
+        "new scene and returns its new ID.",
         required=False,
     )
 

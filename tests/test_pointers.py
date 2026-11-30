@@ -220,6 +220,19 @@ class ChangesTest(unittest.TestCase):
         self.assertIsNone(new)
         self.assertEqual(done[0]["now"], DASHBOARD)
 
+    def test_null_as_the_whole_document_is_refused(self) -> None:
+        # A remove of the root is the one way to delete the stored configuration (L7).
+        for kind in ("add", "replace"):
+            with (
+                self.subTest(kind=kind),
+                self.assertRaisesRegex(pointers.PointerError, "cannot be null"),
+            ):
+                _changed(DASHBOARD, {"op": kind, "path": "", "value": None})
+
+    def test_remove_of_a_document_that_does_not_exist_is_refused(self) -> None:
+        with self.assertRaisesRegex(pointers.PointerError, "needs a document"):
+            _changed(None, {"op": "remove", "path": ""})
+
     def test_path_into_a_document_that_does_not_exist_is_refused(self) -> None:
         with self.assertRaisesRegex(pointers.PointerError, "no document exists"):
             _changed(

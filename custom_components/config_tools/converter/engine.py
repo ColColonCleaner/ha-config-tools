@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
+import re
 from typing import Any, NoReturn, Protocol
 
 from . import mapping, plan, storage
@@ -165,6 +166,19 @@ def _steps(proposal: Mapping[str, Any], source: str | None) -> list[dict[str, An
     return list(proposal["steps"])
 
 
+def _tested_version(api: Api) -> None:
+    """Stop on a version of Home Assistant that the converter is not tested with.
+
+    The dry run, the proof and the convert call private functions of core, which a
+    release can change.
+    """
+    if api.version != mapping.TESTED_VERSION:
+        raise Stop(
+            f"the converter is tested with Home Assistant {mapping.TESTED_VERSION}, "
+            f"and this is {api.version}"
+        )
+
+
 async def dry_run(
     api: Api,
     entity_ids: Sequence[str],
@@ -176,6 +190,7 @@ async def dry_run(
     A later stage of a filter cascade does not exist yet, so its check reads the source
     of the chain. `accept` and `states` are the inputs of `plan.plan_batch`.
     """
+    _tested_version(api)
     found = await api.load_entities()
     items = plan.plan_batch(entity_ids, found, api.registry_entries(), accept, states)
     for item in items:
@@ -258,6 +273,12 @@ async def _document(
     """Return the proposal of a batch code, after the checks of the code."""
     if not batch:
         raise Stop("this call needs the batch code of a dry run")
+    if not re.fullmatch(r"[0-9a-f]{8}", batch):
+        # The code goes into file paths, so it must have the form that a dry run gives.
+        raise Stop(
+            "the batch code of a dry run has 8 characters, each one of 0 to 9 and a "
+            "to f"
+        )
     document: dict[str, Any] | None = await api.io(
         storage.read_json, storage.proposal_path(api.config_dir, batch)
     )
@@ -271,11 +292,7 @@ async def _document(
             "the batch code is not from the newest dry run of these entities since the "
             "last start of Home Assistant. Start the dry run again"
         )
-    if api.version != mapping.TESTED_VERSION:
-        raise Stop(
-            f"the converter is tested with Home Assistant {mapping.TESTED_VERSION}, "
-            f"and this is {api.version}"
-        )
+    _tested_version(api)
     refused = [
         item["entity_id"] for item in document["items"] if item["status"] != "ready"
     ]

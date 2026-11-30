@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import datetime
 import json
 from pathlib import Path
 import tempfile
@@ -196,6 +197,15 @@ class ListTest(DashboardCase):
 
 class GetTest(DashboardCase):
     """One dashboard, as an outline or as one part."""
+
+    def test_outline_holds_only_what_json_can_hold(self) -> None:
+        # YAML reads an unquoted 2024-05-01 as a date, and the MCP server writes the
+        # answer with json.dumps and no default (L6).
+        self.file.stored = {"views": [{"title": datetime.date(2024, 5, 1)}]}
+        result = self.call(dashboard_tools.GetDashboardTool, dashboard="from-file")
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(result.data["views"][0]["title"], "2024-05-01")
+        json.dumps(result.data)
 
     def test_call_with_no_path_returns_the_outline_and_the_change_code(self) -> None:
         result = self.call(dashboard_tools.GetDashboardTool, dashboard="house-plan")
@@ -425,7 +435,9 @@ class SaveTest(DashboardCase):
 class ResourcesTest(DashboardCase):
     """The resources that the dashboards load."""
 
-    def test_resources_load_one_time_and_come_with_the_mode(self) -> None:
+    def test_resources_come_from_the_store_with_no_load(self) -> None:
+        # The first load of the collection can move resources and save two files, and
+        # the tool only reads (L8).
         first = self.call(dashboard_tools.ListDashboardResourcesTool)
         second = self.call(dashboard_tools.ListDashboardResourcesTool)
         self.assertFalse(first.error)
@@ -437,7 +449,18 @@ class ResourcesTest(DashboardCase):
             },
         )
         self.assertEqual(second.data, first.data)
-        self.assertEqual(self.resources.loads, 1)
+        self.assertEqual(self.resources.loads, 0)
+
+    def test_collection_with_no_store_file_has_no_resources(self) -> None:
+        self.resources.stored = None
+        result = self.call(dashboard_tools.ListDashboardResourcesTool)
+        self.assertEqual(result.data["resources"], [])
+
+    def test_loaded_collection_gives_its_items(self) -> None:
+        self.resources.loaded = True
+        self.resources.stored = None
+        result = self.call(dashboard_tools.ListDashboardResourcesTool)
+        self.assertEqual(len(result.data["resources"]), 1)
 
     def test_collection_with_no_load_state_is_read_as_it_is(self) -> None:
         self.hass.data["lovelace"].resources = SimpleNamespace(

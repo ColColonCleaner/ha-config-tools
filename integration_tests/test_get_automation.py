@@ -38,9 +38,10 @@ class GetAutomationTest(unittest.TestCase):
         cls.entry = cls.instance.set_up_integration()
 
     def setUp(self) -> None:
+        # The clean-up comes first, so a failed assertion leaves no automation (L23).
+        self.addCleanup(self._delete_test_automation)
         status, body = self.instance.request("POST", EDITOR, CONFIG)
         self.assertEqual((status, body), (200, {"result": "ok"}))
-        self.addCleanup(self._delete_test_automation)
         self._wait_for_entity()
 
     def _delete_test_automation(self) -> None:

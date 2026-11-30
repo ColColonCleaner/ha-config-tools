@@ -97,7 +97,7 @@ python -m unittest discover -s integration_tests
 
 ## How the code is split
 
-A module that needs no Home Assistant imports nothing from it, such as `items.py` and `pointers.py`. Its tests call it directly. A module that calls Home Assistant holds as little logic as possible, such as `automations.py` and `tools.py`. Its tests run it against the stand-ins of `tests/support.py`.
+A module that needs no Home Assistant imports nothing from it, such as `items.py` and `pointers.py`. Its tests call it directly. A module that calls Home Assistant holds as little logic as possible, such as `definitions.py` and `tools.py`. Its tests run it against the stand-ins of `tests/support.py`.
 
 The package `converter` follows the same split. Its modules `mapping.py`, `loader.py`, `plan.py`, `storage.py` and `engine.py` import nothing from Home Assistant. The engine reaches Home Assistant only through an object of the form `engine.Api`, and `api.py` holds the real one, with one thin method for each call. So the tests of the engine run its steps against a stand-in.
 

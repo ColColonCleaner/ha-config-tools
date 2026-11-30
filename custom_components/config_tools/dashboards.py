@@ -171,7 +171,8 @@ async def async_get(hass: HomeAssistant, name: str, path: str | None) -> dict[st
     if config is None:
         return result
     if path is None:
-        return {**result, **outline(config)}
+        # A YAML dashboard can hold a value that JSON cannot, such as a date.
+        return {**result, **as_json(outline(config))}
     try:
         part = resolve(config, path)
     except PointerError as error:
@@ -265,10 +266,16 @@ async def async_resources(hass: HomeAssistant) -> dict[str, Any]:
     """Return the resource mode, and each resource that the dashboards load."""
     data = _data(hass)
     resources = data.resources
-    if not getattr(resources, "loaded", True):
-        await resources.async_load()
-        resources.loaded = True
+    if getattr(resources, "loaded", True):
+        listed = resources.async_items() or []
+    else:
+        # The first load of the collection moves the resources of an old default
+        # dashboard into the resource store and saves both files
+        # (components/lovelace/resources.py lines 97 to 130 of 2026.11.3). This tool
+        # only reads, so it reads the store and leaves the load to Home Assistant.
+        stored = await resources.store.async_load()
+        listed = (stored or {}).get("items", [])
     return {
         "resource_mode": data.resource_mode,
-        "resources": [as_json(item) for item in resources.async_items() or []],
+        "resources": [as_json(item) for item in listed],
     }

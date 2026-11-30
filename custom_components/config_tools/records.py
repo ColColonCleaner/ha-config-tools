@@ -73,15 +73,21 @@ def write_record(folder: str, name: str, content: dict[str, Any]) -> str:
     does not read back with the same content raises RecordError.
     """
     target = Path(folder)
-    target.mkdir(parents=True, exist_ok=True)
     path = target / name
     temporary = target / f".{name}.tmp"
     text = json.dumps(content, indent=2, ensure_ascii=False) + "\n"
-    with open(temporary, "w", encoding="utf-8", newline="\n") as file:
-        file.write(text)
-        file.flush()
-        os.fsync(file.fileno())
-    os.replace(temporary, path)
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        with open(temporary, "w", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, path)
+    except OSError as error:
+        # A full disk or a refused folder: the change must not go on.
+        raise RecordError(
+            f"The record {path} does not reach the disk: {error}"
+        ) from error
     try:
         read_back = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:

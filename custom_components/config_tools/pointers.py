@@ -139,10 +139,15 @@ def _checked(operation: Any, number: int) -> tuple[str, str, Any]:
 def _apply_one(document: Any, kind: str, path: str, value: Any) -> Any:
     """Return the document after one operation. The document itself can change."""
     if path == "":
+        if kind in ("remove", "replace") and document is None:
+            raise PointerError(f"A {kind} of the whole document needs a document.")
         if kind == "remove":
             return None
-        if kind == "replace" and document is None:
-            raise PointerError("A replace of the whole document needs a document.")
+        if value is None:
+            raise PointerError(
+                "The whole document cannot be null. To delete the stored "
+                "configuration, remove the path ''."
+            )
         return value
     parent, token = _parent(document, path)
     if isinstance(parent, list):
