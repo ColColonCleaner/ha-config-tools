@@ -1,0 +1,237 @@
+"""Read the YAML configuration of Home Assistant, and find each YAML entity.
+
+This module needs PyYAML and nothing of Home Assistant.
+
+- It follows `!include`, `!include_dir_named`, `!include_dir_merge_named`,
+  `!include_dir_list` and `!include_dir_merge_list`, as Home Assistant does.
+- It never opens `secrets.yaml`. Each other tag, such as `!secret x`, becomes the text
+  `<!secret x>`, a marker with no value, which the module mapping refuses.
+- Each mapping keeps the file and the line where it starts, for the record of the
+  converter.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+SECRETS = "secrets.yaml"
+INCLUDES: tuple[str, ...] = (
+    "!include",
+    "!include_dir_named",
+    "!include_dir_merge_named",
+    "!include_dir_list",
+    "!include_dir_merge_list",
+)
+# The keys of a `template:` block that are no entity platform.
+BLOCK_KEYS: tuple[str, ...] = (
+    "unique_id",
+    "trigger",
+    "triggers",
+    "condition",
+    "conditions",
+    "action",
+    "actions",
+    "variables",
+    "trigger_variables",
+)
+# The platforms of the keys `sensor:` and `binary_sensor:` that the converter knows.
+PLATFORMS: tuple[str, ...] = ("filter", "history_stats", "statistics", "template")
+
+
+class LoadError(Exception):
+    """The configuration cannot be read as the converter needs it."""
+
+
+class Located(dict[str, Any]):
+    """A YAML mapping, with the file and the line where it starts."""
+
+    file = ""
+    line = 0
+
+
+class _Loader(yaml.SafeLoader):
+    """One loader reads one file. `root` is the configuration folder, `path` the file."""
+
+    root: Path
+    path: Path
+
+
+def _mapping(loader: _Loader, node: Any) -> Iterator[Located]:
+    data = Located()
+    data.file = loader.path.relative_to(loader.root).as_posix()
+    data.line = node.start_mark.line + 1
+    yield data
+    data.update(loader.construct_mapping(node, deep=True))
+
+
+def _yaml_files(folder: Path) -> list[Path]:
+    """Return the YAML files under a folder, in the order of their paths.
+
+    Home Assistant skips a file or a folder whose name starts with a dot, and
+    `secrets.yaml`.
+    """
+    if not folder.is_dir():
+        raise LoadError(f"the folder {folder} of an include tag does not exist")
+    files = [
+        path
+        for path in folder.rglob("*.yaml")
+        if path.name != SECRETS
+        and not any(part.startswith(".") for part in path.relative_to(folder).parts)
+    ]
+    return sorted(files)
+
+
+def _tag(loader: _Loader, suffix: str, node: Any) -> Any:
+    """Return the content of the target of an include tag, and a marker for another tag."""
+    tag = "!" + suffix
+    text = node.value if isinstance(node, yaml.ScalarNode) else ""
+    if tag not in INCLUDES:
+        return f"<{tag} {text}>".replace(" >", ">")
+    target = loader.path.parent / text
+    if tag == "!include":
+        return load_file(loader.root, target)
+    files = _yaml_files(target)
+    if tag == "!include_dir_named":
+        return {path.stem: load_file(loader.root, path) for path in files}
+    if tag == "!include_dir_list":
+        return [load_file(loader.root, path) for path in files]
+    if tag == "!include_dir_merge_named":
+        merged: dict[str, Any] = {}
+        for path in files:
+            content = load_file(loader.root, path)
+            if isinstance(content, dict):
+                merged.update(content)
+        return merged
+    items: list[Any] = []
+    for path in files:
+        content = load_file(loader.root, path)
+        if isinstance(content, list):
+            items.extend(content)
+    return items
+
+
+_Loader.add_constructor("tag:yaml.org,2002:map", _mapping)
+_Loader.add_multi_constructor("!", _tag)
+
+
+def load_file(root: Path, path: Path) -> Any:
+    """Return the content of one YAML file under the configuration folder `root`."""
+    root, path = Path(root).resolve(), Path(path).resolve()
+    if path.name == SECRETS:
+        raise LoadError("the loader never opens secrets.yaml")
+    if root != path and root not in path.parents:
+        raise LoadError(f"{path} is outside the configuration folder")
+    if not path.is_file():
+        raise LoadError(f"the file {path} does not exist")
+    with path.open(encoding="utf-8") as stream:
+        loader = _Loader(stream)
+        loader.root, loader.path = root, path
+        try:
+            return loader.get_single_data()
+        except yaml.YAMLError as error:
+            raise LoadError(f"{path.relative_to(root).as_posix()}: {error}") from error
+        finally:
+            loader.dispose()
+
+
+def load_config(root: Path) -> dict[str, Any]:
+    """Return the content of `configuration.yaml`, with each include in place."""
+    config = load_file(root, Path(root) / "configuration.yaml")
+    if not isinstance(config, dict):
+        raise LoadError("configuration.yaml holds no mapping")
+    return config
+
+
+def _items(value: object) -> list[Any]:
+    """Return a list as it is, one mapping as a list of one, and else no item."""
+    if isinstance(value, list):
+        return value
+    return [value] if isinstance(value, dict) else []
+
+
+def _parts(config: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Return the main configuration, then each package."""
+    parts: list[Mapping[str, Any]] = [config]
+    core = config.get("homeassistant")
+    packages = core.get("packages") if isinstance(core, dict) else None
+    if isinstance(packages, dict):
+        parts += [package for package in packages.values() if isinstance(package, dict)]
+    return parts
+
+
+def _place(definition: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "file": getattr(definition, "file", ""),
+        "line": getattr(definition, "line", 0),
+    }
+
+
+def entities(config: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return each YAML entity that the converter knows, in the order of the files.
+
+    Each one is a dict: `kind` (`template`, `filter`, `history_stats`, `statistics` or
+    `legacy_template`), `platform` (the entity domain), `unique_id`, `definition`,
+    `file`, `line`, and for a template entity `trigger_based` and `block`, the keys of
+    its block that are no platform. Home Assistant puts the `unique_id` of a block
+    before the one of its entity, with a hyphen between them.
+    """
+    found: list[dict[str, Any]] = []
+    for part in _parts(config):
+        for key, value in part.items():
+            # `sensor kitchen:` is a second key of `sensor:`.
+            domain = str(key).split()[0]
+            if domain == "template":
+                for block in _items(value):
+                    if isinstance(block, dict):
+                        found.extend(_template_entities(block))
+            elif domain in ("sensor", "binary_sensor"):
+                for definition in _items(value):
+                    if (
+                        isinstance(definition, dict)
+                        and definition.get("platform") in PLATFORMS
+                    ):
+                        kind = definition["platform"]
+                        found.append(
+                            {
+                                "kind": "legacy_template"
+                                if kind == "template"
+                                else kind,
+                                "platform": domain,
+                                "unique_id": definition.get("unique_id"),
+                                "definition": definition,
+                                **_place(definition),
+                            }
+                        )
+    return found
+
+
+def _template_entities(block: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return each entity of one block of the key `template:`."""
+    found: list[dict[str, Any]] = []
+    meta = {key: block[key] for key in BLOCK_KEYS if key in block}
+    triggered = "trigger" in block or "triggers" in block
+    for platform, group in block.items():
+        if platform in BLOCK_KEYS:
+            continue
+        for definition in _items(group):
+            if not isinstance(definition, dict):
+                continue
+            unique_id = definition.get("unique_id")
+            if unique_id is not None and block.get("unique_id") is not None:
+                unique_id = f"{block['unique_id']}-{unique_id}"
+            found.append(
+                {
+                    "kind": "template",
+                    "platform": platform,
+                    "unique_id": unique_id,
+                    "definition": definition,
+                    "trigger_based": triggered,
+                    "block": meta,
+                    **_place(definition),
+                }
+            )
+    return found

@@ -1,0 +1,283 @@
+"""The loader of the YAML configuration, on a throwaway configuration folder."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+import textwrap
+import unittest
+
+from support import load
+
+loader = load("converter.loader")
+mapping = load("converter.mapping")
+
+SECRET_VALUE = "the-value-that-no-output-may-hold"
+
+FILES = {
+    "configuration.yaml": """
+        homeassistant:
+          packages: !include_dir_named packages
+          customize: !include customize.yaml
+        automation: !include automations.yaml
+        frontend:
+          themes: !include_dir_merge_named themes
+        group: !include_dir_list lists
+        scene: !include_dir_merge_list lists
+        rest_command:
+          call:
+            url: !secret some_url
+        template:
+          - trigger:
+              - trigger: state
+                entity_id: binary_sensor.fence_gate
+            binary_sensor:
+              - name: Occupancy - Fence Gate
+                unique_id: occupancy_fence_gate
+                auto_off: "00:00:10"
+                state: "{{ true }}"
+          - sensor:
+              - name: Zero Reading
+                unique_id: zero_reading
+                state: "{{ 0.0 }}"
+                device_class: humidity
+                unit_of_measurement: "%"
+              - default_entity_id: sensor.bland
+                state: ""
+            binary_sensor:
+              name: One Mapping
+              state: "{{ true }}"
+          - unique_id: block
+            sensor:
+              - name: Prefixed
+                unique_id: inner
+                state: "{{ 1 }}"
+        sensor:
+          - platform: filter
+            name: Temp - Node
+            unique_id: temp_node
+            entity_id: sensor.temp_raw_node
+            filters:
+              - filter: outlier
+                window_size: 4
+                radius: 2.0
+          - platform: time_date
+            display_options: [time]
+        sensor second:
+          - platform: statistics
+            name: Water Mean
+            entity_id: sensor.water_units
+            state_characteristic: change
+            max_age:
+              seconds: 90
+        binary_sensor:
+          - platform: template
+            sensors:
+              old_form:
+                value_template: "{{ true }}"
+    """,
+    "customize.yaml": "sensor.x:\n  state_class: measurement\n",
+    "automations.yaml": "- id: '1'\n  alias: A\n",
+    "secrets.yaml": f"some_url: {SECRET_VALUE}\n",
+    "themes/a.yaml": "dark:\n  primary-color: red\n",
+    "themes/b.yaml": "light:\n  primary-color: blue\n",
+    "lists/one.yaml": "- name: first\n",
+    "lists/two.yaml": "- name: second\n- name: third\n",
+    "packages/cab.yaml": """
+        sensor:
+          - platform: history_stats
+            name: Bay Recent
+            unique_id: bay_recent
+            entity_id: binary_sensor.bay
+            state: "on"
+            type: count
+            end: "{{ now() }}"
+            duration: "00:30:00"
+        template:
+          - sensor:
+              - name: Problem codes
+                unique_id: cab_codes
+                icon: mdi:car-wrench
+                state: "{{ 1 }}"
+    """,
+    "packages/.hidden.yaml": "sensor:\n  - platform: filter\n    name: Hidden\n",
+    "packages/secrets.yaml": f"sensor: {SECRET_VALUE}\n",
+}
+
+
+class LoaderCase(unittest.TestCase):
+    """A test case that makes configuration folders, and removes them at its end."""
+
+    def make(self, extra: dict[str, str] | None = None) -> Path:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        for name, text in {**FILES, **(extra or {})}.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                textwrap.dedent(text).lstrip("\n"), encoding="utf-8", newline="\n"
+            )
+        return root
+
+    def error(self, extra: dict[str, str]) -> str:
+        with self.assertRaises(loader.LoadError) as caught:
+            loader.load_config(self.make(extra))
+        return str(caught.exception)
+
+
+class IncludeTest(LoaderCase):
+    """The tags of the configuration."""
+
+    def setUp(self) -> None:
+        self.config = loader.load_config(self.make())
+
+    def test_tag_that_is_no_include_becomes_a_marker(self) -> None:
+        self.assertEqual(
+            self.config["rest_command"]["call"]["url"], "<!secret some_url>"
+        )
+
+    def test_no_value_of_the_secrets_file_is_in_the_configuration(self) -> None:
+        self.assertNotIn(SECRET_VALUE, json.dumps(self.config))
+
+    def test_include_puts_the_content_of_the_file_in_place(self) -> None:
+        self.assertEqual(self.config["automation"], [{"id": "1", "alias": "A"}])
+        self.assertEqual(
+            self.config["homeassistant"]["customize"],
+            {"sensor.x": {"state_class": "measurement"}},
+        )
+
+    def test_include_dir_named_skips_a_hidden_file_and_the_secrets_file(self) -> None:
+        self.assertEqual(sorted(self.config["homeassistant"]["packages"]), ["cab"])
+
+    def test_include_dir_merge_named_merges_the_mappings_of_the_files(self) -> None:
+        self.assertEqual(
+            self.config["frontend"]["themes"],
+            {"dark": {"primary-color": "red"}, "light": {"primary-color": "blue"}},
+        )
+
+    def test_include_dir_list_gives_one_item_for_each_file(self) -> None:
+        self.assertEqual(
+            self.config["group"],
+            [[{"name": "first"}], [{"name": "second"}, {"name": "third"}]],
+        )
+
+    def test_include_dir_merge_list_joins_the_lists_of_the_files(self) -> None:
+        self.assertEqual(
+            self.config["scene"],
+            [{"name": "first"}, {"name": "second"}, {"name": "third"}],
+        )
+
+
+class EntitiesTest(LoaderCase):
+    """The YAML entities that the converter knows."""
+
+    def setUp(self) -> None:
+        self.found = loader.entities(loader.load_config(self.make()))
+
+    def test_each_entity_is_found_in_the_order_of_the_files(self) -> None:
+        self.assertEqual(
+            [(e["kind"], e["platform"], e["unique_id"]) for e in self.found],
+            [
+                ("template", "binary_sensor", "occupancy_fence_gate"),
+                ("template", "sensor", "zero_reading"),
+                ("template", "sensor", None),
+                ("template", "binary_sensor", None),
+                ("template", "sensor", "block-inner"),
+                ("filter", "sensor", "temp_node"),
+                ("statistics", "sensor", None),
+                ("legacy_template", "binary_sensor", None),
+                ("history_stats", "sensor", "bay_recent"),
+                ("template", "sensor", "cab_codes"),
+            ],
+        )
+
+    def test_block_with_a_trigger_marks_its_entities_and_keeps_the_trigger(
+        self,
+    ) -> None:
+        first, second = self.found[0], self.found[1]
+        self.assertIs(first["trigger_based"], True)
+        self.assertEqual(sorted(first["block"]), ["trigger"])
+        self.assertIs(second["trigger_based"], False)
+        self.assertEqual(second["block"], {})
+
+    def test_each_definition_keeps_its_file_and_its_line(self) -> None:
+        places = [
+            (self.found[index]["file"], self.found[index]["line"])
+            for index in (0, 1, 5, 8)
+        ]
+        self.assertEqual(
+            places,
+            [
+                ("configuration.yaml", 17),
+                ("configuration.yaml", 22),
+                ("configuration.yaml", 38),
+                ("packages/cab.yaml", 2),
+            ],
+        )
+
+    def test_definition_of_the_loader_maps_to_the_steps_of_its_form(self) -> None:
+        zero = mapping.template_entity("sensor", self.found[1]["definition"])
+        self.assertEqual(
+            zero["steps"][1],
+            {
+                "name": "Zero Reading",
+                "state": "{{ 0.0 }}",
+                "device_class": "humidity",
+                "unit_of_measurement": "%",
+            },
+        )
+
+    def test_definition_of_the_loader_goes_into_a_json_record(self) -> None:
+        stored = json.loads(json.dumps(self.found[1]["definition"]))
+        self.assertEqual(stored["unique_id"], "zero_reading")
+
+    def test_filter_sensor_of_the_loader_gives_one_stage(self) -> None:
+        definition = self.found[5]["definition"]
+        stages = mapping.cascade(
+            [
+                {
+                    "name": definition["name"],
+                    "entity_id": definition["entity_id"],
+                    "filters": definition["filters"],
+                    "old_id": "sensor.temp_node",
+                }
+            ]
+        )
+        self.assertEqual(
+            [(stage["name"], stage["filter"], stage["source"]) for stage in stages],
+            [("Temp - Node", "outlier", "sensor.temp_raw_node")],
+        )
+
+
+class LoadErrorTest(LoaderCase):
+    """A configuration that the loader cannot read."""
+
+    def test_include_of_the_secrets_file_stops_the_load(self) -> None:
+        text = self.error({"configuration.yaml": "a: !include secrets.yaml\n"})
+        self.assertIn("never opens secrets.yaml", text)
+
+    def test_include_of_a_missing_file_names_the_file(self) -> None:
+        text = self.error({"configuration.yaml": "a: !include missing.yaml\n"})
+        self.assertIn("missing.yaml", text)
+
+    def test_include_of_a_file_outside_the_configuration_folder_stops_the_load(
+        self,
+    ) -> None:
+        text = self.error({"configuration.yaml": "a: !include ../x.yaml\n"})
+        self.assertIn("outside the configuration folder", text)
+
+    def test_include_of_a_missing_folder_stops_the_load(self) -> None:
+        text = self.error({"configuration.yaml": "a: !include_dir_named nowhere\n"})
+        self.assertIn("does not exist", text)
+
+    def test_file_that_is_no_yaml_names_the_file(self) -> None:
+        self.assertIn("customize.yaml", self.error({"customize.yaml": "a: [1, 2\n"}))
+
+    def test_configuration_that_is_a_list_stops_the_load(self) -> None:
+        self.assertIn("no mapping", self.error({"configuration.yaml": "- a\n"}))
+
+
+if __name__ == "__main__":
+    unittest.main()
