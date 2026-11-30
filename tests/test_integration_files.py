@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import struct
 import unittest
 
 from support import PACKAGE, ROOT, load
@@ -75,6 +76,20 @@ class FilesTest(unittest.TestCase):
     def test_tool_prefix_is_the_domain_and_two_underscores(self) -> None:
         self.assertEqual(const.TOOL_PREFIX, f"{const.DOMAIN}__")
         self.assertTrue(re.fullmatch(r"[a-z_]+", const.DOMAIN))
+
+    def test_manifest_names_a_category_for_tools_of_an_ai_model(self) -> None:
+        manifest = _json(PACKAGE / "manifest.json")
+        self.assertEqual(manifest["categories"], ["ai_voice.ai_models"])
+
+    def test_brand_icon_has_256_pixels_and_its_double_has_512(self) -> None:
+        # The Marketplace and the brands check read brand/icon.png. A PNG file holds
+        # its width and its height in bytes 16 to 24, each as 4 bytes.
+        for name, size in (("icon.png", 256), ("icon@2x.png", 512)):
+            with self.subTest(name=name):
+                data = (PACKAGE / "brand" / name).read_bytes()
+                self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+                width, height = struct.unpack(">II", data[16:24])
+                self.assertEqual((width, height), (size, size))
 
     def test_license_is_mit(self) -> None:
         text = (ROOT / "LICENSE").read_text(encoding="utf-8")

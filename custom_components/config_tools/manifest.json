@@ -2,6 +2,7 @@
   "domain": "config_tools",
   "name": "Config Tools",
   "after_dependencies": ["llm"],
+  "categories": ["ai_voice.ai_models"],
   "codeowners": ["@ColColonCleaner"],
   "config_flow": true,
   "dependencies": ["automation", "scene", "script"],
