@@ -1,22 +1,22 @@
 """Map a YAML entity of Home Assistant to the steps of its helper form.
 
 This module imports nothing from Home Assistant. The converter reads a YAML definition,
-asks this module for a proposal, and sends each step of the proposal to the flow
-manager of Home Assistant.
+asks this module for a proposal, and sends each proposal step to Home Assistant's
+flow manager.
 
-The option keys are the keys of the helper forms of Home Assistant: the files
-`config_flow.py` of the components template, history_stats, statistics and filter. A
+The option keys are the keys in Home Assistant's helper forms: the files
+`config_flow.py` in the components template, history_stats, statistics and filter. A
 release can change a form, so the converter stops on a version other than
 TESTED_VERSION.
 
 A proposal is a dict:
 
-    handler   the integration of the flow: template, history_stats, statistics or filter
-    steps     the input of each step of the flow, in order. A menu step is
+    handler   the flow's integration: template, history_stats, statistics or filter
+    steps     the input for each flow step, in order. A menu step is
               `{"next_step_id": ...}`
-    name      the name of the helper
+    name      the helper's name
     lost      each option that has no field, and that the caller accepted to lose
-    registry  each setting that goes into the registry entry of the new entity, such
+    registry  each setting that goes into the new entity's registry entry, such
               as an icon
     notes     each value that the mapping changed, with the reason
 """
@@ -29,10 +29,10 @@ import json
 import re
 from typing import Any
 
-# The version of Home Assistant whose forms the tests of the converter ran against.
+# The Home Assistant version whose forms the converter's tests ran against.
 TESTED_VERSION = "2026.12.0b3"
 
-# The loader of the converter turns a tag such as `!secret x` into the text
+# The converter's loader turns a tag such as `!secret x` into the text
 # `<!secret x>`.
 MARKER = "<!"
 
@@ -125,7 +125,7 @@ def seconds_of(value: object) -> int:
         match = _CLOCK.match(value.strip())
         if not match:
             raise Refusal(
-                f"the duration {value!r} is no constant of the form HH:MM or HH:MM:SS"
+                f"the duration {value!r} is no constant in the form HH:MM or HH:MM:SS"
             )
         total = int(match[1]) * 3600 + int(match[2]) * 60 + int(match[3] or 0)
     elif isinstance(value, dict):
@@ -202,9 +202,8 @@ def template_entity(
     `picture`.
 
     `state` is for an entity with a trigger, whose helper form has no trigger. It is
-    the state template of the helper, which reads the helper that stores the value of
-    the trigger. It takes the place of the state of the YAML entity, and of the
-    `auto_off` of a binary sensor. The proposal names both as lost.
+    the helper's state template, which reads the helper that stores the trigger's
+    value. It replaces the YAML entity's state, and a binary sensor's `auto_off`. The proposal names both as lost.
     """
     if platform not in _TEMPLATE_FORMS:
         raise Refusal(
@@ -262,7 +261,7 @@ def template_entity(
         raise Refusal(
             "the cover form takes open_cover and close_cover together, or neither"
         )
-    # A given state is the caller's word for the loss of the trigger and of auto_off.
+    # A given state is the caller's consent to lose the trigger and auto_off.
     given = ("auto_off", "trigger") if state is not None else ()
     refused = [loss for loss in lost if loss not in (*accept, *given)]
     if refused:
@@ -446,7 +445,7 @@ def filter_step(spec: Any) -> tuple[str, dict[str, Any]]:
         values = {"window_size": duration(params.pop("window_size"), days=False)}
         if name == "time_simple_moving_average":
             if params.pop("type", "last") != "last":
-                raise Refusal("the form of the moving average takes the type last only")
+                raise Refusal("the moving average form takes the type last only")
             values["type"] = "last"
     else:
         raise Refusal(f"the filter {name!r} has no form")
@@ -463,14 +462,13 @@ def cascade(sensors: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
     Each sensor is a dict with `name`, `entity_id` (its source), `filters` and `old_id`
     (its entity ID of today). A stage is one filter helper on the stage before it, so a
-    chain of three filters becomes three helpers. The last stage takes the name and the
-    old entity ID of the sensor. A stage before it takes the name `<name> - <filter>`.
+    chain of three filters becomes three helpers. The last stage takes the sensor's name
+    and old entity ID. A stage before it takes the name `<name> - <filter>`.
     Sensors with the same source and the same first filters share those stages, and the
-    first such sensor of the list names them.
+    list's first such sensor names them.
 
     Each stage is a dict: `key`, `name`, `filter`, `values`, `old_id` (the last stage
-    only), and either `source` (an entity ID) or `parent` (the key of the stage before
-    it).
+    only), and either `source` (an entity ID) or `parent` (the previous stage's key).
     """
     stages: dict[str, dict[str, Any]] = {}
     for sensor in sensors:
@@ -538,9 +536,9 @@ def filter_proposal(
 def batch_code(entity_ids: Sequence[str], proposals: object, unique: str) -> str:
     """Return the code of a dry run.
 
-    `unique` is a text that no other dry run has, such as the start of Home Assistant
-    with the number of the dry run. So each dry run has its own code, and a convert
-    never finds the records of an earlier batch of the same entities.
+    `unique` is a string that no other dry run has, such as Home Assistant's start with
+    the dry run's number. So each dry run has its own code, and a convert never finds
+    the records that an earlier batch for the same entities wrote.
     """
     text = json.dumps(
         [sorted(entity_ids), proposals, unique], sort_keys=True, default=str

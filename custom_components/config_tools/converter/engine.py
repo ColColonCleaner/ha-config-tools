@@ -1,7 +1,7 @@
 """The dry run, the proof and the steps of a convert, with no import from Home Assistant.
 
 This module decides what happens and in which order, and it checks the result of each
-step. It reaches Home Assistant only through an object of the form `Api`, so its tests
+step. It reaches Home Assistant only through an `Api` object, so its tests
 run with a stand-in. The module api holds the real one. A call of that object that
 fails raises `ApiError`.
 """
@@ -16,7 +16,7 @@ from typing import Any, NoReturn, Protocol
 from . import mapping, plan, storage
 
 # The old registry entry stays until the helper exists, so a helper whose flow stops
-# changes nothing of the entity (T0305 finding H3). `move` then gives the old registry
+# leaves the entity as it was (T0305 finding H3). `move` then gives the old registry
 # entry to the helper.
 STEPS: tuple[str, ...] = (
     "precheck",
@@ -65,7 +65,7 @@ class Api(Protocol):
     memory: dict[Any, Any]
 
     async def load_entities(self) -> list[dict[str, Any]]:
-        """Return `loader.entities` of the YAML files of now."""
+        """Return `loader.entities` for the YAML files as they are now."""
 
     def registry_entries(self) -> list[dict[str, Any]]:
         """Return each registry entry, in the form that the module plan takes."""
@@ -77,13 +77,13 @@ class Api(Protocol):
         """Return `{"state": ..., "attributes": {...}}` of an entity, or None."""
 
     async def statistics_meta(self, entity_id: str) -> dict[str, Any] | None:
-        """Return the statistics metadata of the entity ID, or None."""
+        """Return the entity ID's statistics metadata, or None."""
 
     def slug_id(self, domain: str, name: str) -> str:
         """Return the entity ID that a name gives."""
 
     async def flow_check(self, handler: str, steps: list[dict[str, Any]]) -> list[str]:
-        """Return the faults of the steps of a flow. The call makes nothing."""
+        """Return the faults that a flow's steps find. The call makes nothing."""
 
     async def flow_create(
         self, handler: str, steps: list[dict[str, Any]]
@@ -91,7 +91,7 @@ class Api(Protocol):
         """Make a helper, and return `{"entry_id": ..., "entity_id": ...}`."""
 
     def entry_entity(self, entry_id: str) -> str | None:
-        """Return the entity ID of the one entity of a config entry, or None."""
+        """Return the entity ID when a config entry has exactly one entity, or None."""
 
     def has_entry(self, entry_id: str) -> bool:
         """Return True while Home Assistant holds the config entry."""
@@ -169,7 +169,7 @@ class Stop(Exception):
 def _reads_back(key: str, wanted: Any, now: Any) -> bool:
     """Return True when a setting of a registry entry reads back as it was written.
 
-    The options are written for each domain of the old entry. The entry can hold
+    The step writes the options for each domain in the old entry. The entry can hold
     further domains, which the helper's own integration wrote, and those stay. A key
     of `ENTITY_OPTION_KEYS` is the entity's own, so the compare leaves it out.
     """
@@ -227,8 +227,8 @@ async def dry_run(
 ) -> dict[str, Any]:
     """Plan the batch, check each form with no entry made, and keep the proposal.
 
-    A later stage of a filter cascade does not exist yet, so its check reads the source
-    of the chain. `accept` and `states` are the inputs of `plan.plan_batch`.
+    A later stage in a filter cascade does not exist yet, so its check reads the chain's
+    source. `accept` and `states` are inputs for `plan.plan_batch`.
     """
     _tested_version(api)
     found = await api.load_entities()
@@ -257,9 +257,9 @@ async def dry_run(
         )
         item["rename"] = item["new_id"] != entity_id
     plain_items = storage.plain(items)
-    # Each dry run gets its own code. With one code for two dry runs of the same
-    # entities in the same state, a convert of the second one would find the complete
-    # records of the first one, and it would make nothing.
+    # Each dry run gets its own code. With one code for two dry runs on the same
+    # entities in the same state, a convert after the second one would find the first
+    # one's complete records, and it would make nothing.
     number = api.memory["dry runs"] = api.memory.get("dry runs", 0) + 1
     batch = mapping.batch_code(entity_ids, plain_items, f"{api.boot} {number}")
     document: dict[str, Any] = {
@@ -279,7 +279,7 @@ def summary(document: Mapping[str, Any]) -> dict[str, Any]:
     """Return the part of a dry run for a caller: no definition and no state.
 
     A refused entity gets no helper, so its row names none, also when a form refused
-    the proposal of the entity.
+    the entity's proposal.
     """
     rows: list[dict[str, Any]] = []
     for item in document["items"]:
@@ -310,7 +310,7 @@ def summary(document: Mapping[str, Any]) -> dict[str, Any]:
 async def _document(
     api: Api, entity_ids: Sequence[str], batch: str | None
 ) -> dict[str, Any]:
-    """Return the proposal of a batch code, after the checks of the code."""
+    """Return a batch code's proposal, after the code passes its checks."""
     if not batch:
         raise Stop("this call needs the batch code of a dry run")
     if not re.fullmatch(r"[0-9a-f]{8}", batch):
@@ -338,7 +338,7 @@ async def _document(
     ]
     if refused:
         raise Stop(
-            f"the dry run refused {', '.join(refused)}. Take each one out of the batch"
+            f"the dry run refused {', '.join(refused)}. Remove each one from the batch"
         )
     return document
 
@@ -448,7 +448,7 @@ class _Run:
         before = self.item.get("registry")
         if (entry or {}).get("unique_id") != (before or {}).get("unique_id"):
             await self.fail(
-                "precheck", "the registry entry of the entity changed after the dry run"
+                "precheck", "the entity's registry entry changed after the dry run"
             )
         state = api.state(self.entity_id)
         if state is not None and not (
@@ -465,8 +465,8 @@ class _Run:
         """Check a run that a record continues, before a helper is made.
 
         When the YAML definition came back since the first run, a reload made the
-        entity again, and `move` cannot take a loaded entity. A record of an earlier
-        version of the converter can follow a removal of the old registry entry, so
+        entity again, and `move` cannot take a loaded entity. A record that an earlier
+        converter version wrote can follow the old registry entry's removal, so
         the YAML lookup goes by the unique ID that the record holds.
         """
         if self.record["steps"].get("make") == "ok":
@@ -524,7 +524,7 @@ class _Run:
                 # A second entry would be a second helper with the same settings.
                 await self.fail(
                     "make",
-                    f"the entry {made['entry_id']} of the helper {proposal['name']!r} "
+                    f"the helper {proposal['name']!r}'s entry {made['entry_id']} "
                     "still has no entity. Check the entry in the UI, and run the "
                     "convert again",
                 )
@@ -552,7 +552,7 @@ class _Run:
             if api.entry_entity(made["entry_id"]) is None:
                 await self.fail(
                     "make",
-                    f"the entry of the helper {proposal['name']!r} has no entity",
+                    f"the helper {proposal['name']!r}'s entry has no entity",
                 )
             made_all[str(index)] = made
             await self.save()
@@ -577,7 +577,7 @@ class _Run:
             pass  # An earlier run moved the entry.
         elif old is None:
             if current is None:
-                await self.fail("move", "the entry of the helper has no entity")
+                await self.fail("move", "the helper's entry has no entity")
             if current != self.entity_id:
                 api.rename_entity(current, self.entity_id)
         else:
@@ -588,7 +588,7 @@ class _Run:
             ):
                 await self.fail(
                     "move",
-                    "the registry entry of the entity changed after the record",
+                    "the entity's registry entry changed after the record",
                 )
             if current is not None:
                 new = api.registry_entry(current) or {}
@@ -612,7 +612,7 @@ class _Run:
             if not target or not target["platform"] or not target["unique_id"]:
                 await self.fail(
                     "move",
-                    "the entry of the helper has no entity, and the record holds no "
+                    "the helper's entry has no entity, and the record holds no "
                     "unique ID of one",
                 )
             api.move_entity(
@@ -711,8 +711,8 @@ class _Run:
             if now == want:
                 continue
             if want is None:
-                # A sensor that takes this value from its source can show none at the
-                # moment of the plan. The record then holds nothing to compare with.
+                # A sensor that takes this value from its source can show none when the
+                # plan runs. The record then holds nothing to compare with.
                 self.warnings.append(
                     f"the YAML entity showed no {key} at the plan, and the helper has "
                     f"{now!r}. The two are not compared"
@@ -725,9 +725,9 @@ class _Run:
     async def keep_unit(self, old_unit: str, state: dict[str, Any]) -> dict[str, Any]:
         """Give a sensor the display unit of its YAML entity, and return its state.
 
-        Home Assistant shows a sensor with a device class in a unit of the unit system
-        of the instance, such as L/min for gal/min. The display unit of the entity is an
-        option of its registry entry, and it sets the unit that the state shows. When
+        Home Assistant shows a sensor with a device class in a unit that the instance's
+        unit system holds, such as L/min for gal/min. The entity's display unit is an
+        option in its registry entry, and it sets the unit that the state shows. When
         the unit does not follow the option, the options go back to what they were.
         """
         api = self.api
@@ -743,8 +743,8 @@ class _Run:
             now = api.state(self.entity_id)
             if now is not None and now["attributes"].get(UNIT) == old_unit:
                 self.warnings.append(
-                    f"Home Assistant showed the helper in {shown}, a unit of the unit "
-                    f"system of this instance. The entity now has the display unit "
+                    f"Home Assistant showed the helper in {shown}, a unit that this "
+                    f"instance's unit system holds. The entity now has the display unit "
                     f"{old_unit}, which the YAML entity showed"
                 )
                 return now
@@ -757,7 +757,7 @@ async def _locked(
     api: Api, action: Callable[[], Awaitable[dict[str, Any]]]
 ) -> dict[str, Any]:
     if api.memory.get("running"):
-        raise Stop("a run of the converter is in progress")
+        raise Stop("a converter run is in progress")
     api.memory["running"] = True
     try:
         return await action()
@@ -777,8 +777,8 @@ async def convert(
     loaded: list[list[dict[str, Any]]] = []
 
     async def found() -> list[dict[str, Any]]:
-        # One parse of the YAML serves each entity of the batch. The operator removes
-        # the definitions before the convert, so the parse of its start is current.
+        # One YAML parse serves each entity in the batch. The definitions leave the YAML
+        # files before the convert, so the parse at its start is current.
         if not loaded:
             loaded.append(await api.load_entities())
         return loaded[0]

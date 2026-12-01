@@ -1,13 +1,13 @@
-"""Read and change the automations, scripts and scenes that the UI of Home Assistant edits.
+"""Read and change the automations, scripts and scenes that Home Assistant's UI edits.
 
-Each of the three editors of the UI keeps its items in one file of the configuration
+Each UI editor, three in all, keeps its items in one file in the configuration
 folder. automations.yaml and scenes.yaml are lists of items with an ID. scripts.yaml is a
-mapping, in which the key of a script is its object ID. An item of another YAML file,
+mapping, in which a script's key is its object ID. An item of another YAML file,
 such as a package, is not in these files, and the UI cannot edit it.
 
 A change follows what the editor's endpoint of Home Assistant does: Home Assistant
 validates the configuration, the file gets its new content in one step, and Home
-Assistant loads the items again. Before the file changes, a record of the item goes to
+Assistant loads the items again. Before the file changes, the item's record goes to
 the disk.
 
 The editor's endpoint holds a lock of its own, which this module cannot take. So a
@@ -78,16 +78,16 @@ class WriteRefused(Exception):
 class Kind:
     """One kind of item, with the file of its editor."""
 
-    # The domain of the kind's entities, which is also its word in a message.
+    # The kind's entity domain, which is also the kind's name in a message.
     domain: str
-    # The file of the kind's editor, in the configuration folder.
+    # The kind's editor file, in the configuration folder.
     path: str
     # True for a file that is a mapping by the item's key. False for a list of items
     # with an ID.
     keyed: bool
     # The keys of an item that come first in a list file, after the ID.
     key_order: tuple[str, ...]
-    # The platform of the kind's entities in the entity registry.
+    # The kind's entity platform in the entity registry.
     platform: str
     # True when the action that loads the items again takes the ID of one item.
     reload_one: bool
@@ -124,13 +124,13 @@ class Item:
     """One item of a UI file."""
 
     # The item's ID in a list file, or its key in a mapping file. It is also the unique
-    # ID of the item's entity in the entity registry.
+    # ID for the item's entity in the entity registry.
     key: str
-    # The entity of the item, or None while Home Assistant holds no entity for it.
+    # The item's entity, or None while Home Assistant holds no entity for it.
     entity_id: str | None
     # The item as the file holds it.
     config: dict[str, Any]
-    # The item as YAML text, as the editor of the UI shows it.
+    # The item as YAML text, as the UI editor shows it.
     yaml: str
 
 
@@ -156,21 +156,21 @@ class Applied:
     entity_id: str | None
     # The item as the file holds it after the change, or None after a delete.
     after: dict[str, Any] | None
-    # The state of the item's entity after the change, or None with no entity.
+    # The item's entity state after the change, or None with no entity.
     state: str | None
-    # The path of the record file that holds the item before and after the change.
+    # The record file's path, which holds the item before and after the change.
     record_path: str
-    # The error of the reload after the file write, or None when the reload passed.
+    # The reload's error after the file write, or None when the reload passed.
     reload_error: str | None = None
 
 
 def text_of(item: dict[str, Any] | None) -> str | None:
-    """Return an item as YAML text, as the editor of the UI shows it. None stays None."""
+    """Return an item as YAML text, as the UI editor shows it. None stays None."""
     return None if item is None else str(dump(item))
 
 
 def _read_content(path: str, keyed: bool, strict: bool = False) -> Any:
-    """Return the content of the file: a mapping for a keyed file, and else a list.
+    """Return the file's content: a mapping for a keyed file, and else a list.
 
     A file that does not exist, or that holds nothing, counts as empty. A file whose
     top level has another shape counts as empty for a read. For a write (`strict`) it
@@ -188,7 +188,7 @@ def _read_content(path: str, keyed: bool, strict: bool = False) -> Any:
     if strict:
         raise WriteRefused(
             f"The file {os.path.basename(path)} holds a {type(content).__name__} at "
-            f"its top, and the editor of the UI keeps a "
+            f"its top, and the UI editor keeps a "
             f"{'mapping' if keyed else 'list'} there. The tool changes no such file. "
             "Correct the file first."
         )
@@ -203,8 +203,8 @@ def _write_content(path: str, content: Any) -> None:
 def _write_if_unchanged(path: str, keyed: bool, expected: Any, content: Any) -> None:
     """Write the new content, when the file still holds what the plan read.
 
-    The editor of the UI takes a lock of its own, so a save there can come between
-    the read of this integration and its write. The new read, the compare and the write
+    The UI editor takes a lock of its own, so a save there can come between
+    this integration's read and its write. The new read, the compare and the write
     run in one job, with no wait between them.
     """
     if _read_content(path, keyed, strict=True) != expected:
@@ -255,7 +255,7 @@ def item_key(hass: HomeAssistant, kind: Kind, name: str) -> str | None:
 async def async_get(hass: HomeAssistant, kind: Kind, name: str) -> Item | None:
     """Return the item with this entity ID or this key, or None.
 
-    None means that the UI's file of the kind holds no such item.
+    None means that the kind's UI file holds no such item.
     """
     key = item_key(hass, kind, name)
     if key is None:
@@ -290,7 +290,7 @@ async def _async_validate(
 
 
 def _new_key(hass: HomeAssistant, kind: Kind, name: str | None) -> str:
-    """Return the key for a save: the key of the named item, or a new ID."""
+    """Return the key for a save: the named item's key, or a new ID."""
     if name is None:
         if kind.keyed:
             raise WriteRefused(
@@ -307,7 +307,7 @@ def _new_key(hass: HomeAssistant, kind: Kind, name: str | None) -> str:
 async def _async_plan_save(
     hass: HomeAssistant, kind: Kind, name: str | None, config: dict[str, Any]
 ) -> tuple[Change, Any]:
-    """Return the change of a save, and the content of the file as it is now."""
+    """Return a save's change, and the file's content as it is now."""
     key = _new_key(hass, kind, name)
     await _async_validate(hass, kind, key, config)
     content = await _async_content(hass, kind, strict=True)
@@ -341,13 +341,13 @@ def _code(
 async def _async_plan_delete(
     hass: HomeAssistant, kind: Kind, name: str
 ) -> tuple[Change, Any]:
-    """Return the change of a delete, and the content of the file as it is now."""
+    """Return a delete's change, and the file's content as it is now."""
     key = item_key(hass, kind, name)
     content = await _async_content(hass, kind, strict=True)
     now = None if key is None else _find(kind, content, key)
     if key is None or now is None:
         raise WriteRefused(
-            f"The {kind.domain} file of the UI holds no {kind.domain} {name!r}."
+            f"The UI's {kind.domain} file holds no {kind.domain} {name!r}."
         )
     change = Change(
         key=key,
@@ -437,7 +437,7 @@ async def async_save(
     """Save one item, when the code is the change code of this change.
 
     The file changes under the lock, after the record. Home Assistant then loads the
-    item again, as it does after a save in the editor of the UI: the one automation, or
+    item again, as it does after a save in the UI editor: the one automation, or
     each script, or each scene.
     """
     async with _lock(hass, kind):
@@ -488,8 +488,8 @@ async def async_delete(
 ) -> Applied:
     """Delete one item, when the code is the change code of this change.
 
-    The file changes under the lock, after the record. The entity of the item then
-    leaves the entity registry, as it does after a delete in the editor of the UI.
+    The file changes under the lock, after the record. The item's entity then
+    leaves the entity registry, as it does after a delete in the UI editor.
     """
     async with _lock(hass, kind):
         change, content = await _async_plan_delete(hass, kind, name)

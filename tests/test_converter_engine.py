@@ -514,7 +514,7 @@ class BatchCodeTest(EngineCase):
         api.memory["running"] = False
 
         api.faults["Zero Reading"] = ["a fault"]
-        self.assertIn("Take each one out", self.convert(self.dry(*self.IDS)))
+        self.assertIn("Remove each one from", self.convert(self.dry(*self.IDS)))
 
         self.assertEqual(api.made(), [])
         self.assertIn("sensor.zero_num", api.entries)
