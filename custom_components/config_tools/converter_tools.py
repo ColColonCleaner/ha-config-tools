@@ -84,8 +84,8 @@ async def _wait_for_run(
 ) -> ToolResult:
     """Start the run of this key, or find it, and wait for its result.
 
-    The run is a task of Home Assistant, so it goes on when this call ends first. The
-    result of a run goes to one call only.
+    The run is a task of Home Assistant, so it goes on when this call ends first. Each
+    call that waits when the run ends gets its result, and a later call starts a new run.
     """
     runs: dict[tuple[str, str], asyncio.Task[dict[str, Any]]] = hass.data.setdefault(
         DOMAIN, {}
@@ -104,7 +104,8 @@ async def _wait_for_run(
             "result.",
         }
         return ToolResult(data=running)
-    del runs[key]
+    # Two calls can wait on one run, and the first one that wakes removes it.
+    runs.pop(key, None)
     try:
         return ToolResult(data=task.result())
     except _ERRORS as error:
@@ -149,7 +150,7 @@ class PlanConversionTool(CheckedTool):
                     "as each key and a list of losses as its value. The losses are "
                     "icon template, attributes and picture."
                 ),
-            ): dict,
+            ): {str: [str]},
             probatio.Optional(
                 "state_templates",
                 description=(
@@ -158,7 +159,7 @@ class PlanConversionTool(CheckedTool):
                     "value, such as {{ is_state('timer.door_hold', 'active') }}. The "
                     "template reads the helper that stores the trigger's value."
                 ),
-            ): dict,
+            ): {str: str},
         }
     )
 

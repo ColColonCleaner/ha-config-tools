@@ -40,6 +40,11 @@ CONFIG = """
             unique_id: codes
             icon: mdi:car-wrench
             state: "{{ 1 }}"
+          - name: Water Units Per Hour
+            unique_id: water_per_hour
+            state: "{{ 1 }}"
+            device_class: water
+            unit_of_measurement: gal/hr
     sensor:
       - platform: filter
         name: Temp - Node
@@ -87,7 +92,8 @@ REGISTERED: tuple[tuple[str, str, str, dict[str, Any]], ...] = (
         },
     ),
     ("sensor.water_units_per_minute", "template", "water_per_minute", {}),
-    ("sensor.problem_codes", "template", "codes", {"disabled_by": "user"}),
+    ("sensor.problem_codes", "template", "codes", {}),
+    ("sensor.water_units_per_hour", "template", "water_per_hour", {}),
     ("sensor.temp_node", "filter", "temp_node", {}),
     ("sensor.temp_node_smooth", "filter", "temp_node_smooth", {}),
 )
@@ -134,6 +140,9 @@ class Fake:
         self.pending: dict[str, str] = {}
         # Helper names whose entity shows no state.
         self.no_state: set[str] = set()
+        # Helper name to the state that its new helper shows. A filter helper shows
+        # unknown by default, until its source changes.
+        self.shown_states: dict[str, str] = {}
         # The config entries that exist, and the state that each one's entity shows when
         # its entry loads.
         self.made_entries: set[str] = set()
@@ -156,6 +165,10 @@ class Fake:
         self.states["sensor.water_units_per_minute"] = {
             "state": "1",
             "attributes": {"unit_of_measurement": "gal/min", "device_class": "water"},
+        }
+        self.states["sensor.water_units_per_hour"] = {
+            "state": "1",
+            "attributes": {"unit_of_measurement": "gal/hr", "device_class": "water"},
         }
 
     def unload(self, *entity_ids: str) -> None:
@@ -215,7 +228,9 @@ class Fake:
         )
         no_state = handler == "filter" or form["name"] in self.no_state
         self.states[entity_id] = {
-            "state": "unknown" if no_state else "1",
+            "state": self.shown_states.get(
+                form["name"], "unknown" if no_state else "1"
+            ),
             "attributes": attributes,
         }
         self.made_entries.add(entry_id)
@@ -289,7 +304,8 @@ class Fake:
         if entry_id not in self.made_entries:
             raise engine.ApiError(f"Config entry {entry_id} not found.")
         entity_id = self.helpers.get(entry_id)
-        if entity_id is not None:
+        # Core adds no entity for a disabled registry entry (helpers/entity_platform.py).
+        if entity_id is not None and not self.entries[entity_id].get("disabled_by"):
             self.states[entity_id] = copy.deepcopy(self.made_states[entry_id])
             own = self.own_options.get(self.made_names[entry_id], {}).get("sensor")
             if own:
@@ -380,7 +396,7 @@ class DryRunTest(EngineCase):
     def test_dry_run_makes_nothing_and_changes_no_entry_and_no_state(self) -> None:
         self.assertEqual(self.api.made(), [])
         self.assertEqual(sorted(self.api.entries), sorted(self.fake().entries))
-        self.assertEqual(len(self.api.states), 2)
+        self.assertEqual(len(self.api.states), 3)
 
     def test_dry_run_keeps_its_proposal_and_remembers_the_code(self) -> None:
         batch = self.document["batch"]
@@ -596,11 +612,19 @@ class ConvertTest(EngineCase):
             (
                 record["yaml"]["definition"]["state"],
                 record["yaml"]["file"],
+                record["yaml"]["block"],
                 record["registry"]["unique_id"],
                 record["state"]["state"],
                 record["statistics"],
             ),
-            ("{{ 0.0 }}", "configuration.yaml", "zero_reading", "0.0", {"unit": "%"}),
+            (
+                "{{ 0.0 }}",
+                "configuration.yaml",
+                {},
+                "zero_reading",
+                "0.0",
+                {"unit": "%"},
+            ),
         )
 
         api.states["sensor.zero_num"]["attributes"]["unit_of_measurement"] = "%"
@@ -658,6 +682,46 @@ class ConvertTest(EngineCase):
         (warning,) = result["warnings"]
         self.assertIn("showed the helper in L/min", warning)
         self.assertIn("the display unit gal/min", warning)
+
+    def test_a_unit_that_the_plan_changes_is_the_unit_to_check(self) -> None:
+        # Finding A7: the form takes gal/h for the YAML unit gal/hr, and core takes no
+        # display unit gal/hr (fixed_units here), so a check against gal/hr failed.
+        api, ids = self.api, ["sensor.water_units_per_hour"]
+        api.fixed_units.add(ids[0])
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        result = asyncio.run(engine.convert(api, ids, batch))["converted"][0]
+        self.assertEqual(result["steps"], dict.fromkeys(engine.STEPS, "ok"))
+        self.assertEqual(
+            api.states[ids[0]]["attributes"]["unit_of_measurement"], "gal/h"
+        )
+
+    def test_a_rename_after_the_dry_run_survives_the_convert(self) -> None:
+        # Finding A12: the settings step wrote the dry run's registry snapshot back.
+        api, ids = self.api, ["sensor.zero_num"]
+        batch = self.dry(*ids)
+        api.entries[ids[0]]["name"] = "Renamed After Plan"
+        api.unload(*ids)
+        result = asyncio.run(engine.convert(api, ids, batch))["converted"][0]
+        self.assertEqual(result["steps"], dict.fromkeys(engine.STEPS, "ok"))
+        self.assertEqual(api.entries[ids[0]]["name"], "Renamed After Plan")
+
+    def test_a_helper_that_shows_no_unit_yet_gets_no_display_unit(self) -> None:
+        # Finding A14: a state with no unit yet got an override that stayed after the
+        # unit came by itself. The check stops, and a later call compares again.
+        api, ids = self.api, ["sensor.water_units_per_minute"]
+        name = "Water Units Per Minute"
+        api.attributes[name] = {"device_class": "volume_flow_rate"}
+        api.own_options[name] = {"sensor": {"suggested_display_precision": 2}}
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        text = self.stop(engine.convert(api, ids, batch))
+        self.assertIn("Step check", text)
+        self.assertIn("unit_of_measurement is None", text)
+        self.assertEqual(
+            api.entries[ids[0]]["options"],
+            {"sensor": {"suggested_display_precision": 2}},
+        )
 
     def test_unit_that_does_not_follow_the_display_unit_stops_the_entity(self) -> None:
         api, ids = self.api, ["sensor.water_units_per_minute"]
@@ -850,18 +914,48 @@ class ConvertTest(EngineCase):
             {"device_class": "volume_flow_rate", "unit_of_measurement": "gal/min"},
         )
         self.assertEqual(api.entries["sensor.problem_codes"]["icon"], "mdi:car-wrench")
-        disabled, no_state = results[1]["warnings"]
         self.assertEqual(
-            disabled, "the YAML entity was disabled, and the helper is enabled"
-        )
-        self.assertEqual(
-            no_state,
-            "the dry run saw no state, so the unit and the classes are not compared",
+            results[1]["warnings"],
+            ["the dry run saw no state, so the unit and the classes are not compared"],
         )
 
 
 class CascadeTest(EngineCase):
     """The proof of a filter cascade, and its convert."""
+
+    def test_a_filter_sensor_with_a_unit_converts(self) -> None:
+        # A unit with no flow unit, and a form with no unit field, made the check
+        # raise KeyError. The copy from the main instance showed it (T0305 A117).
+        api = self.api
+        api.states["sensor.temp_node"] = {
+            "state": "21.5",
+            "attributes": {"unit_of_measurement": "°C"},
+        }
+        api.attributes["Temp - Node"] = {"unit_of_measurement": "°C"}
+        api.shown_states["Temp - Node"] = "21.5"
+        batch = self.dry("sensor.temp_node")
+        asyncio.run(engine.proof(api, ["sensor.temp_node"], batch))
+        api.unload("sensor.temp_node")
+        result = asyncio.run(
+            engine.convert(api, ["sensor.temp_node"], batch, timeout=2)
+        )["converted"][0]
+        self.assertEqual(result["steps"]["check"], "ok")
+
+    def test_a_proof_whose_rename_fails_keeps_its_helper_in_the_stages(self) -> None:
+        # Finding A16: the stage was saved only after the rename, so a failed rename
+        # left a helper that no stage named, and the next proof made a second one.
+        api = self.api
+        batch = self.dry("sensor.temp_node")
+        api.states["sensor.temp_node_proof"] = {"state": "1", "attributes": {}}
+        with self.assertRaises((engine.Stop, engine.ApiError)):
+            asyncio.run(engine.proof(api, ["sensor.temp_node"], batch))
+        self.assertEqual(len(api.made()), 3)
+        del api.states["sensor.temp_node_proof"]
+        rows = asyncio.run(engine.proof(api, ["sensor.temp_node"], batch))["proof"]
+        self.assertEqual(
+            rows, [{"entity_id": "sensor.temp_node", "proof": "sensor.temp_node_proof"}]
+        )
+        self.assertEqual(len(api.made()), 3)
 
     def test_proof_then_convert_of_two_sensors_that_share_two_stages(self) -> None:
         api = self.api

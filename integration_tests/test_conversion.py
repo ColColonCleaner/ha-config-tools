@@ -204,12 +204,15 @@ class ConversionTest(unittest.TestCase):
         self.clean()
         self.addCleanup(self.clean)
         started = datetime.now(UTC).isoformat()
+        # The constant sensor holds 21.5 °C, which an instance with US customary
+        # units shows in °F.
+        shown = self.instance.shown_temperature(21.5)
 
         # The YAML entities, with settings that a person made in the UI.
         put_package(PACKAGE, FILE)
         with Source(self.instance):
             self.instance.reload_yaml(*YAML_DOMAINS)
-            self.wait_for(CONSTANT, "21.5")
+            self.wait_for(CONSTANT, shown)
             self.wait_for(DELAYED, "on")
             self.wait_for_number(HISTORY)
             unit = SOURCE_ATTRIBUTES["unit_of_measurement"]
@@ -330,10 +333,13 @@ class ConversionTest(unittest.TestCase):
         )
 
         # The helpers' states.
-        constant = self.wait_for(CONSTANT, "21.5")
+        constant = self.wait_for(CONSTANT, shown)
         self.assertEqual(
             {key: constant["attributes"].get(key) for key in SOURCE_ATTRIBUTES},
-            SOURCE_ATTRIBUTES,
+            {
+                **SOURCE_ATTRIBUTES,
+                "unit_of_measurement": self.instance.temperature_unit(),
+            },
         )
         self.assertEqual(constant["attributes"]["friendly_name"], NEW_NAME)
         flow = self.wait_for(FLOW, "2")
@@ -371,12 +377,12 @@ class ConversionTest(unittest.TestCase):
         for _attempt in range(30):
             recorded = self.instance.history(CONSTANT, started)
             values = [row["state"] for row in recorded]
-            if "unavailable" in values and values[-1] == "21.5":
+            if "unavailable" in values and values[-1] == shown:
                 break
             time.sleep(1)
         self.assertIn("unavailable", values)
-        self.assertIn("21.5", values[: values.index("unavailable")])
-        self.assertEqual(values[-1], "21.5")
+        self.assertIn(shown, values[: values.index("unavailable")])
+        self.assertEqual(values[-1], shown)
 
         # A second call with the same batch code changes nothing, and a new plan
         # finds no YAML entity.

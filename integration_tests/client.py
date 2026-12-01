@@ -87,6 +87,24 @@ class Instance:
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode("utf-8", "replace")[:300]
 
+    def temperature_unit(self) -> str:
+        """Return the unit in which the instance shows a temperature, °C or °F.
+
+        An instance with US customary units shows each temperature in °F, by the
+        `unit_system` that `/api/config` gives (developer documents, api/rest.md).
+        """
+        status, config = self.request("GET", "/api/config")
+        if status != 200:
+            raise RuntimeError(f"The config read gave {status}: {config}")
+        unit: str = config["unit_system"]["temperature"]
+        return unit
+
+    def shown_temperature(self, celsius: float) -> str:
+        """Return the state text that the instance shows for a temperature in °C."""
+        if self.temperature_unit() == "°C":
+            return str(celsius)
+        return str(round(celsius * 9 / 5 + 32, 1))
+
     def wait_until_running(self, timeout: float = 240) -> str:
         """Wait until Home Assistant runs, and return its version.
 

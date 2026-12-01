@@ -330,5 +330,133 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(mapping.batch_code(entity_ids, items, "boot")), 8)
 
 
+BLOCK_CONFIG = """
+    template:
+      - variables:
+          threshold: 5
+        sensor:
+          - name: Over Threshold
+            unique_id: over_threshold
+            state: "{{ 7 > threshold }}"
+      - triggers:
+          - trigger: state
+            entity_id: binary_sensor.gate
+        binary_sensor:
+          - name: Gate Moved
+            unique_id: gate_moved
+            state: "{{ true }}"
+      - sensor:
+          - name: Washer Power
+            unique_id: washer
+            state: "{{ 1 }}"
+        binary_sensor:
+          - name: Washer Running
+            unique_id: washer
+            state: "{{ true }}"
+    sensor:
+      - platform: filter
+        name: Good Filter
+        unique_id: good_filter
+        entity_id: sensor.raw
+        filters:
+          - {filter: lowpass, time_constant: 10}
+      - platform: filter
+        name: Bad Filter
+        unique_id: bad_filter
+        entity_id: sensor.raw
+        filters:
+          - {filter: kalman}
+"""
+
+BLOCK_REGISTRY = [
+    entry("sensor.good_filter", "filter", "good_filter"),
+    entry("sensor.bad_filter", "filter", "bad_filter"),
+    entry("sensor.over_threshold", "template", "over_threshold"),
+    entry("binary_sensor.gate_moved", "template", "gate_moved"),
+    entry("sensor.washer_power", "template", "washer"),
+    entry("binary_sensor.washer_running", "template", "washer"),
+]
+
+
+class BlockAndDomainTest(unittest.TestCase):
+    """A template block's own keys, and one unique ID in two domains (findings A1, A2)."""
+
+    found: list[dict[str, Any]]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        root = Path(folder.name)
+        (root / "configuration.yaml").write_text(
+            textwrap.dedent(BLOCK_CONFIG).lstrip("\n"), encoding="utf-8", newline="\n"
+        )
+        cls.found = loader.entities(loader.load_config(root))
+
+    def one(self, entity_id: str, **named: Any) -> dict[str, Any]:
+        item: dict[str, Any] = plan.plan_batch(
+            [entity_id], self.found, BLOCK_REGISTRY, **named
+        )[0]
+        return item
+
+    def test_a_block_with_variables_is_refused_with_the_reason(self) -> None:
+        item = self.one("sensor.over_threshold")
+        self.assertEqual(item["status"], "refused")
+        self.assertIn("variables", item["reason"])
+
+    def test_the_item_keeps_the_block_keys_for_the_record(self) -> None:
+        item = self.one(
+            "binary_sensor.gate_moved",
+            states={"binary_sensor.gate_moved": "{{ true }}"},
+        )
+        self.assertEqual(item["status"], "ready", item["reason"])
+        self.assertEqual(
+            [dict(t) for t in item["block"]["triggers"]],
+            [{"trigger": "state", "entity_id": "binary_sensor.gate"}],
+        )
+
+    def test_one_unique_id_in_two_domains_gives_each_its_own_definition(self) -> None:
+        power = self.one("sensor.washer_power")
+        running = self.one("binary_sensor.washer_running")
+        self.assertEqual(power["definition"]["name"], "Washer Power")
+        self.assertEqual(running["definition"]["name"], "Washer Running")
+
+    def test_a_batch_with_a_text_that_is_no_entity_id_is_refused(self) -> None:
+        # Finding A17: an entity ID goes into a record's file path.
+        for text in ("../sensor.x", "sensor.x/y", "Sensor.X", "sensor"):
+            with self.subTest(text=text), self.assertRaises(mapping.Refusal) as caught:
+                plan.plan_batch([text], self.found, BLOCK_REGISTRY)
+            self.assertIn("no entity ID", str(caught.exception))
+
+    def test_one_refused_filter_sensor_refuses_only_itself(self) -> None:
+        # Finding A5: the first faulty sensor's reason refused every filter sensor.
+        good = self.one("sensor.good_filter")
+        bad = self.one("sensor.bad_filter")
+        self.assertEqual(good["status"], "ready", good["reason"])
+        self.assertEqual(bad["status"], "refused")
+        self.assertIn("kalman", bad["reason"])
+
+    def test_a_disabled_entity_is_refused_with_the_reason(self) -> None:
+        # Core adds no entity for a disabled registry entry, so a helper that takes
+        # the entry would never show the entity (finding A3).
+        registry = [
+            dict(e, disabled_by="user")
+            if e["entity_id"] == "sensor.washer_power"
+            else e
+            for e in BLOCK_REGISTRY
+        ]
+        item = plan.plan_batch(["sensor.washer_power"], self.found, registry)[0]
+        self.assertEqual(item["status"], "refused")
+        self.assertIn("disabled", item["reason"])
+
+    def test_listing_gives_each_domain_its_own_entity_id(self) -> None:
+        rows = {
+            row["name"]: row["entity_id"]
+            for row in plan.listing(self.found, BLOCK_REGISTRY)
+        }
+        self.assertEqual(rows["Washer Power"], "sensor.washer_power")
+        self.assertEqual(rows["Washer Running"], "binary_sensor.washer_running")
+
+
 if __name__ == "__main__":
     unittest.main()

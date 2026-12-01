@@ -127,6 +127,60 @@ class LoaderCase(unittest.TestCase):
         return str(caught.exception)
 
 
+class UniqueIdTextTest(LoaderCase):
+    """A unique ID that YAML reads as a number is text, as core's cv.string makes it."""
+
+    def test_a_number_unique_id_becomes_text(self) -> None:
+        # Finding A11: a number never matched the registry's text.
+        config = """
+            template:
+              - unique_id: 7
+                sensor:
+                  - name: Seven
+                    unique_id: 20240101
+                    state: "{{ 1 }}"
+              - sensor:
+                  - name: Plain
+                    unique_id: 42
+                    state: "{{ 1 }}"
+            sensor:
+              - platform: filter
+                name: Filtered
+                unique_id: 99
+                entity_id: sensor.x
+                filters:
+                  - filter: lowpass
+            """
+        root = self.make({"configuration.yaml": config})
+        ids = {
+            found["definition"]["name"]: found["unique_id"]
+            for found in loader.entities(loader.load_config(root))
+        }
+        self.assertEqual(
+            (ids["Seven"], ids["Plain"], ids["Filtered"]), ("7-20240101", "42", "99")
+        )
+
+
+class TemplatePlatformTest(LoaderCase):
+    """A template block key that names no template platform gives no entity."""
+
+    def test_use_blueprint_gives_no_row(self) -> None:
+        # Finding A15: each key outside the block keys counted as a platform.
+        config = """
+            template:
+              - use_blueprint:
+                  path: some/blueprint.yaml
+                  input: {}
+                sensor:
+                  - name: From Blueprint
+                    unique_id: from_blueprint
+                    state: "{{ 1 }}"
+            """
+        root = self.make({"configuration.yaml": config})
+        found = loader.entities(loader.load_config(root))
+        self.assertEqual([f["platform"] for f in found], ["sensor"])
+
+
 class IncludeTest(LoaderCase):
     """The configuration's YAML tags."""
 

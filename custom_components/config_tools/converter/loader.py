@@ -33,6 +33,32 @@ INCLUDES: tuple[str, ...] = (
     "!include_dir_merge_list",
 )
 # The keys of a `template:` block that are no entity platform.
+# The platforms that a template block can hold (template/const.py, PLATFORMS, in core
+# 2026.12.0b3). Another key, such as use_blueprint, holds no entity list.
+TEMPLATE_PLATFORMS: frozenset[str] = frozenset(
+    {
+        "alarm_control_panel",
+        "binary_sensor",
+        "button",
+        "climate",
+        "cover",
+        "device_tracker",
+        "event",
+        "fan",
+        "image",
+        "light",
+        "lock",
+        "media_player",
+        "number",
+        "select",
+        "sensor",
+        "switch",
+        "update",
+        "vacuum",
+        "water_heater",
+        "weather",
+    }
+)
 BLOCK_KEYS: tuple[str, ...] = (
     "unique_id",
     "trigger",
@@ -221,12 +247,17 @@ def entities(config: Mapping[str, Any]) -> list[dict[str, Any]]:
                                 if kind == "template"
                                 else kind,
                                 "platform": domain,
-                                "unique_id": definition.get("unique_id"),
+                                "unique_id": _text(definition.get("unique_id")),
                                 "definition": definition,
                                 **_place(definition),
                             }
                         )
     return found
+
+
+def _text(value: Any) -> str | None:
+    """Return a unique ID as core stores it: text, as cv.string makes each scalar."""
+    return None if value is None else str(value)
 
 
 def _template_entities(block: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -235,12 +266,12 @@ def _template_entities(block: Mapping[str, Any]) -> list[dict[str, Any]]:
     meta = {key: block[key] for key in BLOCK_KEYS if key in block}
     triggered = "trigger" in block or "triggers" in block
     for platform, group in block.items():
-        if platform in BLOCK_KEYS:
+        if platform not in TEMPLATE_PLATFORMS:
             continue
         for definition in _items(group):
             if not isinstance(definition, dict):
                 continue
-            unique_id = definition.get("unique_id")
+            unique_id = _text(definition.get("unique_id"))
             if unique_id is not None and block.get("unique_id") is not None:
                 unique_id = f"{block['unique_id']}-{unique_id}"
             found.append(

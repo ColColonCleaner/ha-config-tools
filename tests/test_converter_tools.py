@@ -126,7 +126,7 @@ class ListTest(ToolsCase):
                 "has_trigger": False,
             },
         )
-        self.assertEqual(result.data["counts"], {"filter": 2, "template": 3})
+        self.assertEqual(result.data["counts"], {"filter": 2, "template": 4})
         self.assertEqual(result.data["with_a_trigger"], 0)
         self.assertNotIn("{{ 0.0 }}", repr(result.data))
 
@@ -331,6 +331,53 @@ class ConvertTest(ToolsCase):
         self.assertEqual(third.data, {"batch": "0a1b2c3d", "converted": []})
         self.assertEqual(self.hass.data[const.DOMAIN]["converter_runs"], {})
         self.assertEqual(self.hass.task_names, ["config_tools convert 0a1b2c3d"])
+
+    def test_wrong_value_types_get_an_error_result(self) -> None:
+        # Finding A13: a value that was no list of text raised TypeError in the code.
+        cases = (
+            {"entity_ids": [ZERO], "accept_losses": {ZERO: True}},
+            {"entity_ids": [ZERO], "accept_losses": {ZERO: [5]}},
+            {"entity_ids": [ZERO], "state_templates": {ZERO: 5}},
+        )
+        for arguments in cases:
+            with self.subTest(arguments=arguments):
+                result = asyncio.run(
+                    self.call(converter_tools.PlanConversionTool, **arguments)
+                )
+                self.assertTrue(result.error)
+
+    def test_two_calls_that_wait_on_one_run_both_get_its_result(self) -> None:
+        # Finding A9: the second call raised KeyError when it removed the run.
+        async def scenario() -> list[Any]:
+            gate = asyncio.Event()
+
+            async def slow_convert(
+                api: Any, entity_ids: Any, batch: Any, timeout: Any
+            ) -> dict[str, Any]:
+                await gate.wait()
+                return {"batch": batch, "converted": []}
+
+            arguments = {"entity_ids": [ZERO], "batch": "0a1b2c3d"}
+            with (
+                mock.patch.object(engine, "convert", slow_convert),
+                mock.patch.object(converter_tools, "WAIT", 5),
+            ):
+                calls = [
+                    asyncio.ensure_future(
+                        self.call(converter_tools.ConvertEntitiesTool, **arguments)
+                    )
+                    for _ in range(2)
+                ]
+                await asyncio.sleep(0.05)
+                gate.set()
+                return list(await asyncio.gather(*calls))
+
+        results = asyncio.run(scenario())
+        self.assertEqual(
+            [result.data for result in results],
+            [{"batch": "0a1b2c3d", "converted": []}] * 2,
+        )
+        self.assertEqual(self.hass.data[const.DOMAIN]["converter_runs"], {})
 
     def test_run_goes_on_when_the_call_that_started_it_is_cancelled(self) -> None:
         async def scenario() -> tuple[bool, Any]:

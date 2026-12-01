@@ -78,9 +78,11 @@ _ACTION_KEYS: tuple[str, ...] = (
 # The converter keeps the entity ID itself, so these keys of a definition are no form
 # values.
 _NOT_A_FIELD: tuple[str, ...] = ("name", "unique_id", "default_entity_id")
+# The decimals of a filter helper whose YAML filter rounds nothing.
+NO_ROUNDING = 10
 # The template form refuses the device class `water` with a flow unit. The device class
 # `volume_flow_rate` takes `gal/min` and `gal/h`.
-_FLOW_UNITS: dict[str, str] = {
+FLOW_UNITS: dict[str, str] = {
     "gal/min": "gal/min",
     "gal/hr": "gal/h",
     "gal/h": "gal/h",
@@ -273,13 +275,13 @@ def template_entity(
     if (
         platform == "sensor"
         and values.get("device_class") == "water"
-        and unit in _FLOW_UNITS
+        and unit in FLOW_UNITS
     ):
         values["device_class"] = "volume_flow_rate"
-        values["unit_of_measurement"] = _FLOW_UNITS[unit]
+        values["unit_of_measurement"] = FLOW_UNITS[unit]
         notes.append(
             f"device class water with {unit} became volume_flow_rate with "
-            f"{_FLOW_UNITS[unit]}, because the form refuses a flow unit for water"
+            f"{FLOW_UNITS[unit]}, because the form refuses a flow unit for water"
         )
     if extra:
         values["additional_options"] = extra
@@ -324,6 +326,7 @@ def history_stats(
             "end",
             "duration",
             "min_state_duration",
+            "state_class",
         ),
         "history_stats",
     )
@@ -343,10 +346,14 @@ def history_stats(
         options["duration"] = duration(definition["duration"], days=True)
     if len(options) != 2:
         raise Refusal("the form needs exactly two of start, end and duration")
-    options["state_class"] = "measurement"
+    # YAML defaults to measurement and takes null (history_stats/sensor.py), and the
+    # form's state_class field is optional (history_stats/config_flow.py).
+    state_class = definition.get("state_class", "measurement")
+    if state_class is not None:
+        options["state_class"] = state_class
     if "min_state_duration" in definition:
         # The options step holds it in its section additional_settings
-        # (components/history_stats/config_flow.py lines 150 to 153 of 2026.11.3).
+        # (components/history_stats/config_flow.py lines 150 to 153 in 2026.12.0b3).
         options["additional_settings"] = {
             "min_state_duration": duration(definition["min_state_duration"], days=True)
         }
@@ -414,7 +421,15 @@ def filter_step(spec: Any) -> tuple[str, dict[str, Any]]:
         raise Refusal(f"{spec!r} is no filter")
     params = {key: value for key, value in spec.items() if key != "filter"}
     name: str = spec["filter"]
-    precision = params.pop("precision", 2)
+    precision = params.pop("precision", None)
+    if precision is None:
+        # In YAML, lowpass and time_simple_moving_average round to 2 decimals by
+        # default, and the other filters round nothing (filter/sensor.py). The form
+        # always rounds, and its field has no maximum, so NO_ROUNDING decimals keep
+        # each real value as it was.
+        precision = (
+            2 if name in ("lowpass", "time_simple_moving_average") else NO_ROUNDING
+        )
 
     def events(default: int = 1) -> int:
         size = params.pop("window_size", default)
@@ -435,8 +450,14 @@ def filter_step(spec: Any) -> tuple[str, dict[str, Any]]:
             for key in ("lower_bound", "upper_bound")
             if key in params
         }
-        if any(bound < 0 for bound in values.values()):
-            raise Refusal("the range form takes no bound below 0")
+        # Core's YAML schema coerces a bound with Coerce(float) (filter/sensor.py).
+        for key, bound in values.items():
+            if isinstance(bound, (int, float)) and not isinstance(bound, bool):
+                continue
+            try:
+                values[key] = float(bound)
+            except (TypeError, ValueError):
+                raise Refusal(f"the {key} {bound!r} of range is no number") from None
     elif name == "throttle":
         values = {"window_size": events()}
     elif name in ("time_simple_moving_average", "time_throttle"):
@@ -457,7 +478,9 @@ def filter_step(spec: Any) -> tuple[str, dict[str, Any]]:
     return name, values
 
 
-def cascade(sensors: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def cascade(
+    sensors: Sequence[Mapping[str, Any]], failed: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
     """Return the filter helpers for the YAML filter sensors, in the order to make them.
 
     Each sensor is a dict with `name`, `entity_id` (its source), `filters` and `old_id`
@@ -469,20 +492,29 @@ def cascade(sensors: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
     Each stage is a dict: `key`, `name`, `filter`, `values`, `old_id` (the last stage
     only), and either `source` (an entity ID) or `parent` (the previous stage's key).
+
+    With `failed`, a sensor that the mapping refuses gets its reason there, by its
+    `old_id`, and the other sensors go on. With no `failed`, the first refusal stops.
     """
     stages: dict[str, dict[str, Any]] = {}
     for sensor in sensors:
-        no_marker(sensor)
-        _only(sensor, ("name", "entity_id", "filters", "old_id"), "filter")
-        name, source, old_id = (
-            _name(sensor, None),
-            _entity(sensor),
-            sensor.get("old_id"),
-        )
-        filters = sensor.get("filters")
-        if not isinstance(filters, list) or not filters:
-            raise Refusal("the filter sensor has no filter")
-        steps = [filter_step(spec) for spec in filters]
+        try:
+            no_marker(sensor)
+            _only(sensor, ("name", "entity_id", "filters", "old_id"), "filter")
+            name, source, old_id = (
+                _name(sensor, None),
+                _entity(sensor),
+                sensor.get("old_id"),
+            )
+            filters = sensor.get("filters")
+            if not isinstance(filters, list) or not filters:
+                raise Refusal("the filter sensor has no filter")
+            steps = [filter_step(spec) for spec in filters]
+        except Refusal as error:
+            if failed is None:
+                raise
+            failed[str(sensor.get("old_id"))] = str(error)
+            continue
         parent: str | None = None
         for index, (filter_name, values) in enumerate(steps):
             last = index == len(steps) - 1

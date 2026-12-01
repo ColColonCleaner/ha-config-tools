@@ -225,7 +225,7 @@ class Api:
         self, entity_id: str, platform: str, entry_id: str, unique_id: str
     ) -> None:
         # Core looks for an equal unique ID only in the entry's old platform
-        # (helpers/entity_registry.py lines 2147 to 2155 of 2026.11.3), so the new
+        # (helpers/entity_registry.py lines 2163 to 2171 in 2026.12.0b3), so the new
         # platform is checked here.
         domain = entity_id.split(".", 1)[0]
         holder = self._registry.async_get_entity_id(domain, platform, unique_id)

@@ -484,6 +484,16 @@ class HistoryStatsTest(MappingCase):
             ],
         )
 
+    def test_a_yaml_state_class_goes_into_the_form(self) -> None:
+        # Finding A10: the form takes state_class (history_stats/config_flow.py), and
+        # YAML takes measurement, total_increasing or null (history_stats/sensor.py).
+        total = dict(self.BAY, state_class="total_increasing")
+        self.assertEqual(
+            mapping.history_stats(total)["steps"][2]["state_class"], "total_increasing"
+        )
+        empty = dict(self.BAY, state_class=None)
+        self.assertNotIn("state_class", mapping.history_stats(empty)["steps"][2])
+
     def test_seven_days_and_24_hours_use_the_day_field(self) -> None:
         week = dict(self.BAY, type="time", duration={"days": 7})
         self.assertEqual(
@@ -594,12 +604,44 @@ class StatisticsTest(MappingCase):
 class FilterStepTest(MappingCase):
     """One filter of a filter sensor."""
 
-    def test_outlier_takes_its_window_its_radius_and_the_default_precision(
+    def test_outlier_takes_its_window_its_radius_and_no_rounding(
         self,
     ) -> None:
+        # Core's OutlierFilter rounds nothing when the YAML gives no precision, and
+        # the form always rounds, so the helper takes 10 decimals (finding A4).
         self.assertEqual(
             mapping.filter_step({"filter": "outlier", "window_size": 4, "radius": 2.0}),
-            ("outlier", {"window_size": 4, "radius": 2.0, "precision": 2}),
+            ("outlier", {"window_size": 4, "radius": 2.0, "precision": 10}),
+        )
+
+    def test_throttle_with_no_precision_takes_no_rounding(self) -> None:
+        self.assertEqual(
+            mapping.filter_step({"filter": "throttle", "window_size": 3}),
+            ("throttle", {"window_size": 3, "precision": 10}),
+        )
+
+    def test_a_given_precision_stays(self) -> None:
+        self.assertEqual(
+            mapping.filter_step({"filter": "range", "upper_bound": 9, "precision": 1}),
+            ("range", {"upper_bound": 9, "precision": 1}),
+        )
+
+    def test_range_coerces_a_text_bound_as_yaml_does(self) -> None:
+        self.assertEqual(
+            mapping.filter_step({"filter": "range", "upper_bound": "5"}),
+            ("range", {"upper_bound": 5.0, "precision": 10}),
+        )
+
+    def test_range_refuses_a_bound_that_is_no_number(self) -> None:
+        with self.assertRaises(mapping.Refusal) as caught:
+            mapping.filter_step({"filter": "range", "upper_bound": "high"})
+        self.assertIn("no number", str(caught.exception))
+
+    def test_range_takes_a_bound_below_0(self) -> None:
+        # The range form's bounds have no minimum in core 2026.12.0b3 (finding A6).
+        self.assertEqual(
+            mapping.filter_step({"filter": "range", "lower_bound": -20}),
+            ("range", {"lower_bound": -20, "precision": 10}),
         )
 
     def test_lowpass_takes_the_default_window_of_1(self) -> None:
@@ -632,7 +674,7 @@ class FilterStepTest(MappingCase):
             mapping.filter_step(spec),
             (
                 "range",
-                {"lower_bound": 400000, "upper_bound": 500000, "precision": 2},
+                {"lower_bound": 400000, "upper_bound": 500000, "precision": 10},
             ),
         )
 
@@ -640,7 +682,6 @@ class FilterStepTest(MappingCase):
         cases: tuple[tuple[str, dict[str, Any]], ...] = (
             ("no form", {"filter": "kalman"}),
             ("radius", {"filter": "lowpass", "time_constant": 10, "radius": 2.0}),
-            ("below 0", {"filter": "range", "lower_bound": -5}),
             (
                 "last",
                 {

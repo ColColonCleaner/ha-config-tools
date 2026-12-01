@@ -115,15 +115,32 @@ class Schema:
             return _check(self.schema, data, path)
         if not isinstance(data, dict):
             raise Invalid(f"expected a mapping{_where(path)}")
-        markers = {marker.key: (marker, value) for marker, value in self.schema.items()}
+        # A schema key is a marker such as Optional, or a type such as `str`, which
+        # takes each data key of that type (`_match_validator` in
+        # `src/probatio/_engine.py`).
+        markers: dict[Any, tuple[Any, Any]] = {}
+        typed: list[tuple[type, Any]] = []
+        for marker, value in self.schema.items():
+            if isinstance(marker, type):
+                typed.append((marker, value))
+            else:
+                markers[marker.key] = (marker, value)
         errors: list[str] = []
         result: dict[str, Any] = {}
         for key, value in data.items():
-            if key not in markers:
-                errors.append(f"key not allowed{_where([*path, key])}")
-                continue
+            if key in markers:
+                validator = markers[key][1]
+            else:
+                validator = next((v for t, v in typed if isinstance(key, t)), None)
+                if validator is None:
+                    errors.append(
+                        f"expected {typed[0][0].__name__}{_where([*path, key])}"
+                        if typed
+                        else f"key not allowed{_where([*path, key])}"
+                    )
+                    continue
             try:
-                result[key] = _check(markers[key][1], value, [*path, key])
+                result[key] = _check(validator, value, [*path, key])
             except Invalid as error:
                 errors.append(str(error))
         for key, (marker, _value) in markers.items():

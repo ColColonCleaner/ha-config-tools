@@ -338,7 +338,7 @@ class FixtureTest(ConverterCase):
         )
         state = self.instance.state(CONSTANT)
         assert state is not None
-        self.assertEqual(state["state"], "21.5")
+        self.assertEqual(state["state"], self.instance.shown_temperature(21.5))
 
 
 if __name__ == "__main__":

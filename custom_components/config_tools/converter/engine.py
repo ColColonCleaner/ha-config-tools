@@ -42,8 +42,8 @@ SETTINGS: tuple[str, ...] = (
     "options",
 )
 # The option keys that a loaded entity writes into its own registry entry after each
-# update of that entry. A sensor writes its suggested precision so (core 2026.11.3,
-# components/sensor/entity.py, lines 815 to 835 and 863 to 868).
+# update of that entry. A sensor writes its suggested precision so (core 2026.12.0b3,
+# components/sensor/entity.py, lines 813 to 833 and 863 to 868).
 ENTITY_OPTION_KEYS: dict[str, tuple[str, ...]] = {
     "sensor": ("suggested_display_precision",)
 }
@@ -450,6 +450,15 @@ class _Run:
             await self.fail(
                 "precheck", "the entity's registry entry changed after the dry run"
             )
+        if entry is not None and before is not None:
+            # The record and the settings step take the settings as they are now, so
+            # a change after the dry run, such as a new name, stays. The keys that
+            # name the entry stay from the dry run, for the move step's check.
+            live = storage.plain(entry)
+            self.item["registry"] = {
+                **before,
+                **{key: live[key] for key in SETTINGS if key in live},
+            }
         state = api.state(self.entity_id)
         if state is not None and not (
             state["state"] == "unavailable"
@@ -489,7 +498,14 @@ class _Run:
                 "batch": self.batch,
                 "yaml": {
                     key: item.get(key)
-                    for key in ("kind", "file", "line", "unique_id", "definition")
+                    for key in (
+                        "kind",
+                        "file",
+                        "line",
+                        "unique_id",
+                        "definition",
+                        "block",
+                    )
                 },
                 "registry": item.get("registry"),
                 "state": item.get("state"),
@@ -643,10 +659,6 @@ class _Run:
         icon = self.record["proposals"][-1].get("registry", {}).get("icon")
         if icon and not wanted.get("icon"):
             wanted["icon"] = icon
-        if old.get("disabled_by"):
-            self.warnings.append(
-                "the YAML entity was disabled, and the helper is enabled"
-            )
         if not wanted:
             return
         self.api.apply_settings(self.entity_id, wanted)
@@ -694,6 +706,14 @@ class _Run:
             return
         form = proposal["steps"][1] if proposal["handler"] == "template" else {}
         old_unit = old["attributes"].get(UNIT)
+        if (
+            old_unit is not None
+            and form.get(UNIT) is not None
+            and form[UNIT] == mapping.FLOW_UNITS.get(old_unit)
+        ):
+            # The plan gave the form core's flow unit, such as gal/h for gal/hr, and
+            # core takes no display unit gal/hr. So the form's unit is the one to keep.
+            old_unit = form[UNIT]
         if old_unit is not None:
             state = await self.keep_unit(old_unit, state)
         differ = []
@@ -732,7 +752,14 @@ class _Run:
         """
         api = self.api
         shown = storage.plain(state["attributes"].get(UNIT))
-        if shown == old_unit or not self.entity_id.startswith("sensor."):
+        # A helper that shows no unit yet can get its unit a moment later, and an
+        # option set now would stay after that. The check then stops on the unit,
+        # and a later call compares again.
+        if (
+            shown is None
+            or shown == old_unit
+            or not self.entity_id.startswith("sensor.")
+        ):
             return state
         options = api.read_settings(self.entity_id).get("options") or {}
         before: dict[str, Any] = dict(options.get("sensor") or {})
@@ -830,13 +857,16 @@ async def proof(
                     if source is None and previous is not None:
                         source = previous["entity_id"]
                     made = await api.flow_create("filter", _steps(shown, source))
-                    target = item["entity_id"] + "_proof"
-                    if last and made["entity_id"] != target:
-                        api.rename_entity(made["entity_id"], target)
-                        made["entity_id"] = target
+                    # The stage holds the helper before the rename, so a failed
+                    # rename leaves no helper that no stage names.
                     await api.io(storage.save_stage, api.config_dir, key, made)
                 else:
                     made = dict(made, entity_id=api.entry_entity(made["entry_id"]))
+                target = item["entity_id"] + "_proof"
+                if last and made["entity_id"] != target:
+                    api.rename_entity(made["entity_id"], target)
+                    made = dict(made, entity_id=target)
+                    await api.io(storage.save_stage, api.config_dir, key, made)
                 previous = made
             assert previous is not None
             rows.append(
