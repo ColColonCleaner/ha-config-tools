@@ -46,61 +46,13 @@ class ToolFrameTest(unittest.TestCase):
             self.assertTrue(tool.title, tool.name)
             self.assertTrue(tool.description, tool.name)
 
-    def test_get_automation_only_reads(self) -> None:
-        notes = tools.GetAutomationTool.annotations
-        self.assertEqual(
-            (notes.read_only, notes.destructive, notes.idempotent, notes.open_world),
-            (True, False, True, False),
-        )
-
-    def test_get_automation_needs_the_one_argument_automation(self) -> None:
-        keys = list(tools.GetAutomationTool.parameters.schema)
-        self.assertEqual([key.key for key in keys], ["automation"])
-        self.assertEqual(type(keys[0]).__name__, "Required")
-        self.assertTrue(keys[0].description)
-        self.assertIs(tools.GetAutomationTool.parameters.schema[keys[0]], str)
-
-
-class GetAutomationTest(unittest.TestCase):
-    """A call of the tool get_automation."""
-
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        folder = Path(self._tmp.name)
-        (folder / "automations.yaml").write_text(FILE, encoding="utf-8", newline="\n")
-        self.hass = Hass(folder)
-        self.hass.entity_registry.entries = [
-            RegistryEntry("automation.evening_lights", "evening", "automation")
-        ]
-
-    def call(self, automation: str):
-        tool = tools.GetAutomationTool()
-        tool_input = ToolInput(tool.name, {"automation": automation})
-        return asyncio.run(tool.async_call(self.hass, tool_input, object()))
-
-    def test_result_holds_the_item_its_text_and_its_content_code(self) -> None:
-        # The code of a get fits no write tool, so it has another name (L1).
-        result = self.call("automation.evening_lights")
-        self.assertFalse(result.error)
-        self.assertEqual(result.data["id"], "evening")
-        self.assertEqual(result.data["entity_id"], "automation.evening_lights")
-        self.assertEqual(result.data["config"]["alias"], "Evening lights")
-        self.assertIn("alias: Evening lights", result.data["yaml"])
-        self.assertEqual(
-            result.data["content_code"], items.change_code(result.data["config"])
-        )
-        self.assertNotIn("change_code", result.data)
-
-    def test_result_is_json(self) -> None:
-        result = self.call("evening")
-        self.assertEqual(json.loads(json.dumps(result.data)), result.data)
-
-    def test_unknown_automation_is_an_error_that_names_what_was_asked(self) -> None:
-        result = self.call("automation.no_such_entity")
-        self.assertTrue(result.error)
-        self.assertIn("automation.no_such_entity", result.data["error"])
-        self.assertEqual(list(result.data), ["error"])
+    def test_no_tool_repeats_a_get_tool_of_home_assistant(self) -> None:
+        # Home Assistant reads an automation, a script and a scene with its own tools
+        # automation__get_config, script__get_config and scene__get_config from 2026.12
+        # on, so the integration has no tool of that kind.
+        names = {tool.name for tool in tools.all_tools()}
+        for kind in ("automation", "script", "scene"):
+            self.assertNotIn(f"config_tools__get_{kind}", names)
 
 
 class WriteToolFrameTest(unittest.TestCase):
@@ -297,7 +249,7 @@ class WriteToolCallTest(unittest.TestCase):
 
 
 class KindToolsTest(unittest.TestCase):
-    """The nine tools: three for each kind of item."""
+    """The six tools: two for each kind of item."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -320,13 +272,13 @@ class KindToolsTest(unittest.TestCase):
         tool_input = ToolInput(tool.name, arguments)
         return asyncio.run(tool().async_call(self.hass, tool_input, self.llm_context))
 
-    def test_each_kind_has_a_get_a_save_and_a_delete_tool(self) -> None:
+    def test_each_kind_has_a_save_and_a_delete_tool(self) -> None:
         self.assertEqual(
             [tool.name for tool in tools.all_tools()],
             [
                 f"config_tools__{verb}_{kind}"
                 for kind in ("automation", "script", "scene")
-                for verb in ("get", "save", "delete")
+                for verb in ("save", "delete")
             ],
         )
 
@@ -337,11 +289,10 @@ class KindToolsTest(unittest.TestCase):
             self.assertIn(kind, keys, tool.name)
             self.assertEqual(tool.kind.domain, kind, tool.name)
 
-    def test_a_get_tool_reads_and_a_save_or_delete_tool_writes(self) -> None:
+    def test_each_save_or_delete_tool_writes(self) -> None:
         for tool in tools.all_tools():
-            reads = tool.name.startswith("config_tools__get_")
-            self.assertIs(tool.annotations.read_only, reads, tool.name)
-            self.assertIs(tool.annotations.destructive, not reads, tool.name)
+            self.assertIs(tool.annotations.read_only, False, tool.name)
+            self.assertIs(tool.annotations.destructive, True, tool.name)
 
     def test_save_of_a_script_needs_the_script_and_the_others_do_not(self) -> None:
         def kind_of_key(tool, name: str) -> str:
@@ -355,9 +306,9 @@ class KindToolsTest(unittest.TestCase):
             kind_of_key(tools.SaveAutomationTool, "automation"), "Optional"
         )
 
-    def test_script_goes_through_get_dry_run_save_and_delete(self) -> None:
-        got = self.call(tools.GetScriptTool, script="morning")
-        self.assertEqual(got.data["id"], "morning")
+    def test_script_goes_through_dry_run_save_and_delete(self) -> None:
+        scripts = self.folder / "scripts.yaml"
+        self.assertIn("morning:", scripts.read_text(encoding="utf-8"))
         config = {"alias": "Morning routine", "sequence": [], "mode": "single"}
         dry = self.call(tools.SaveScriptTool, script="morning", config=config)
         self.assertIs(dry.data["dry_run"], True)
@@ -378,16 +329,16 @@ class KindToolsTest(unittest.TestCase):
             change_code=dry.data["change_code"],
         )
         self.assertIs(gone.data["done"], True)
-        self.assertTrue(self.call(tools.GetScriptTool, script="morning").error)
+        self.assertNotIn("morning:", scripts.read_text(encoding="utf-8"))
 
     def test_new_script_with_no_object_id_is_an_error_result(self) -> None:
         result = self.call(tools.SaveScriptTool, config={"sequence": []})
         self.assertTrue(result.error)
         self.assertIn("required key not provided at 'script'", result.data["error"])
 
-    def test_scene_goes_through_get_dry_run_save_and_delete(self) -> None:
-        got = self.call(tools.GetSceneTool, scene="movie")
-        self.assertEqual(got.data["config"]["name"], "Movie night")
+    def test_scene_goes_through_dry_run_save_and_delete(self) -> None:
+        scenes = self.folder / "scenes.yaml"
+        self.assertIn("name: Movie night", scenes.read_text(encoding="utf-8"))
         config = {"name": "Cinema", "entities": {"light.sofa": "off"}}
         dry = self.call(tools.SaveSceneTool, config=config)
         self.assertIs(dry.data["exists"], False)
@@ -406,13 +357,14 @@ class KindToolsTest(unittest.TestCase):
             tools.DeleteSceneTool, scene=key, change_code=dry.data["change_code"]
         )
         self.assertIs(gone.data["done"], True)
-        self.assertTrue(self.call(tools.GetSceneTool, scene=key).error)
-        self.assertFalse(self.call(tools.GetSceneTool, scene="movie").error)
+        text = scenes.read_text(encoding="utf-8")
+        self.assertNotIn(f"id: {key}", text)
+        self.assertIn("name: Movie night", text)
 
     def test_unknown_item_names_its_kind_in_the_error(self) -> None:
         for tool, kind in (
-            (tools.GetScriptTool, "script"),
-            (tools.GetSceneTool, "scene"),
+            (tools.DeleteScriptTool, "script"),
+            (tools.DeleteSceneTool, "scene"),
         ):
             result = self.call(tool, **{kind: "no_such_item"})
             self.assertTrue(result.error)
@@ -440,8 +392,8 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(
             [tool.name for tool in got.tools], [tool.name for tool in expected]
         )
-        self.assertEqual(len(got.tools), 23)
-        self.assertEqual(len({tool.name for tool in got.tools}), 23)
+        self.assertEqual(len(got.tools), 20)
+        self.assertEqual(len({tool.name for tool in got.tools}), 20)
         self.assertIn("config_tools__", got.prompt)
         self.assertIn("dashboards", got.prompt)
 

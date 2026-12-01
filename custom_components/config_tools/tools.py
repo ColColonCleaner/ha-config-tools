@@ -1,8 +1,10 @@
 """The tools that this integration adds to the tool set "Home Assistant".
 
-Each kind of item has three tools: one that reads an item, one that saves an item, and
-one that deletes an item. The kinds are an automation, a script and a scene. The three
-base classes hold what a tool does, and each tool below holds its kind and its texts.
+Each kind of item has two tools: one that saves an item, and one that deletes an item.
+The kinds are an automation, a script and a scene. Home Assistant's own tools
+automation__get_config, script__get_config and scene__get_config read an item from
+2026.12 on. The two base classes hold what a tool does, and each tool below holds its
+kind and its texts.
 """
 
 from __future__ import annotations
@@ -25,13 +27,12 @@ from .definitions import (
     Kind,
     WriteRefused,
     async_delete,
-    async_get,
     async_plan_delete,
     async_plan_save,
     async_save,
     text_of,
 )
-from .items import as_json, change_code
+from .items import as_json
 from .records import RecordError
 
 # A tool that only reads what Home Assistant holds.
@@ -116,12 +117,6 @@ def _done(applied: Applied) -> ToolResult:
     return ToolResult(data=data, error=True)
 
 
-def _get_schema(kind: Kind) -> Any:
-    return probatio.Schema(
-        {probatio.Required(kind.domain, description=NAMES[kind.domain]): str}
-    )
-
-
 def _save_schema(kind: Kind, config_text: str, name_text: str, required: bool) -> Any:
     name = probatio.Required if required else probatio.Optional
     return probatio.Schema(
@@ -169,40 +164,6 @@ class CheckedTool(llm.Tool):
     ) -> ToolResult:
         """Do what the tool does, with the arguments after the schema."""
         raise NotImplementedError
-
-
-class GetTool(CheckedTool):
-    """Return one item of a UI file."""
-
-    kind: ClassVar[Kind]
-    integration = DOMAIN
-    annotations = READS
-
-    async def async_run(
-        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
-    ) -> ToolResult:
-        """Read the item, and return it or the reason for no result."""
-        kind = self.kind
-        asked: str = arguments[kind.domain]
-        found = await async_get(hass, kind, asked)
-        if found is None:
-            return _refused(
-                WriteRefused(
-                    f"The {kind.domain} file of the UI holds no {kind.domain} "
-                    f"{asked!r}. An item of another YAML file is not in that file."
-                )
-            )
-        return ToolResult(
-            data={
-                "id": found.key,
-                "entity_id": found.entity_id,
-                "config": as_json(found.config),
-                "yaml": found.yaml,
-                # A short code of the item's content, which changes with the item.
-                # No write tool takes it: each write takes the code of its dry run.
-                "content_code": change_code(found.config),
-            }
-        )
 
 
 class SaveTool(CheckedTool):
@@ -278,22 +239,6 @@ class DeleteTool(CheckedTool):
         return _done(applied)
 
 
-class GetAutomationTool(GetTool):
-    """Return one automation of the automation editor."""
-
-    kind = AUTOMATION
-    name = f"{TOOL_PREFIX}get_automation"
-    title = "Get an automation's configuration"
-    description = (
-        "Returns the configuration of one automation that the automation editor of the "
-        "UI can edit: its ID, its entity ID, its configuration, the same as YAML text, "
-        "and a content code that changes when the automation changes. No write tool "
-        "takes that code. An automation of another YAML file, such as a package, is "
-        "not found."
-    )
-    parameters = _get_schema(AUTOMATION)
-
-
 class SaveAutomationTool(SaveTool):
     """Make a new automation in the automation editor, or replace one."""
 
@@ -330,22 +275,6 @@ class DeleteAutomationTool(DeleteTool):
     parameters = _delete_schema(AUTOMATION)
 
 
-class GetScriptTool(GetTool):
-    """Return one script of the script editor."""
-
-    kind = SCRIPT
-    name = f"{TOOL_PREFIX}get_script"
-    title = "Get a script's configuration"
-    description = (
-        "Returns the configuration of one script that the script editor of the UI can "
-        "edit: its object ID, its entity ID, its configuration, the same as YAML "
-        "text, and a content code that changes when the script changes. No write "
-        "tool takes that code. A script of another YAML file, such as a package, is "
-        "not found."
-    )
-    parameters = _get_schema(SCRIPT)
-
-
 class SaveScriptTool(SaveTool):
     """Make a new script in the script editor, or replace one."""
 
@@ -380,21 +309,6 @@ class DeleteScriptTool(DeleteTool):
         + DRY_RUN_TEXT
     )
     parameters = _delete_schema(SCRIPT)
-
-
-class GetSceneTool(GetTool):
-    """Return one scene of the scene editor."""
-
-    kind = SCENE
-    name = f"{TOOL_PREFIX}get_scene"
-    title = "Get a scene's configuration"
-    description = (
-        "Returns the configuration of one scene that the scene editor of the UI can "
-        "edit: its ID, its entity ID, its configuration, the same as YAML text, and a "
-        "content code that changes when the scene changes. No write tool takes that "
-        "code. A scene of another YAML file, such as a package, is not found."
-    )
-    parameters = _get_schema(SCENE)
 
 
 class SaveSceneTool(SaveTool):
@@ -435,13 +349,10 @@ class DeleteSceneTool(DeleteTool):
 def all_tools() -> list[llm.Tool]:
     """Return one instance of each tool of the integration."""
     return [
-        GetAutomationTool(),
         SaveAutomationTool(),
         DeleteAutomationTool(),
-        GetScriptTool(),
         SaveScriptTool(),
         DeleteScriptTool(),
-        GetSceneTool(),
         SaveSceneTool(),
         DeleteSceneTool(),
     ]

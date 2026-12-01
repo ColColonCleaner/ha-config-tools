@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The tools `config_tools__get_automation`, `config_tools__get_script` and `config_tools__get_scene` are gone.** Home Assistant 2026.12 has its own tools `automation__get_config`, `script__get_config` and `scene__get_config`, which read the same items. The integration needs Home Assistant 2026.12.0b3 or later, and it has 20 tools.
+
 - **The tests of the converter ran against Home Assistant 2026.12.0b3.** A proof and a conversion stop on another version. The type check reads the core source of the same tag.
 
 - **The converter keeps the old registry entry until the helper exists.** A helper whose form stops, such as for an equal helper that exists already, changed nothing of the old entity. Before this change, the old registry entry was gone at that point. The step `move` then gives the old registry entry to the helper, so the entity keeps its registry entry, its settings and its entity ID, with no rename. The steps `free` and `keep_id` are gone. The read back of the settings leaves out `suggested_display_precision`, which a sensor writes itself.

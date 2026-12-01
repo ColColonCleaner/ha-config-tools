@@ -8,11 +8,10 @@ Home Assistant brings its own tools in that set. This integration adds only what
 
 | Tool | What it does |
 |---|---|
-| `config_tools__get_automation` | Returns one automation that the automation editor holds. The result has its ID, its entity ID, its configuration, the same as YAML text, and a content code that changes when the automation changes. No write tool takes that code. It only reads. |
 | `config_tools__save_automation` | Saves one automation in the automation editor: a new one, or one that exists, with its whole configuration. Home Assistant validates the configuration, and loads the automation after the save. |
 | `config_tools__delete_automation` | Deletes one automation that the automation editor holds, with its entity. |
-| `config_tools__get_script`, `config_tools__save_script`, `config_tools__delete_script` | The same three tools for a script that the script editor holds. A new script needs its object ID, which becomes the part of its entity ID after the dot. |
-| `config_tools__get_scene`, `config_tools__save_scene`, `config_tools__delete_scene` | The same three tools for a scene that the scene editor holds. |
+| `config_tools__save_script`, `config_tools__delete_script` | The same two tools for a script that the script editor holds. A new script needs its object ID, which becomes the part of its entity ID after the dot. |
+| `config_tools__save_scene`, `config_tools__delete_scene` | The same two tools for a scene that the scene editor holds. |
 | `config_tools__list_dashboards` | Returns each dashboard with its URL path, its title, its mode and its number of views. It only reads. |
 | `config_tools__get_dashboard` | Returns an outline of one dashboard, or the part that a path names, as an object and as YAML text, with a change code. It only reads. |
 | `config_tools__save_dashboard` | Changes parts of one dashboard that the UI can edit, such as one card or one view. |
@@ -99,7 +98,7 @@ A proof or a conversion can take longer than the 60 seconds that Home Assistant 
 
 ## What it needs
 
-- Home Assistant 2026.11 or later.
+- Home Assistant 2026.12.0b3 or later. Its own tools `automation__get_config`, `script__get_config` and `scene__get_config` read an automation, a script and a scene, so this integration has no tool that reads them.
 - For the converter: Home Assistant 2026.12.0b3. A proof and a conversion stop on another version, because the converter uses the helper forms and private functions of Home Assistant, and its tests ran against that version.
 - An administrator. The tool set **Home Assistant** is for administrators only.
 - For an MCP client: **Model Context Protocol** turned on under **Settings → System → AI**. The client then uses the URL of the set **Home Assistant** on that card, which ends in `/api/mcp/homeassistant`.

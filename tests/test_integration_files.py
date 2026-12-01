@@ -72,7 +72,9 @@ class FilesTest(unittest.TestCase):
     def test_marketplace_file_names_the_integration_and_a_minimum_version(self) -> None:
         listing = _json(ROOT / "hacs.json")
         self.assertEqual(listing["name"], const.TITLE)
-        self.assertRegex(listing["homeassistant"], r"^\d{4}\.\d{1,2}\.\d+$")
+        # A release such as 2026.11.0, or a beta such as 2026.12.0b3. The HACS
+        # documentation shows "2021.12.0b0" in its example of hacs.json.
+        self.assertRegex(listing["homeassistant"], r"^\d{4}\.\d{1,2}\.\d+(b\d+)?$")
 
     def test_tool_prefix_is_the_domain_and_two_underscores(self) -> None:
         self.assertEqual(const.TOOL_PREFIX, f"{const.DOMAIN}__")

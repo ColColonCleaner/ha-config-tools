@@ -1,7 +1,8 @@
-"""The tool config_tools__get_automation on a test instance of Home Assistant.
+"""The frame of the tools on a test instance of Home Assistant.
 
 The test makes one automation through the endpoint of the UI's automation editor, calls
-the tool over MCP, compares the result with what that endpoint returns, and deletes the
+the tool config_tools__delete_automation over MCP for its frame and its dry run, reads
+the automation with Home Assistant's own tool automation__get_config, and deletes the
 automation at its end.
 """
 
@@ -12,12 +13,13 @@ import unittest
 
 from client import DOMAIN, TITLE, Instance, from_environment
 
-TOOL = "config_tools__get_automation"
-KEY = "config_tools_test_get"
+TOOL = "config_tools__delete_automation"
+VENDOR_GET = "automation__get_config"
+KEY = "config_tools_test_frame"
 ENTITY_ID = f"automation.{KEY}"
 EDITOR = f"/api/config/automation/config/{KEY}"
 CONFIG = {
-    "alias": "Config Tools test get",
+    "alias": "Config Tools test frame",
     "description": "An integration test of ha-config-tools made this automation.",
     "triggers": [{"trigger": "time", "at": "03:21:00"}],
     "conditions": [],
@@ -26,7 +28,7 @@ CONFIG = {
 }
 
 
-class GetAutomationTest(unittest.TestCase):
+class ToolFrameTest(unittest.TestCase):
     """Each test runs against the instance that the environment names."""
 
     instance: Instance
@@ -64,7 +66,7 @@ class GetAutomationTest(unittest.TestCase):
             (DOMAIN, TITLE, "loaded"),
         )
 
-    def test_tool_is_in_the_set_home_assistant_and_says_that_it_only_reads(
+    def test_tool_is_in_the_set_home_assistant_and_says_that_it_writes(
         self,
     ) -> None:
         tool = self.instance.tools()[TOOL]
@@ -76,42 +78,34 @@ class GetAutomationTest(unittest.TestCase):
                 notes["idempotentHint"],
                 notes["openWorldHint"],
             ),
-            (True, False, True, False),
+            (False, True, False, False),
         )
         self.assertEqual(tool["inputSchema"]["required"], ["automation"])
-        self.assertEqual(list(tool["inputSchema"]["properties"]), ["automation"])
+        self.assertEqual(
+            list(tool["inputSchema"]["properties"]), ["automation", "change_code"]
+        )
 
     def test_tool_is_not_in_the_set_assist(self) -> None:
         self.assertNotIn(TOOL, self.instance.tools("/api/mcp/assist"))
 
-    def test_result_is_what_the_editor_endpoint_returns(self) -> None:
-        status, in_file = self.instance.request("GET", EDITOR)
+    def test_home_assistant_reads_the_automation_with_its_own_tool(self) -> None:
+        # The integration has no get tool, because Home Assistant has its own one.
+        self.assertNotIn("config_tools__get_automation", self.instance.tools())
+        reply = self.instance.call_tool(VENDOR_GET, {"entity_id": ENTITY_ID})
+        self.assertFalse(reply.error)
+        self.assertIsNone(reply.protocol_error)
+        self.assertEqual(reply.data["entity_id"], ENTITY_ID)
+        self.assertEqual(reply.data["config"]["alias"], CONFIG["alias"])
+        self.assertEqual(reply.data["config"]["description"], CONFIG["description"])
+
+    def test_dry_run_of_the_delete_changes_nothing(self) -> None:
+        reply = self.instance.call_tool(TOOL, {"automation": ENTITY_ID})
+        self.assertFalse(reply.error)
+        self.assertIsNone(reply.protocol_error)
+        self.assertIs(reply.data["dry_run"], True)
+        self.assertRegex(reply.data["change_code"], r"^[0-9a-f]{16}$")
+        status, _body = self.instance.request("GET", EDITOR)
         self.assertEqual(status, 200)
-        for asked in (KEY, ENTITY_ID):
-            with self.subTest(asked=asked):
-                reply = self.instance.call_tool(TOOL, {"automation": asked})
-                self.assertFalse(reply.error)
-                self.assertIsNone(reply.protocol_error)
-                self.assertEqual(reply.data["id"], KEY)
-                self.assertEqual(reply.data["entity_id"], ENTITY_ID)
-                self.assertEqual(reply.data["config"], in_file)
-                self.assertIn("alias: Config Tools test get", reply.data["yaml"])
-                self.assertRegex(reply.data["content_code"], r"^[0-9a-f]{16}$")
-                self.assertNotIn("change_code", reply.data)
-
-    def test_change_in_the_editor_gives_another_content_code(self) -> None:
-        first = self.instance.call_tool(TOOL, {"automation": KEY}).data
-        changed = {**CONFIG, "description": "A second text."}
-        status, body = self.instance.request("POST", EDITOR, changed)
-        self.assertEqual((status, body), (200, {"result": "ok"}))
-        second = self.instance.call_tool(TOOL, {"automation": KEY}).data
-        self.assertNotEqual(second["content_code"], first["content_code"])
-        self.assertEqual(second["config"]["description"], "A second text.")
-
-    def test_same_content_gives_the_same_content_code(self) -> None:
-        first = self.instance.call_tool(TOOL, {"automation": KEY}).data
-        second = self.instance.call_tool(TOOL, {"automation": ENTITY_ID}).data
-        self.assertEqual(second["content_code"], first["content_code"])
 
     def test_unknown_automation_is_an_error_of_the_tool(self) -> None:
         asked = "automation.config_tools_no_such_entity"
@@ -143,12 +137,6 @@ class GetAutomationTest(unittest.TestCase):
         self.assertTrue(reply.error)
         self.assertIsNone(reply.protocol_error)
         self.assertIn("extra", reply.data["error"])
-
-    def test_deleted_automation_is_no_longer_found(self) -> None:
-        status, body = self.instance.request("DELETE", EDITOR)
-        self.assertEqual((status, body), (200, {"result": "ok"}))
-        reply = self.instance.call_tool(TOOL, {"automation": KEY})
-        self.assertTrue(reply.error)
 
 
 if __name__ == "__main__":

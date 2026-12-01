@@ -65,21 +65,33 @@ class KindTest(unittest.TestCase):
     def check_tools_of_the_kind(self, required_for_save: list[str]) -> None:
         tools = self.instance.tools()
         assist = self.instance.tools("/api/mcp/assist")
-        for verb, reads, required in (
-            ("get", True, [self.kind]),
-            ("save", False, required_for_save),
-            ("delete", False, [self.kind]),
+        # Home Assistant reads the item with its own tool, so the integration has none.
+        self.assertIn(f"{self.kind}__get_config", tools)
+        self.assertNotIn(f"config_tools__get_{self.kind}", tools)
+        for verb, required in (
+            ("save", required_for_save),
+            ("delete", [self.kind]),
         ):
             name = f"config_tools__{verb}_{self.kind}"
             with self.subTest(name=name):
                 notes = tools[name]["annotations"]
-                self.assertIs(notes["readOnlyHint"], reads)
-                self.assertIs(notes["destructiveHint"], not reads)
+                self.assertIs(notes["readOnlyHint"], False)
+                self.assertIs(notes["destructiveHint"], True)
                 self.assertIs(notes["openWorldHint"], False)
                 self.assertEqual(
                     sorted(tools[name]["inputSchema"]["required"]), sorted(required)
                 )
                 self.assertNotIn(name, assist)
+
+    def check_home_assistant_reads(
+        self, entity_id: str, field: tuple[str, str]
+    ) -> None:
+        reply = self.instance.call_tool(
+            f"{self.kind}__get_config", {"entity_id": entity_id}
+        )
+        self.assertFalse(reply.error, reply.data)
+        self.assertEqual(reply.data["entity_id"], entity_id)
+        self.assertEqual(reply.data["config"][field[0]], field[1])
 
 
 class ScriptTest(KindTest):
@@ -91,19 +103,13 @@ class ScriptTest(KindTest):
         super().setUp()
         self.entity_id = self.make_by_the_editor(SCRIPT_KEY, SCRIPT)
 
-    def test_three_tools_are_in_the_set_and_a_save_needs_the_script(self) -> None:
+    def test_two_tools_are_in_the_set_and_a_save_needs_the_script(self) -> None:
         self.check_tools_of_the_kind(["config", "script"])
 
-    def test_get_returns_what_the_editor_endpoint_returns(self) -> None:
-        in_file = self.in_editor(SCRIPT_KEY)[1]
-        for asked in (SCRIPT_KEY, self.entity_id):
-            with self.subTest(asked=asked):
-                reply = self.tool("get", script=asked)
-                self.assertFalse(reply.error, reply.data)
-                self.assertEqual(reply.data["id"], SCRIPT_KEY)
-                self.assertEqual(reply.data["entity_id"], f"script.{SCRIPT_KEY}")
-                self.assertEqual(reply.data["config"], in_file)
-                self.assertIn("alias: Config Tools test script", reply.data["yaml"])
+    def test_home_assistant_reads_the_script_with_its_own_tool(self) -> None:
+        self.check_home_assistant_reads(
+            self.entity_id, ("alias", "Config Tools test script")
+        )
 
     def test_save_replaces_the_script_whole(self) -> None:
         changed = {
@@ -194,7 +200,6 @@ class ScriptTest(KindTest):
         self.assertFalse(done.error, done.data)
         self.assertEqual(self.in_editor(SCRIPT_KEY)[0], 404)
         self.assertIsNone(self.instance.entity_of("script", SCRIPT_KEY, present=False))
-        self.assertTrue(self.tool("get", script=SCRIPT_KEY).error)
 
 
 class SceneTest(KindTest):
@@ -206,20 +211,13 @@ class SceneTest(KindTest):
         super().setUp()
         self.entity_id = self.make_by_the_editor(SCENE_KEY, SCENE)
 
-    def test_three_tools_are_in_the_set_and_a_save_needs_only_the_configuration(
+    def test_two_tools_are_in_the_set_and_a_save_needs_only_the_configuration(
         self,
     ) -> None:
         self.check_tools_of_the_kind(["config"])
 
-    def test_get_returns_what_the_editor_endpoint_returns(self) -> None:
-        in_file = self.in_editor(SCENE_KEY)[1]
-        for asked in (SCENE_KEY, self.entity_id):
-            with self.subTest(asked=asked):
-                reply = self.tool("get", scene=asked)
-                self.assertFalse(reply.error, reply.data)
-                self.assertEqual(reply.data["id"], SCENE_KEY)
-                self.assertEqual(reply.data["entity_id"], self.entity_id)
-                self.assertEqual(reply.data["config"], in_file)
+    def test_home_assistant_reads_the_scene_with_its_own_tool(self) -> None:
+        self.check_home_assistant_reads(self.entity_id, ("name", SCENE["name"]))
 
     def test_save_replaces_the_scene(self) -> None:
         changed = {**SCENE, "icon": "mdi:flask"}
