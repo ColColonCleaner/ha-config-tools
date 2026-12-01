@@ -100,7 +100,13 @@ class ArgumentTest(unittest.TestCase):
         root = package.parents[1]
         manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
         changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-        after = changelog.split(f"\n## {manifest['version']}\n", 1)[1]
+        # The heading can carry the release date, as scripts/release_notes.py reads it.
+        heading = re.compile(
+            rf"^## {re.escape(manifest['version'])}(?: - .*)?$", re.MULTILINE
+        )
+        found = heading.search(changelog)
+        assert found is not None, manifest["version"]
+        after = changelog[found.end() :]
         entry = re.split(r"^## ", after, flags=re.MULTILINE)[0]
         self.assertEqual(
             set(re.findall(r"config_tools__\w+", entry)),

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.1.0
+## 0.1.0 - 2026-12-01
 
 The first version has 20 tools on the tool set **Home Assistant**, which Home Assistant's MCP server serves. Six are for the automations, the scripts and the scenes that the UI editors hold. Four are for the dashboards. Four are the converter, which makes a UI helper from a YAML entity. One deletes a config entry. One sets the exposure of entities to an assistant, and one sets the category of an item. Three are for the helpers that have no config entry. Home Assistant 2026.12.0b3 is the version that the tests ran against.
 
