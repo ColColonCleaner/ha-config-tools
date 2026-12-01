@@ -152,7 +152,8 @@ class ChecksTest(unittest.TestCase):
             self.assertEqual(len(found), 1, name)
             tags.extend(found)
         self.assertEqual(len(set(tags)), 1, tags)
-        self.assertRegex(tags[0], r"^\d{4}\.\d{1,2}\.\d+$")
+        # A release tag such as 2026.11.3, or a beta tag such as 2026.12.0b3.
+        self.assertRegex(tags[0], r"^\d{4}\.\d{1,2}\.\d+(b\d+)?$")
         # The converter stops on another version than the one of its tests, and the
         # type check reads the core source of that same version.
         mapping = (

@@ -100,7 +100,7 @@ A proof or a conversion can take longer than the 60 seconds that Home Assistant 
 ## What it needs
 
 - Home Assistant 2026.11 or later.
-- For the converter: Home Assistant 2026.11.3. A proof and a conversion stop on another version, because the converter uses the helper forms and private functions of Home Assistant, and its tests ran against that version.
+- For the converter: Home Assistant 2026.12.0b3. A proof and a conversion stop on another version, because the converter uses the helper forms and private functions of Home Assistant, and its tests ran against that version.
 - An administrator. The tool set **Home Assistant** is for administrators only.
 - For an MCP client: **Model Context Protocol** turned on under **Settings → System → AI**. The client then uses the URL of the set **Home Assistant** on that card, which ends in `/api/mcp/homeassistant`.
 
