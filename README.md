@@ -98,7 +98,8 @@ A proof or a conversion can take longer than the 60 seconds that Home Assistant 
 
 ## What it needs
 
-- Home Assistant 2026.12.0b3 or later. Its own tools `automation__get_config`, `script__get_config` and `scene__get_config` read an automation, a script and a scene, so this integration has no tool that reads them.
+- Home Assistant 2026.12.0b3, the version that the tests ran against. Its own tools `automation__get_config`, `script__get_config` and `scene__get_config` read an automation, a script and a scene, so this integration has no tool that reads them.
+- On a later version, most tools work through public interfaces. The helper tools, the exposure tool and the dashboard resource tool also use parts of core that have no public interface. When such a part changed, the tool refuses the call and names the running version.
 - For the converter: Home Assistant 2026.12.0b3. A proof and a conversion stop on another version, because the converter uses the helper forms and private functions of Home Assistant, and its tests ran against that version.
 - An administrator. The tool set **Home Assistant** is for administrators only.
 - For an MCP client: **Model Context Protocol** turned on under **Settings → System → AI**. The client then uses the URL that this card shows for the set **Home Assistant**, which ends in `/api/mcp/homeassistant`.

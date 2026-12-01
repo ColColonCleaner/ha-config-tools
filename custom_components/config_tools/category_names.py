@@ -40,6 +40,13 @@ def scope_of(entity_id: str, given: str | None) -> str:
             f"The scope {scope} is for an entity in the domain {scope}, and "
             f"{entity_id} is none."
         )
+    if scope == HELPERS and domain in DOMAIN_SCOPES:
+        # The UI's helpers page does not list such an entity, so its category in this
+        # scope never shows (finding C7).
+        raise NoScope(
+            f"{entity_id} takes the scope {domain}. The UI's helpers page does not "
+            "list it."
+        )
     return scope
 
 

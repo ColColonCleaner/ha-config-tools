@@ -140,6 +140,8 @@ class WriteToolCallTest(unittest.TestCase):
         self.assertNotIn("mode: single", result.data["now"])
         self.assertRegex(result.data["change_code"], r"^[0-9a-f]{16}$")
         self.assertIn(result.data["change_code"], result.data["next"])
+        # Finding D4: the next text asks for the user's word first.
+        self.assertTrue(result.data["next"].startswith(const.SHOW_TEXT))
         self.assertEqual(self.file.read_text(encoding="utf-8"), FILE)
         self.assertEqual(json.loads(json.dumps(result.data)), result.data)
 
@@ -474,7 +476,10 @@ class SetupTest(unittest.TestCase):
             return function(*arguments)
 
         hass = SimpleNamespace(async_add_import_executor_job=import_job)
-        self.assertTrue(asyncio.run(package.async_setup_entry(hass, None)))
+        # Finding D7: core accepts a boolean from a custom integration only as a
+        # deprecated form (config_entries.py, _async_process_entry_method_result).
+        self.assertIsNone(asyncio.run(package.async_setup_entry(hass, None)))
+        self.assertIsNone(asyncio.run(package.async_unload_entry(hass, None)))
         self.assertEqual(imported, [(f"{llm.__package__}.llm",)])
 
     def test_broken_import_fails_the_setup(self) -> None:

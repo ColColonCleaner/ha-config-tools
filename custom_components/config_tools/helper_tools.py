@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.helpers.llm import LLMContext, ToolResult
 
-from .const import DOMAIN, TOOL_PREFIX
+from .const import DOMAIN, SHOW_TEXT, TOOL_PREFIX
 from .dashboards import shown
 from .definitions import WriteRefused
 from .helper_kinds import KINDS
@@ -110,7 +110,7 @@ class SaveHelperTool(CheckedTool):
         "fields now and after, as YAML text, and a change code. To make the change, "
         "call again with the same values and that change code. The call is refused "
         "when the helper changed after the dry run. A record file keeps the fields "
-        "from before the change."
+        "from before the change. " + SHOW_TEXT
     )
     integration = DOMAIN
     annotations = WRITES
@@ -145,8 +145,8 @@ class SaveHelperTool(CheckedTool):
                     "yaml_after": shown(change.new),
                     "changes": change.now != change.new,
                     "change_code": change.code,
-                    "next": "To make this change, call this tool again with the "
-                    f"same values and change_code {change.code!r}.",
+                    "next": f"{SHOW_TEXT} To make this change, call this tool again "
+                    f"with the same values and change_code {change.code!r}.",
                 }
                 return ToolResult(data=planned)
             applied = await async_save(
@@ -174,8 +174,9 @@ class DeleteHelperTool(CheckedTool):
         "Assistant removes the helper with its entity. A call with no change code is "
         "a dry run: it changes nothing, and returns the helper's fields and a change "
         "code. To delete the helper, call again with the same values and that change "
-        "code. A record file keeps the helper's fields, so a save with them "
-        "makes it again."
+        "code. A record file keeps the helper's fields and its entity ID. A save with "
+        "those fields makes a new helper, whose ID and entity ID Home Assistant makes "
+        "from its name, so they can differ from the old ones. " + SHOW_TEXT
     )
     integration = DOMAIN
     annotations = WRITES
@@ -206,8 +207,8 @@ class DeleteHelperTool(CheckedTool):
                     "config": change.now,
                     "yaml_now": shown(change.now),
                     "change_code": change.code,
-                    "next": "To delete this helper, call this tool again with the "
-                    f"same values and change_code {change.code!r}.",
+                    "next": f"{SHOW_TEXT} To delete this helper, call this tool again "
+                    f"with the same values and change_code {change.code!r}.",
                 }
                 return ToolResult(data=planned)
             applied = await async_delete(

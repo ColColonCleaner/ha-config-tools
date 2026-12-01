@@ -29,10 +29,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.yaml import dump
 
 from .const import DOMAIN
+from .core_internals import INTERNAL_FAULTS, internal_refusal
 from .definitions import WriteRefused
 from .items import as_json, change_code, write_code
 from .pointers import PointerError, changes, outline, resolve
-from .records import RECORD_FOLDER, record, record_name, write_record
+from .records import RECORD_FOLDER, record, record_name, remove_record, write_record
 
 # The default dashboard's name in each tool, which is also its URL path.
 DEFAULT_NAME = "lovelace"
@@ -64,8 +65,6 @@ class DashboardApplied:
     name: str
     # The whole configuration that Home Assistant holds after the change, or None.
     after: dict[str, Any] | None
-    # True when that configuration is the one that the change asked for.
-    as_asked: bool
     parts: list[dict[str, Any]]
     record_path: str
 
@@ -161,7 +160,14 @@ async def async_get(hass: HomeAssistant, name: str, path: str | None) -> dict[st
     Both forms hold the whole configuration's change code.
     """
     dashboard = _find(hass, name)
-    config = await _async_config(dashboard)
+    try:
+        config = await _async_config(dashboard)
+    except (HomeAssistantError, OSError) as error:
+        # A YAML dashboard whose file does not parse, or whose file is gone after a
+        # load: core's getmtime raises FileNotFoundError (finding C5).
+        raise WriteRefused(
+            f"Home Assistant cannot load the dashboard: {error}"
+        ) from error
     result: dict[str, Any] = {
         "dashboard": name,
         "mode": dashboard.mode,
@@ -177,7 +183,9 @@ async def async_get(hass: HomeAssistant, name: str, path: str | None) -> dict[st
         part = resolve(config, path)
     except PointerError as error:
         raise WriteRefused(str(error)) from error
-    return {**result, "path": path, "config": as_json(part), "yaml": shown(part)}
+    # as_json first, so a scalar part such as a date also comes back as text (C5).
+    plain = as_json(part)
+    return {**result, "path": path, "config": plain, "yaml": shown(plain)}
 
 
 async def _async_plan(
@@ -248,6 +256,16 @@ async def async_apply(
             record_name(time, RECORD_KIND, name),
             content,
         )
+        # The record write waits in the executor, and the UI's editor can save the
+        # dashboard meanwhile, outside this lock (finding C1). A loaded dashboard's
+        # async_load and the start of async_save do not wait, so the new read and the
+        # save below run with no other code between them.
+        if await _async_config(dashboard) != change.now:
+            await hass.async_add_executor_job(remove_record, record_path)
+            raise WriteRefused(
+                "The dashboard changed while the tool wrote its record, so the tool "
+                "changed nothing. Make a new dry run, and use its change code."
+            )
         if change.new is None:
             await dashboard.async_delete()
         else:
@@ -256,7 +274,6 @@ async def async_apply(
     return DashboardApplied(
         name=name,
         after=after,
-        as_asked=as_json(after) == as_json(change.new),
         parts=change.parts,
         record_path=record_path,
     )
@@ -265,17 +282,22 @@ async def async_apply(
 async def async_resources(hass: HomeAssistant) -> dict[str, Any]:
     """Return the resource mode, and each resource that the dashboards load."""
     data = _data(hass)
-    resources = data.resources
-    if getattr(resources, "loaded", True):
-        listed = resources.async_items() or []
-    else:
-        # The collection's first load moves an old default dashboard's resources
-        # into the resource store and saves both files
-        # (components/lovelace/resources.py lines 97 to 130 of 2026.11.3). This tool
-        # only reads, so it reads the store and leaves the load to Home Assistant.
-        stored = await resources.store.async_load()
-        listed = (stored or {}).get("items", [])
+    try:
+        resources = data.resources
+        if getattr(resources, "loaded", True):
+            listed = resources.async_items() or []
+        else:
+            # The collection's first load moves an old default dashboard's resources
+            # into the resource store and saves both files
+            # (components/lovelace/resources.py lines 97 to 130 of 2026.11.3). This
+            # tool only reads, so it reads the store and leaves the load to Home
+            # Assistant. The store has no public reader (finding C2).
+            stored = await resources.store.async_load()
+            listed = (stored or {}).get("items", [])
+        mode = data.resource_mode
+    except INTERNAL_FAULTS as error:
+        raise internal_refusal("The dashboard resource collection", error) from error
     return {
-        "resource_mode": data.resource_mode,
+        "resource_mode": mode,
         "resources": [as_json(item) for item in listed],
     }

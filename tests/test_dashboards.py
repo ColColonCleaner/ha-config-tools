@@ -238,6 +238,42 @@ class GetTest(DashboardCase):
         )
         self.assertEqual((result.data["config"], result.data["yaml"]), ("Home", "Home"))
 
+    def test_part_that_is_a_date_comes_back_as_text(self) -> None:
+        # Finding C5: the yaml form of a scalar part was the date object itself, which
+        # the MCP server's json.dumps refuses.
+        self.file.stored = {"views": [{"title": datetime.date(2024, 5, 1)}]}
+        result = self.call(
+            dashboard_tools.GetDashboardTool,
+            dashboard="from-file",
+            path="/views/0/title",
+        )
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(
+            (result.data["config"], result.data["yaml"]), ("2024-05-01", "2024-05-01")
+        )
+        json.dumps(result.data)
+
+    def test_yaml_dashboard_that_does_not_load_is_an_error_of_the_tool(self) -> None:
+        # Finding C5: core's getmtime raises FileNotFoundError for a YAML file that went
+        # away after a load, and a file that does not parse raises a core error.
+        for fault in (
+            FileNotFoundError("ui-lovelace.yaml"),
+            HomeAssistantError("mapping values are not allowed here"),
+        ):
+            with self.subTest(fault=type(fault).__name__):
+
+                async def broken(force: bool, fault: Exception = fault) -> Any:
+                    raise fault
+
+                self.file.async_load = broken  # type: ignore[method-assign]
+                result = self.call(
+                    dashboard_tools.GetDashboardTool, dashboard="from-file"
+                )
+                self.assertTrue(result.error)
+                self.assertIn(
+                    "Home Assistant cannot load the dashboard", result.data["error"]
+                )
+
     def test_generated_dashboard_has_no_outline(self) -> None:
         result = self.call(dashboard_tools.GetDashboardTool, dashboard="lovelace")
         self.assertFalse(result.error)
@@ -289,13 +325,13 @@ class SaveTest(DashboardCase):
         self.assertEqual((second["now"], second["new"]), ("Energy", "Power"))
         self.assertRegex(result.data["change_code"], r"^[0-9a-f]{16}$")
         self.assertIn(result.data["change_code"], result.data["next"])
+        self.assertTrue(result.data["next"].startswith(const.SHOW_TEXT))
 
     def test_call_with_the_code_saves_the_new_whole_configuration(self) -> None:
         code = self.dry_run().data["change_code"]
         result = self.apply(code)
         self.assertFalse(result.error)
         self.assertIs(result.data["done"], True)
-        self.assertIs(result.data["as_asked"], True)
         self.assertEqual(
             self.plan.stored["views"][0]["cards"], [{"type": "map"}, {"type": "clock"}]
         )
@@ -405,17 +441,27 @@ class SaveTest(DashboardCase):
         self.assertEqual(self.plan.stored, HOME)
         self.assertNotIn("save", self.plan.calls)
 
-    def test_result_says_when_home_assistant_holds_another_configuration(self) -> None:
-        class Rewrites(Dashboard):
-            async def async_save(self, config: dict[str, Any]) -> None:
-                await super().async_save({**config, "title": "Rewritten"})
-
-        self.hass.data["lovelace"].dashboards["house-plan"] = self.plan = Rewrites(
-            copy.deepcopy(HOME), dict(ENTRY)
+    def test_ui_save_during_the_record_write_stops_the_change(self) -> None:
+        # Finding C1: a save in the UI's dashboard editor while the tool wrote its
+        # record was lost under the tool's save.
+        code = self.dry_run().data["change_code"]
+        by_ui = {**HOME, "title": "Saved in the UI"}
+        self.hass.after_executor["write_record"] = lambda: setattr(
+            self.plan, "stored", by_ui
         )
+        result = self.apply(code)
+        self.assertTrue(result.error)
+        self.assertIn("changed while", result.data["error"])
+        self.assertIs(self.plan.stored, by_ui)
+        self.assertNotIn("save", self.plan.calls)
+        self.assertEqual(self.record_files(), [])
+
+    def test_result_holds_no_as_asked_field(self) -> None:
+        # Finding C8: core keeps the saved object itself, so a read back always equals
+        # it, and the field could never be false.
         result = self.apply(self.dry_run().data["change_code"])
         self.assertFalse(result.error)
-        self.assertIs(result.data["as_asked"], False)
+        self.assertNotIn("as_asked", result.data)
 
     def test_given_operations_and_the_stored_state_do_not_change_in_a_dry_run(
         self,
@@ -426,14 +472,28 @@ class SaveTest(DashboardCase):
         self.assertEqual(self.plan.stored, HOME)
 
     def test_change_runs_under_one_lock_of_the_integration(self) -> None:
+        # Finding C10: the lock must be held while the record is written, not only
+        # exist after the call.
+        held: list[bool] = []
+        self.hass.after_executor["write_record"] = lambda: held.append(
+            self.hass.data[const.DOMAIN]["dashboard_lock"].locked()
+        )
         self.apply(self.dry_run().data["change_code"])
         lock = self.hass.data[const.DOMAIN]["dashboard_lock"]
         self.assertIsInstance(lock, asyncio.Lock)
+        self.assertEqual(held, [True])
         self.assertFalse(lock.locked())
 
 
 class ResourcesTest(DashboardCase):
     """The resources that the dashboards load."""
+
+    def test_collection_of_another_form_is_a_refusal_with_the_version(self) -> None:
+        # Finding C2: the tool reads the collection's store, which has no public reader.
+        del self.resources.store
+        result = self.call(dashboard_tools.ListDashboardResourcesTool)
+        self.assertTrue(result.error)
+        self.assertIn("does not fit Home Assistant 0.0.0", result.data["error"])
 
     def test_resources_come_from_the_store_with_no_load(self) -> None:
         # The collection's first load can move resources and save two files, and

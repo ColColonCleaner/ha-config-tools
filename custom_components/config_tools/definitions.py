@@ -19,6 +19,7 @@ moment can still lose against it.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
 import dataclasses
 from dataclasses import dataclass
 import datetime
@@ -42,6 +43,7 @@ from homeassistant.config import (
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.validation_errors import humanize_validation_errors
 from homeassistant.util.file import write_utf8_file_atomic
 from homeassistant.util.yaml import dump, load_yaml
 
@@ -120,21 +122,6 @@ SCENE = Kind(
 
 
 @dataclass(frozen=True, slots=True)
-class Item:
-    """One item of a UI file."""
-
-    # The item's ID in a list file, or its key in a mapping file. It is also the unique
-    # ID for the item's entity in the entity registry.
-    key: str
-    # The item's entity, or None while Home Assistant holds no entity for it.
-    entity_id: str | None
-    # The item as the file holds it.
-    config: dict[str, Any]
-    # The item as YAML text, as the UI editor shows it.
-    yaml: str
-
-
-@dataclass(frozen=True, slots=True)
 class Change:
     """One change of one item, as a dry run sees it."""
 
@@ -179,7 +166,14 @@ def _read_content(path: str, keyed: bool, strict: bool = False) -> Any:
     empty: Any = {} if keyed else []
     if not os.path.isfile(path):
         return empty
-    content = load_yaml(path)
+    try:
+        content = load_yaml(path)
+    except HomeAssistantError as error:
+        # Core's load_yaml raises this for a file that does not parse (finding B10).
+        raise WriteRefused(
+            f"The file {os.path.basename(path)} does not parse: {error}. The tool "
+            "changes no such file. Correct the file first."
+        ) from error
     if not content:
         # Home Assistant's load_yaml gives an empty mapping for an empty file.
         return empty
@@ -252,25 +246,6 @@ def item_key(hass: HomeAssistant, kind: Kind, name: str) -> str | None:
     return str(entry.unique_id)
 
 
-async def async_get(hass: HomeAssistant, kind: Kind, name: str) -> Item | None:
-    """Return the item with this entity ID or this key, or None.
-
-    None means that the kind's UI file holds no such item.
-    """
-    key = item_key(hass, kind, name)
-    if key is None:
-        return None
-    config = _find(kind, await _async_content(hass, kind), key)
-    if config is None:
-        return None
-    return Item(
-        key=key,
-        entity_id=_entity_id(hass, kind, key),
-        config=config,
-        yaml=str(dump(config)),
-    )
-
-
 async def _async_validate(
     hass: HomeAssistant, kind: Kind, key: str, config: dict[str, Any]
 ) -> None:
@@ -291,8 +266,11 @@ async def _async_validate(
                 )
             SCENE_SCHEMA(config)
     except (probatio.Invalid, HomeAssistantError) as error:
+        # The text of core's ValidationErrors is its first fault only. The humanized
+        # form gives one line for each fault, as core's repair issue does (finding B11).
         raise WriteRefused(
-            f"Home Assistant refuses the configuration: {error}"
+            "Home Assistant refuses the configuration:\n"
+            + humanize_validation_errors(config, error)
         ) from error
 
 
@@ -320,6 +298,16 @@ async def _async_plan_save(
 ) -> tuple[Change, Any]:
     """Return a save's change, and the file's content as it is now."""
     key = _new_key(hass, kind, name)
+    given = None if kind.keyed else config.get("id")
+    if given is not None and str(given) != key:
+        # Core's get_config tools return the item's id inside config. A save that names
+        # no item would make a second item with that content (finding D1).
+        raise WriteRefused(
+            f"The config holds the id {str(given)!r}, which is not the {kind.domain} "
+            f"that this call saves. To replace that {kind.domain}, give "
+            f"{str(given)!r} as {kind.domain}. To make a new {kind.domain}, remove the "
+            "id from the config."
+        )
     await _async_validate(hass, kind, key, config)
     content = await _async_content(hass, kind, strict=True)
     now = _find(kind, content, key)
@@ -447,6 +435,19 @@ async def _async_applied(
     )
 
 
+async def _async_shielded[T](
+    hass: HomeAssistant, name: str, change: Coroutine[Any, Any, T]
+) -> T:
+    """Run a change as a task of Home Assistant, and return its result.
+
+    When the caller's task gets a cancel, such as at the MCP request's 60s limit, the
+    change still runs each step from the file write to the reload or the registry
+    removal (finding B7). The UI editor's endpoint runs its reload as a task too
+    (components/config/view.py).
+    """
+    return await asyncio.shield(hass.async_create_task(change, name))
+
+
 async def async_save(
     hass: HomeAssistant,
     kind: Kind,
@@ -463,6 +464,23 @@ async def async_save(
     item again, as it does after a save in the UI editor: the one automation, or
     each script, or each scene.
     """
+    return await _async_shielded(
+        hass,
+        f"{DOMAIN} save {kind.domain} {name}",
+        _async_save(hass, kind, name, config, code, tool=tool, context=context),
+    )
+
+
+async def _async_save(
+    hass: HomeAssistant,
+    kind: Kind,
+    name: str,
+    config: dict[str, Any],
+    code: str,
+    *,
+    tool: str,
+    context: Context | None,
+) -> Applied:
     async with _lock(hass, kind):
         change, content = await _async_plan_save(hass, kind, name, config)
         _check_code(kind, change, code)
@@ -519,6 +537,22 @@ async def async_delete(
     The file changes under the lock, after the record. The item's entity then
     leaves the entity registry, as it does after a delete in the UI editor.
     """
+    return await _async_shielded(
+        hass,
+        f"{DOMAIN} delete {kind.domain} {name}",
+        _async_delete(hass, kind, name, code, tool=tool, context=context),
+    )
+
+
+async def _async_delete(
+    hass: HomeAssistant,
+    kind: Kind,
+    name: str,
+    code: str,
+    *,
+    tool: str,
+    context: Context | None,
+) -> Applied:
     async with _lock(hass, kind):
         change, content = await _async_plan_delete(hass, kind, name)
         _check_code(kind, change, code)

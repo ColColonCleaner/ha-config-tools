@@ -162,6 +162,8 @@ class PlanTest(ToolsCase):
         )
         self.assertIn(result.data["batch"], result.data["next"])
         self.assertIn("config_tools__convert_entities", result.data["next"])
+        # Finding D4: the plan is the conversion's dry run.
+        self.assertTrue(result.data["next"].startswith(const.SHOW_PLAN_TEXT))
 
     def test_plan_makes_no_helper_and_removes_no_entry(self) -> None:
         self.run_call(converter_tools.PlanConversionTool, entity_ids=[ZERO])

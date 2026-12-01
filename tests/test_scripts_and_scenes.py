@@ -98,21 +98,28 @@ class ScriptTest(KindTest):
         return yaml.safe_load(self.script_file.read_text(encoding="utf-8"))
 
     def test_found_by_its_object_id_and_by_its_entity_id(self) -> None:
-        by_key = self.run_(scripts.async_get(self.hass, "morning"))
-        by_entity = self.run_(scripts.async_get(self.hass, "script.morning_renamed"))
+        by_key = self.run_(scripts.async_plan_delete(self.hass, "morning"))
+        by_entity = self.run_(
+            scripts.async_plan_delete(self.hass, "script.morning_renamed")
+        )
         self.assertEqual(by_key, by_entity)
         self.assertEqual(by_key.key, "morning")
         self.assertEqual(by_key.entity_id, "script.morning_renamed")
-        self.assertEqual(by_key.config["alias"], "Morning routine")
-        self.assertNotIn("id", by_key.config)
+        self.assertEqual(by_key.now["alias"], "Morning routine")
+        self.assertNotIn("id", by_key.now)
 
-    def test_unknown_script_gives_none(self) -> None:
-        self.assertIsNone(self.run_(scripts.async_get(self.hass, "no_such_script")))
-        self.assertIsNone(self.run_(scripts.async_get(self.hass, "script.no_entity")))
+    def test_unknown_script_is_refused(self) -> None:
+        for name in ("no_such_script", "script.no_entity"):
+            with self.subTest(name=name):
+                with self.assertRaises(scripts.WriteRefused) as raised:
+                    self.run_(scripts.async_plan_delete(self.hass, name))
+                self.assertIn("holds no script", str(raised.exception))
 
-    def test_file_that_is_no_mapping_holds_no_script(self) -> None:
+    def test_file_that_is_no_mapping_is_refused_with_its_shape(self) -> None:
         self.script_file.write_text("- a list\n", encoding="utf-8", newline="\n")
-        self.assertIsNone(self.run_(scripts.async_get(self.hass, "morning")))
+        with self.assertRaises(scripts.WriteRefused) as raised:
+            self.run_(scripts.async_plan_delete(self.hass, "morning"))
+        self.assertIn("holds a list at its top", str(raised.exception))
 
     def test_plan_holds_the_configuration_whole_with_no_id(self) -> None:
         change = self.run_(scripts.async_plan_save(self.hass, "morning", NEW_SCRIPT))
@@ -221,16 +228,16 @@ class SceneTest(KindTest):
         return yaml.safe_load(self.scene_file.read_text(encoding="utf-8"))
 
     def test_found_by_its_id_and_by_its_entity_id(self) -> None:
-        by_key = self.run_(scenes.async_get(self.hass, "movie"))
-        by_entity = self.run_(scenes.async_get(self.hass, "scene.movie_night"))
+        by_key = self.run_(scenes.async_plan_delete(self.hass, "movie"))
+        by_entity = self.run_(scenes.async_plan_delete(self.hass, "scene.movie_night"))
         self.assertEqual(by_key, by_entity)
         self.assertEqual(by_key.entity_id, "scene.movie_night")
-        self.assertEqual(by_key.config["name"], "Movie night")
+        self.assertEqual(by_key.now["name"], "Movie night")
 
-    def test_entity_of_another_platform_is_no_scene_of_the_file(self) -> None:
-        self.assertIsNone(
-            self.run_(scenes.async_get(self.hass, "scene.of_another_platform"))
-        )
+    def test_entity_of_another_platform_is_no_scene_in_the_file(self) -> None:
+        with self.assertRaises(scenes.WriteRefused) as raised:
+            self.run_(scenes.async_plan_delete(self.hass, "scene.of_another_platform"))
+        self.assertIn("holds no scene", str(raised.exception))
 
     def test_plan_puts_the_id_first_then_the_name_and_the_entities(self) -> None:
         change = self.run_(scenes.async_plan_save(self.hass, "movie", NEW_SCENE))

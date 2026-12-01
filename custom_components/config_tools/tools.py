@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.helpers.llm import LLMContext, ToolAnnotations, ToolInput, ToolResult
 
-from .const import DOMAIN, TOOL_PREFIX
+from .const import DOMAIN, SHOW_TEXT, TOOL_PREFIX
 from .definitions import (
     AUTOMATION,
     SCENE,
@@ -53,7 +53,7 @@ DRY_RUN_TEXT = (
     "text now, the new YAML text, the ID and a change code. To make the change, call "
     "again with the same arguments, the returned ID as the item, and that change "
     "code. The call is refused when the item changed after the dry run. A record "
-    "file keeps the configuration from before the change."
+    "file keeps the configuration from before the change. " + SHOW_TEXT
 )
 # How each kind names an item to a caller: the argument's description.
 NAMES: dict[str, str] = {
@@ -220,8 +220,9 @@ class SaveTool(CheckedTool):
                 change = await async_plan_save(hass, kind, name, arguments["config"])
                 return _dry_run(
                     change,
-                    "To make this change, call this tool again with the same config, "
-                    f"{kind.domain} {change.key!r} and change_code {change.code!r}.",
+                    f"{SHOW_TEXT} To make this change, call this tool again with the "
+                    f"same config, {kind.domain} {change.key!r} and change_code "
+                    f"{change.code!r}.",
                 )
             if name is None:
                 return _refused(
@@ -263,8 +264,9 @@ class DeleteTool(CheckedTool):
                 change = await async_plan_delete(hass, kind, name)
                 return _dry_run(
                     change,
-                    f"To delete this {kind.domain}, call this tool again with "
-                    f"{kind.domain} {change.key!r} and change_code {change.code!r}.",
+                    f"{SHOW_TEXT} To delete this {kind.domain}, call this tool again "
+                    f"with {kind.domain} {change.key!r} and change_code "
+                    f"{change.code!r}.",
                 )
             applied = await async_delete(
                 hass, kind, name, code, tool=self.name, context=llm_context.context

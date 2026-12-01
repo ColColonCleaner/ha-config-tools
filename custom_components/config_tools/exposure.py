@@ -21,6 +21,7 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
+from .core_internals import INTERNAL_FAULTS, internal_refusal
 from .definitions import WriteRefused
 from .items import write_code
 from .records import RECORD_FOLDER, record, record_name, write_record
@@ -65,12 +66,19 @@ def _lock(hass: HomeAssistant) -> asyncio.Lock:
 def _exposed(
     hass: HomeAssistant, assistant: str, entity_ids: list[str]
 ) -> dict[str, bool]:
-    """Return whether each entity is exposed now. The read stores nothing."""
-    held = hass.data[DATA_EXPOSED_ENTITIES]
-    return {
-        entity_id: bool(held.async_get_should_expose(assistant, entity_id))
-        for entity_id in entity_ids
-    }
+    """Return whether each entity is exposed now. The read stores nothing.
+
+    Core has no public reader that stores nothing, so this reads core's store object
+    (components/homeassistant/exposed_entities.py, finding C2).
+    """
+    try:
+        held = hass.data[DATA_EXPOSED_ENTITIES]
+        return {
+            entity_id: bool(held.async_get_should_expose(assistant, entity_id))
+            for entity_id in entity_ids
+        }
+    except INTERNAL_FAULTS as error:
+        raise internal_refusal("The store of exposed entities", error) from error
 
 
 def plan(

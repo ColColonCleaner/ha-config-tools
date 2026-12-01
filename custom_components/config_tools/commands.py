@@ -24,6 +24,7 @@ from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api.http import WebSocketAdapter
 from homeassistant.core import HomeAssistant
 
+from .core_internals import INTERNAL_FAULTS, internal_refusal
 from .definitions import WriteRefused
 
 _LOGGER = logging.getLogger(__name__)
@@ -44,10 +45,20 @@ class CommandError(Exception):
 def command_schema(hass: HomeAssistant, command_type: str) -> Any | None:
     """Return the schema that Home Assistant validates a command with, or None.
 
-    None stands for a command that no loaded integration registered.
+    None stands for a command that no loaded integration registered. Core keeps each
+    command as (handler, schema), and types the schema as a schema or False
+    (components/websocket_api/connection.py).
     """
-    registered = hass.data.get(websocket_api.DOMAIN, {}).get(command_type)
-    return None if registered is None else registered[1]
+    try:
+        registered = hass.data.get(websocket_api.DOMAIN, {}).get(command_type)
+        if registered is None:
+            return None
+        schema = registered[1]
+        if not callable(schema):
+            raise TypeError(f"the command {command_type} has no schema: {schema!r}")
+    except INTERNAL_FAULTS as error:
+        raise internal_refusal("The WebSocket API's handler table", error) from error
+    return schema
 
 
 async def async_command(
@@ -77,16 +88,21 @@ async def async_command(
     # A new connection names itself as its context's current connection. A context copy
     # keeps that out of this call's context.
     context = contextvars.copy_context()
-    connection = context.run(
-        websocket_api.ActiveConnection,
-        WebSocketAdapter(_LOGGER, {"connid": f"config_tools-{id(reply)}"}),
-        hass,
-        receive,
-        user,
-        None,
-        None,
-    )
-    context.run(connection.async_handle, {"id": MESSAGE_ID, **command})
+    try:
+        connection = context.run(
+            websocket_api.ActiveConnection,
+            WebSocketAdapter(_LOGGER, {"connid": f"config_tools-{id(reply)}"}),
+            hass,
+            receive,
+            user,
+            None,
+            None,
+        )
+        context.run(connection.async_handle, {"id": MESSAGE_ID, **command})
+    except INTERNAL_FAULTS as error:
+        # The connection catches each fault of a handler itself and answers with it,
+        # so a fault here comes from the connection class (finding C2).
+        raise internal_refusal("The WebSocket API's connection class", error) from error
     try:
         answer = await asyncio.wait_for(reply, TIMEOUT)
     except TimeoutError as error:
@@ -94,7 +110,11 @@ async def async_command(
             "timeout", f"Home Assistant gave no result in {TIMEOUT} seconds."
         ) from error
     finally:
-        context.run(connection.async_handle_close)
+        try:
+            context.run(connection.async_handle_close)
+        except INTERNAL_FAULTS as error:
+            # The answer, or its absence, already decides the result.
+            _LOGGER.warning("The command's connection did not close: %r", error)
     if not answer.get("success"):
         fault = answer.get("error") or {}
         raise CommandError(str(fault.get("code")), str(fault.get("message")))

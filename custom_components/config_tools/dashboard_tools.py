@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.helpers.llm import LLMContext, ToolResult
 
-from .const import DOMAIN, TOOL_PREFIX
+from .const import DOMAIN, SHOW_TEXT, TOOL_PREFIX
 from .dashboards import (
     DashboardApplied,
     async_apply,
@@ -71,7 +71,6 @@ def _done(applied: DashboardApplied) -> ToolResult:
     data: dict[str, Any] = {
         "done": True,
         "dashboard": applied.name,
-        "as_asked": applied.as_asked,
         "operations": _parts(applied.parts),
         "generated": applied.after is None,
         "record": applied.record_path,
@@ -158,7 +157,7 @@ class SaveDashboardTool(CheckedTool):
         "wrong card shows its error in the browser. For a dashboard that Home "
         "Assistant generates, one add with the empty path sets the whole "
         "configuration, as the UI's step Take control does. A remove with the "
-        "empty path deletes the stored configuration."
+        "empty path deletes the stored configuration. " + SHOW_TEXT
     )
     integration = DOMAIN
     annotations = WRITES
@@ -186,8 +185,8 @@ class SaveDashboardTool(CheckedTool):
                     "generated": change.now is None,
                     "operations": _parts(change.parts),
                     "change_code": change.code,
-                    "next": "To make this change, call this tool again with the "
-                    f"same dashboard, the same operations and change_code "
+                    "next": f"{SHOW_TEXT} To make this change, call this tool again "
+                    "with the same dashboard, the same operations and change_code "
                     f"{change.code!r}.",
                 }
                 return ToolResult(data=planned)

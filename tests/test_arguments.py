@@ -13,6 +13,7 @@ import unittest
 
 from support import Context, Hass, ToolInput, load
 
+const = load("const")
 tools = load("tools")
 dashboard_tools = load("dashboard_tools")
 converter_tools = load("converter_tools")
@@ -90,13 +91,35 @@ class ArgumentTest(unittest.TestCase):
                 self.assertTrue(result.error)
                 self.assertIn(f"expected str at '{texts[0]}'", result.data["error"])
 
+    def test_each_tool_with_a_change_code_asks_to_show_its_dry_run(self) -> None:
+        # Finding D4: the MCP server gives the model no API prompt, so only a tool's
+        # own texts can ask for the user's word before the change.
+        for tool in every_tool():
+            keys = [marker.key for marker in tool.parameters.schema]
+            if "change_code" in keys:
+                with self.subTest(tool=tool.name):
+                    self.assertIn(const.SHOW_TEXT, tool.description)
+
     def test_no_tool_reads_the_raw_arguments(self) -> None:
+        # Finding B10: the old check searched for two literal forms, and a read such as
+        # tool_input.tool_args.get(...) passed it. Only CheckedTool.async_call reads
+        # the raw arguments, through the schema.
         source = Path(tools.__file__).parent
-        for path in sorted(source.glob("*.py")):
-            with self.subTest(file=path.name):
-                text = path.read_text(encoding="utf-8")
-                self.assertNotIn("tool_input.tool_args[", text)
-                self.assertNotIn("arguments = tool_input.tool_args", text)
+        reads = [
+            (path.relative_to(source).as_posix(), line.strip())
+            for path in sorted(source.rglob("*.py"))
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if "tool_args" in line
+        ]
+        self.assertEqual(
+            reads,
+            [
+                (
+                    "tools.py",
+                    "arguments: dict[str, Any] = self.parameters(tool_input.tool_args)",
+                )
+            ],
+        )
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import unittest
 
 from support import Context, Hass, RegistryEntry, ToolInput, load
 
+const = load("const")
 setting_tools = load("setting_tools")
 records = load("records")
 
@@ -89,6 +90,7 @@ class DryRunTest(CategoryCase):
             },
         )
         self.assertRegex(result.data["change_code"], r"^[0-9a-f]{16}$")
+        self.assertTrue(result.data["next"].startswith(const.SHOW_TEXT))
         self.assertEqual(self.held(EVENING), {})
         self.assertEqual(self.record_files(), [])
 
@@ -119,6 +121,35 @@ class DryRunTest(CategoryCase):
         result = self.call(entity_id=HELPER, category="A", scope="automation")
         self.assertTrue(result.error)
         self.assertIn("is none", result.data["error"])
+
+    def test_entity_that_the_helpers_page_does_not_list_is_refused(self) -> None:
+        # Finding C7: a device entity took a category in the scope helpers, which the
+        # UI never shows. The helpers page lists the nine helper domains and the
+        # entities of a helper integration (frontend ha-config-helpers.ts).
+        self.hass.entity_registry.entries.append(
+            RegistryEntry("light.kitchen", "k1", "hue")
+        )
+        self.hass.integration_types["hue"] = "hub"
+        for entity_id in ("light.kitchen", "sensor.with_no_integration"):
+            if entity_id != "light.kitchen":
+                self.hass.entity_registry.entries.append(
+                    RegistryEntry(entity_id, "n1", "gone_integration")
+                )
+            with self.subTest(entity_id=entity_id):
+                result = self.call(entity_id=entity_id, category="Lights")
+                self.assertTrue(result.error)
+                self.assertIn("helpers page", result.data["error"])
+
+    def test_entity_of_a_helper_integration_takes_the_scope_of_the_helpers(
+        self,
+    ) -> None:
+        self.hass.entity_registry.entries.append(
+            RegistryEntry("sensor.zero_reading", "z1", "template")
+        )
+        self.hass.integration_types["template"] = "helper"
+        result = self.call(entity_id="sensor.zero_reading", category="Sums")
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(result.data["scope"], "helpers")
 
     def test_category_of_a_deleted_id_shows_as_deleted(self) -> None:
         self.hass.category_registry.categories["automation"].clear()
@@ -190,6 +221,32 @@ class ApplyTest(CategoryCase):
         result = self.call(entity_id=EVENING, category="Lights", change_code=code)
         self.assertTrue(result.error)
         self.assertEqual(self.held(EVENING), {"automation": "another"})
+
+    def test_entity_removed_during_the_record_write_changes_nothing(self) -> None:
+        # Finding C1: an assert raised AssertionError, after the call made a new
+        # category.
+        code = self.call(entity_id=HELPER, category="Quiet").data["change_code"]
+        self.hass.after_executor["write_record"] = lambda: (
+            self.hass.entity_registry.async_remove(HELPER)
+        )
+        result = self.call(entity_id=HELPER, category="Quiet", change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("changed while", result.data["error"])
+        self.assertNotIn("Quiet", self.names("helpers"))
+        self.assertEqual(self.record_files(), [])
+
+    def test_category_set_in_the_ui_during_the_record_write_stays(self) -> None:
+        code = self.call(entity_id=EVENING, category="Lights").data["change_code"]
+        self.hass.after_executor["write_record"] = lambda: (
+            self.hass.entity_registry.async_update_entity(
+                EVENING, categories={"automation": "set-in-the-ui"}
+            )
+        )
+        result = self.call(entity_id=EVENING, category="Lights", change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("changed while", result.data["error"])
+        self.assertEqual(self.held(EVENING), {"automation": "set-in-the-ui"})
+        self.assertEqual(self.record_files(), [])
 
     def test_entry_that_keeps_its_category_is_an_error(self) -> None:
         code = self.call(entity_id=EVENING, category="Lights").data["change_code"]

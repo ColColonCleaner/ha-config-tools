@@ -164,7 +164,7 @@ class DashboardTest(unittest.TestCase):
         reply = self.save(OPERATIONS, code)
         self.assertFalse(reply.error, reply.data)
         self.assertIs(reply.data["done"], True)
-        self.assertIs(reply.data["as_asked"], True)
+        self.assertNotIn("as_asked", reply.data)
         expected = copy.deepcopy(CONFIG)
         expected["views"][0]["cards"] = [
             {"type": "entities", "entities": ["sun.sun"]},

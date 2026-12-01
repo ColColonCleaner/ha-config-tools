@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.helpers.llm import LLMContext, ToolResult
 
-from .const import DOMAIN, TOOL_PREFIX
+from .const import DOMAIN, SHOW_TEXT, TOOL_PREFIX
 from .definitions import WriteRefused
 from .entries import async_delete, async_plan_delete
 from .records import RecordError
@@ -58,7 +58,8 @@ class DeleteConfigEntryTool(CheckedTool):
         "change code. The call is refused when the entry changed after the dry run. A "
         "record file keeps the entry's options, which are the whole "
         "configuration of a helper. It keeps no setup data of an integration, such as "
-        "a login. The tool does not delete the entry of its own integration."
+        "a login. The tool does not delete the entry of its own integration. "
+        + SHOW_TEXT
     )
     integration = DOMAIN
     annotations = WRITES
@@ -84,8 +85,9 @@ class DeleteConfigEntryTool(CheckedTool):
                     "state": removal.state,
                     "warnings": _warnings(removal.now),
                     "change_code": removal.code,
-                    "next": "To delete this entry, call this tool again with the "
-                    f"entry_id {removal.entry_id!r} and change_code {removal.code!r}.",
+                    "next": f"{SHOW_TEXT} To delete this entry, call this tool again "
+                    f"with the entry_id {removal.entry_id!r} and change_code "
+                    f"{removal.code!r}.",
                 }
                 return ToolResult(data=planned)
             removed = await async_delete(

@@ -21,6 +21,7 @@ from support import (
     load,
 )
 
+const = load("const")
 entry_tools = load("entry_tools")
 records = load("records")
 
@@ -105,6 +106,7 @@ class DryRunTest(EntryToolCase):
         self.assertEqual(result.data["warnings"], [])
         self.assertRegex(result.data["change_code"], r"^[0-9a-f]{16}$")
         self.assertIn(result.data["change_code"], result.data["next"])
+        self.assertTrue(result.data["next"].startswith(const.SHOW_TEXT))
         self.assertEqual(self.entry_ids(), [FIRST, SECOND, BROKER, OWN])
         self.assertEqual(self.record_files(), [])
         self.assertEqual(self.hass.task_names, [])

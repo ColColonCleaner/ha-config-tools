@@ -17,7 +17,7 @@ from homeassistant.helpers.llm import LLMContext, ToolResult
 
 from . import categories
 from .category_names import SCOPES
-from .const import DOMAIN, TOOL_PREFIX
+from .const import DOMAIN, SHOW_TEXT, TOOL_PREFIX
 from .definitions import WriteRefused
 from .exposure import MAX_ENTITIES, async_apply, plan
 from .records import RecordError
@@ -51,7 +51,7 @@ class SetExposureTool(CheckedTool):
         "make the change, call again with the same values and that change code. The "
         "call is refused when one entity's exposure changed after the "
         "dry run. A record file keeps the exposure of each entity from before the "
-        "change. To read the exposure of entities, make a dry run."
+        "change. To read the exposure of entities, make a dry run. " + SHOW_TEXT
     )
     integration = DOMAIN
     annotations = WRITES
@@ -88,8 +88,8 @@ class SetExposureTool(CheckedTool):
                         for entity_id, exposed in change.now.items()
                     ],
                     "change_code": change.code,
-                    "next": "To make this change, call this tool again with the "
-                    f"same values and change_code {change.code!r}.",
+                    "next": f"{SHOW_TEXT} To make this change, call this tool again "
+                    f"with the same values and change_code {change.code!r}.",
                 }
                 return ToolResult(data=planned)
             applied = await async_apply(
@@ -137,7 +137,9 @@ CATEGORY_TEXT = (
 SCOPE_TEXT = (
     f"The UI page that shows the category: one of {', '.join(SCOPES)}. With "
     "no scope, an automation, a script and a scene get the scope of their domain, "
-    "and each other entity gets helpers."
+    "and each other entity gets helpers. The scope helpers takes only an entity that "
+    "the helpers page lists: a helper domain such as input_boolean, or a helper "
+    "integration such as template."
 )
 
 
@@ -154,7 +156,7 @@ class SetCategoryTool(CheckedTool):
         "change, call again with the same values and that change code. The call is "
         "refused when the entity's category changed after the dry run. A record "
         "file keeps the category from before the change. The tool deletes no "
-        "category."
+        "category. " + SHOW_TEXT
     )
     integration = DOMAIN
     annotations = WRITES
@@ -177,7 +179,7 @@ class SetCategoryTool(CheckedTool):
         code: str | None = arguments.get("change_code")
         try:
             if code is None:
-                change = categories.plan(hass, entity_id, name, scope)
+                change = await categories.async_plan(hass, entity_id, name, scope)
                 planned: dict[str, Any] = {
                     "dry_run": True,
                     "entity_id": entity_id,
@@ -187,8 +189,8 @@ class SetCategoryTool(CheckedTool):
                     "changes": change.now != change.new,
                     "makes_category": change.makes_category,
                     "change_code": change.code,
-                    "next": "To make this change, call this tool again with the "
-                    f"same values and change_code {change.code!r}.",
+                    "next": f"{SHOW_TEXT} To make this change, call this tool again "
+                    f"with the same values and change_code {change.code!r}.",
                 }
                 return ToolResult(data=planned)
             applied = await categories.async_apply(

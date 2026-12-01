@@ -13,10 +13,12 @@ import tempfile
 from types import SimpleNamespace
 from typing import Any
 import unittest
+from unittest import mock
 
-from support import Context, Hass, HelperCollection, ToolInput, load
+from support import Context, Hass, HelperCollection, RegistryEntry, ToolInput, load
 
 commands = load("commands")
+const = load("const")
 helper_tools = load("helper_tools")
 records = load("records")
 definitions = load("definitions")
@@ -98,6 +100,33 @@ class CommandTest(HelperCase):
             self.send({"type": "counter/list"})
         self.assertEqual(caught.exception.code, "timeout")
         self.assertIs(self.hass.connections[0].closed, True)
+
+    def test_handler_table_of_another_form_is_a_refusal_with_the_version(self) -> None:
+        # Finding C2: a changed core part raised an exception that the MCP server
+        # turns into a protocol error. Core types the schema slot as a schema or False.
+        table = self.hass.data["websocket_api"]
+        for registered in (("a handler only",), ("a handler", False)):
+            table["counter/create"] = registered
+            with self.subTest(registered=registered):
+                with self.assertRaises(definitions.WriteRefused) as caught:
+                    commands.command_schema(self.hass, "counter/create")
+                self.assertIn(
+                    "does not fit Home Assistant 0.0.0", str(caught.exception)
+                )
+                self.assertIn("2026.12.0b3", str(caught.exception))
+
+    def test_connection_class_of_another_form_is_a_refusal_with_the_version(
+        self,
+    ) -> None:
+        def changed(*arguments: Any) -> Any:
+            raise TypeError("ActiveConnection() takes 7 positional arguments")
+
+        with (
+            mock.patch.object(commands.websocket_api, "ActiveConnection", changed),
+            self.assertRaises(definitions.WriteRefused) as caught,
+        ):
+            self.send({"type": "counter/list"})
+        self.assertIn("does not fit Home Assistant 0.0.0", str(caught.exception))
 
     def test_schema_of_a_command_is_the_registered_one_or_none(self) -> None:
         self.assertIsNotNone(commands.command_schema(self.hass, "counter/create"))
@@ -281,6 +310,49 @@ class SaveTest(HelperCase):
         self.assertEqual(self.counters.items["visits"]["step"], 2)
         self.assertEqual(self.record_files(), [])
 
+    def test_ui_change_during_the_record_write_stops_the_update(self) -> None:
+        # Finding C1: the update sends the whole fields that the dry run merged, so a
+        # change in the UI while the tool wrote its record went lost.
+        arguments = {"kind": "counter", "helper_id": "visits", "config": {"step": 5}}
+        code = self.call(helper_tools.SaveHelperTool, **arguments).data["change_code"]
+        self.hass.after_executor["write_record"] = lambda: self.counters.items[
+            "visits"
+        ].update(name="Renamed in the UI")
+        result = self.call(helper_tools.SaveHelperTool, **arguments, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("changed while", result.data["error"])
+        self.assertEqual(
+            self.counters.items["visits"],
+            {"id": "visits", "name": "Renamed in the UI", "step": 2},
+        )
+        self.assertEqual(self.record_files(), [])
+
+    def test_update_with_no_answer_keeps_its_record(self) -> None:
+        # Finding C3: core's handler goes on after the tool's wait ends, so the helper
+        # can change with no answer, and its record must stay.
+        arguments = {"kind": "counter", "helper_id": "visits", "config": {"step": 5}}
+        code = self.call(helper_tools.SaveHelperTool, **arguments).data["change_code"]
+        self.counters.silent = "update"
+        commands.TIMEOUT = 0.05
+        self.addCleanup(setattr, commands, "TIMEOUT", 30)
+        result = self.call(helper_tools.SaveHelperTool, **arguments, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("no clear result", result.data["error"])
+        self.assertEqual(self.counters.items["visits"]["step"], 5)
+        (path,) = self.record_files()
+        self.assertIn(str(path), result.data["error"])
+
+    def test_update_by_a_user_who_is_no_administrator_is_refused(self) -> None:
+        # Core's require_admin guards the update as it guards the create (finding C10).
+        self.user_id = "user-2"
+        arguments = {"kind": "counter", "helper_id": "visits", "config": {"step": 5}}
+        code = self.call(helper_tools.SaveHelperTool, **arguments).data["change_code"]
+        result = self.call(helper_tools.SaveHelperTool, **arguments, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("refused the command counter/update", result.data["error"])
+        self.assertEqual(self.counters.items["visits"]["step"], 2)
+        self.assertEqual(self.record_files(), [])
+
     def test_helper_that_does_not_exist_is_refused(self) -> None:
         result = self.call(
             helper_tools.SaveHelperTool,
@@ -320,9 +392,15 @@ class DeleteTest(HelperCase):
         )
         self.assertFalse(result.error, result.data)
         self.assertEqual(result.data["config"], {"name": "Visits", "step": 2})
+        self.assertTrue(result.data["next"].startswith(const.SHOW_TEXT))
         self.assertEqual(sorted(self.counters.items), ["visits"])
 
     def test_delete_removes_the_helper_and_keeps_its_fields_in_the_record(self) -> None:
+        # Finding C9: a save makes the ID and the entity ID from the name, so the
+        # record keeps the old entity ID for the automations that name it.
+        self.hass.entity_registry.entries.append(
+            RegistryEntry("counter.visits", "visits", "counter")
+        )
         result = self.apply(
             helper_tools.DeleteHelperTool, kind="counter", helper_id="visits"
         )
@@ -332,9 +410,51 @@ class DeleteTest(HelperCase):
         (path,) = self.record_files()
         kept = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(
-            kept["before"], {"helper_id": "visits", "name": "Visits", "step": 2}
+            kept["before"],
+            {
+                "helper_id": "visits",
+                "entity_id": "counter.visits",
+                "name": "Visits",
+                "step": 2,
+            },
         )
         self.assertIsNone(kept["after"])
+
+    def test_ui_change_during_the_record_write_stops_the_delete(self) -> None:
+        # Finding C1: the record would hold fields that the helper no longer had.
+        arguments = {"kind": "counter", "helper_id": "visits"}
+        code = self.call(helper_tools.DeleteHelperTool, **arguments).data["change_code"]
+        self.hass.after_executor["write_record"] = lambda: self.counters.items[
+            "visits"
+        ].update(step=9)
+        result = self.call(helper_tools.DeleteHelperTool, **arguments, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("changed while", result.data["error"])
+        self.assertEqual(self.counters.items["visits"]["step"], 9)
+        self.assertEqual(self.record_files(), [])
+
+    def test_delete_with_no_answer_keeps_its_record(self) -> None:
+        # Finding C3, for a delete.
+        arguments = {"kind": "counter", "helper_id": "visits"}
+        code = self.call(helper_tools.DeleteHelperTool, **arguments).data["change_code"]
+        self.counters.silent = "delete"
+        commands.TIMEOUT = 0.05
+        self.addCleanup(setattr, commands, "TIMEOUT", 30)
+        result = self.call(helper_tools.DeleteHelperTool, **arguments, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("no clear result", result.data["error"])
+        self.assertEqual(self.counters.items, {})
+        self.assertEqual(len(self.record_files()), 1)
+
+    def test_delete_by_a_user_who_is_no_administrator_is_refused(self) -> None:
+        self.user_id = "user-2"
+        arguments = {"kind": "counter", "helper_id": "visits"}
+        code = self.call(helper_tools.DeleteHelperTool, **arguments).data["change_code"]
+        result = self.call(helper_tools.DeleteHelperTool, **arguments, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("refused the command counter/delete", result.data["error"])
+        self.assertEqual(sorted(self.counters.items), ["visits"])
+        self.assertEqual(self.record_files(), [])
 
     def test_helper_that_changed_after_the_dry_run_stays(self) -> None:
         arguments = {"kind": "counter", "helper_id": "visits"}

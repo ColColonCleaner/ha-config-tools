@@ -22,7 +22,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 from homeassistant.helpers.llm import LLMContext, ToolAnnotations, ToolResult
 
-from .const import DOMAIN, TOOL_PREFIX
+from .const import DOMAIN, SHOW_PLAN_TEXT, TOOL_PREFIX
 from .converter import engine, mapping, plan
 from .converter.api import Api
 from .tools import READS, WRITES, CheckedTool
@@ -179,7 +179,8 @@ class PlanConversionTool(CheckedTool):
             return _refused(error)
         data = engine.summary(document)
         data["next"] = (
-            "This plan changed nothing. To make the helpers, first take each YAML "
+            f"{SHOW_PLAN_TEXT} This plan changed nothing. To make the helpers, first "
+            "take each YAML "
             "definition in the batch out of its YAML file and reload its YAML domain. "
             f"Then call {TOOL_PREFIX}convert_entities with the same entity_ids and "
             f"the batch {document['batch']!r}."

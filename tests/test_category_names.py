@@ -22,8 +22,14 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(category_names.scope_of(entity_id, None), "helpers")
             self.assertEqual(category_names.scope_of(entity_id, ""), "helpers")
 
-    def test_automation_can_take_the_scope_of_the_helpers(self) -> None:
-        self.assertEqual(category_names.scope_of("automation.a", "helpers"), "helpers")
+    def test_automation_script_and_scene_refuse_the_scope_of_the_helpers(self) -> None:
+        # Finding C7: the UI's helpers page lists none of them, so such a category never
+        # shows (frontend src/panels/config/helpers/ha-config-helpers.ts).
+        for domain in ("automation", "script", "scene"):
+            with self.subTest(domain=domain):
+                with self.assertRaises(category_names.NoScope) as caught:
+                    category_names.scope_of(f"{domain}.a", "helpers")
+                self.assertIn(f"scope {domain}", str(caught.exception))
 
     def test_scope_that_the_ui_does_not_show_is_refused(self) -> None:
         with self.assertRaises(category_names.NoScope) as caught:

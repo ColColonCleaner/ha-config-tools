@@ -42,6 +42,14 @@ from .records import (
 
 # The kind of item in a record file and in its name.
 RECORD_KIND = "helper"
+# The error codes that Home Assistant sends before a command changes anything: the
+# schema check, the rights check of require_admin, an unknown ID and an unknown command
+# (helpers/collection.py, components/websocket_api/decorators.py). After another
+# error, such as the tool's own timeout, core's handler can still make the change
+# (finding C3).
+NO_CHANGE_CODES = frozenset(
+    {"invalid_format", "unauthorized", "not_found", "unknown_command"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +247,68 @@ async def _async_record(
     return path
 
 
+def _kept(change: HelperChange) -> dict[str, Any]:
+    """Return what a record keeps from a helper that exists.
+
+    A save makes a helper's ID and entity ID from its name, so a helper that a save
+    makes again can get other ones. The record keeps the old entity ID for the
+    automations that name it (finding C9).
+    """
+    return {
+        "helper_id": change.helper_id,
+        "entity_id": change.entity_id,
+        **(change.now or {}),
+    }
+
+
+async def _async_unchanged(
+    hass: HomeAssistant, context: Context | None, change: HelperChange, record_path: str
+) -> None:
+    """Refuse when the helper changed while the tool wrote its record.
+
+    The record write waits in the executor, and the UI can change the helper then,
+    outside this integration's lock (finding C1).
+    """
+    assert change.helper_id is not None
+    try:
+        again: dict[str, Any] | None = await _async_now(
+            hass, context, change.kind, change.helper_id
+        )
+    except WriteRefused:
+        again = None
+    if again != change.now:
+        await hass.async_add_executor_job(remove_record, record_path)
+        raise WriteRefused(
+            "The helper changed while the tool wrote its record, so the tool changed "
+            "nothing. Make a new dry run, and use its change code."
+        )
+
+
+async def _async_change(
+    hass: HomeAssistant,
+    context: Context | None,
+    message: dict[str, Any],
+    record_path: str,
+) -> Any:
+    """Send a command that changes a helper, after its record.
+
+    An error that proves no change removes the record. After another error the
+    change can still happen, so the record stays, and the refusal says so.
+    """
+    try:
+        return await _async_send(hass, context, message)
+    except WriteRefused as error:
+        cause = error.__cause__
+        if isinstance(cause, CommandError) and cause.code in NO_CHANGE_CODES:
+            await hass.async_add_executor_job(remove_record, record_path)
+            raise
+        raise WriteRefused(
+            f"The command {message['type']} ended with no clear result: {error} The "
+            "command can still change the helper, so list the helpers to see its "
+            f"state. The record stays at {record_path}."
+        ) from error
+
+
 async def async_save(
     hass: HomeAssistant,
     context: Context | None,
@@ -266,19 +336,17 @@ async def async_save(
             context,
             tool,
             f"{kind}-{helper_id or 'new'}",
-            None if change.now is None else {"helper_id": helper_id, **change.now},
+            None if change.now is None else _kept(change),
             {"kind": kind, "config": as_json(change.sends)},
         )
+        if helper_id is not None:
+            await _async_unchanged(hass, context, change, record_path)
         action = "create" if helper_id is None else "update"
-        try:
-            item = await _async_send(
-                hass, context, command(kind, action, helper_id, change.sends)
-            )
-        except WriteRefused:
-            # Some rules of a collection run only in the command, after the dry run.
-            # The command changed nothing, so its record goes.
-            await hass.async_add_executor_job(remove_record, record_path)
-            raise
+        # Some rules of a collection run only in the command, after the dry run, and
+        # their refusal removes the record.
+        item = await _async_change(
+            hass, context, command(kind, action, helper_id, change.sends), record_path
+        )
         made_id = str(item[ID])
         items = await _async_send(hass, context, command(kind, "list"))
         held = find_helper(items, made_id)
@@ -329,14 +397,12 @@ async def async_delete(
                 "the dry run. Make a new dry run, and use its change code."
             )
         record_path = await _async_record(
-            hass,
-            context,
-            tool,
-            f"{kind}-{helper_id}",
-            {"helper_id": helper_id, **(change.now or {})},
-            None,
+            hass, context, tool, f"{kind}-{helper_id}", _kept(change), None
         )
-        await _async_send(hass, context, command(kind, "delete", helper_id))
+        await _async_unchanged(hass, context, change, record_path)
+        await _async_change(
+            hass, context, command(kind, "delete", helper_id), record_path
+        )
         items = await _async_send(hass, context, command(kind, "list"))
         held = find_helper(items, helper_id)
     return HelperApplied(

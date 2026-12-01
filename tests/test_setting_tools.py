@@ -12,6 +12,7 @@ import unittest
 
 from support import Context, Hass, RegistryEntry, ToolInput, load
 
+const = load("const")
 setting_tools = load("setting_tools")
 exposure = load("exposure")
 records = load("records")
@@ -60,6 +61,20 @@ class ExposureCase(unittest.TestCase):
 class DryRunTest(ExposureCase):
     """A call with no change code."""
 
+    def test_exposure_store_of_another_form_is_a_refusal_with_the_version(
+        self,
+    ) -> None:
+        # Finding C2: core keeps the store in hass.data, with no public reader.
+        for store in (None, SimpleNamespace()):
+            with self.subTest(store=store):
+                if store is None:
+                    self.hass.data.pop("homeassistant.exposed_entities", None)
+                else:
+                    self.hass.data["homeassistant.exposed_entities"] = store
+                result = self.call(assistant=ASSIST, entity_ids=[LIGHT], expose=True)
+                self.assertTrue(result.error)
+                self.assertIn("does not fit Home Assistant 0.0.0", result.data["error"])
+
     def test_dry_run_shows_each_entity_now_and_changes_nothing(self) -> None:
         result = self.call(
             assistant=ASSIST, entity_ids=[LIGHT, SENSOR, SWITCH], expose=True
@@ -73,6 +88,7 @@ class DryRunTest(ExposureCase):
                 {"entity_id": SWITCH, "exposed_now": False, "changes": True},
             ],
         )
+        self.assertTrue(result.data["next"].startswith(const.SHOW_TEXT))
         self.assertEqual(
             (result.data["dry_run"], result.data["assistant"], result.data["expose"]),
             (True, ASSIST, True),

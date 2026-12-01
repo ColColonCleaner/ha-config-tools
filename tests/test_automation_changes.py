@@ -136,6 +136,37 @@ class PlanSaveTest(ChangeTest):
                 self.assertIn("Home Assistant refuses the configuration", message)
                 self.assertIn(text, message)
 
+    def test_refusal_names_each_fault_that_home_assistant_finds(self) -> None:
+        # Finding B11: core's ValidationErrors holds each fault, and its text gives only
+        # the first one, so a config with two faults needed two dry runs.
+        message = self.refused(
+            automations.async_plan_save(
+                self.hass, "evening", {**NEW, support.REFUSED_KEY: "errors"}
+            )
+        )
+        self.assertIn("first fault", message)
+        self.assertIn("second fault", message)
+
+    def test_id_in_the_config_that_names_another_item_is_refused(self) -> None:
+        # Finding D1: automation__get_config returns the item's id inside config. A save
+        # of that config with no item argument made a second automation.
+        for name in (None, "first"):
+            with self.subTest(name=name):
+                message = self.refused(
+                    automations.async_plan_save(
+                        self.hass, name, {**NEW, "id": "evening"}
+                    )
+                )
+                self.assertIn("'evening'", message)
+        self.assertEqual(self.in_file()[1]["description"], "old text")
+
+    def test_id_in_the_config_that_names_the_saved_item_is_accepted(self) -> None:
+        change = self.run_(
+            automations.async_plan_save(self.hass, "evening", {**NEW, "id": "evening"})
+        )
+        self.assertEqual(change.key, "evening")
+        self.assertEqual(change.new["id"], "evening")
+
     def test_empty_name_is_refused(self) -> None:
         # Finding B5: an empty text became the ID '', which the UI cannot address.
         for name in ("", "  "):
@@ -187,6 +218,37 @@ class SaveTest(ChangeTest):
                 self.hass, automation, config, code, tool=TOOL, context=self.context
             )
         )
+
+    def test_cancelled_call_still_ends_the_reload_after_the_write(self) -> None:
+        # Finding B7: the MCP request's 60s limit or a client that leaves cancelled the
+        # call during the reload, and the file held a change that no reload loaded.
+        change = self.run_(automations.async_plan_save(self.hass, "evening", NEW))
+        self.hass.entity_registry.entries.clear()
+
+        async def scenario():
+            self.hass.reload_gate = asyncio.Event()
+            call = asyncio.ensure_future(
+                automations.async_save(
+                    self.hass,
+                    "evening",
+                    NEW,
+                    change.code,
+                    tool=TOOL,
+                    context=self.context,
+                )
+            )
+            while not self.hass.action_calls:
+                await asyncio.sleep(0)
+            call.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await call
+            self.hass.reload_gate.set()
+            return await self.hass.tasks[-1]
+
+        applied = self.run_(scenario())
+        self.assertEqual(self.in_file()[1], change.new)
+        self.assertEqual(applied.entity_id, "automation.evening")
+        self.assertEqual(self.hass.task_names, ["config_tools save automation evening"])
 
     def test_save_replaces_the_item_in_its_place_and_keeps_the_others(self) -> None:
         change = self.run_(automations.async_plan_save(self.hass, "evening", NEW))
@@ -314,10 +376,18 @@ class SaveTest(ChangeTest):
         self.assertIsNone(self.records()[0]["user_id"])
 
     def test_each_save_uses_the_one_lock_of_the_integration(self) -> None:
+        # Finding B10: the lock must be held while the record and the file are
+        # written, not only exist after the call.
         change = self.run_(automations.async_plan_save(self.hass, "evening", NEW))
+        held: list[bool] = []
+        for name in ("write_record", "_write_if_unchanged"):
+            self.hass.after_executor[name] = lambda: held.append(
+                self.hass.data["config_tools"]["automation_lock"].locked()
+            )
         self.save("evening", NEW, change.code)
         lock = self.hass.data["config_tools"]["automation_lock"]
         self.assertIsInstance(lock, asyncio.Lock)
+        self.assertEqual(held, [True, True])
         self.assertFalse(lock.locked())
 
 

@@ -366,7 +366,9 @@ class HelperCollection:
     def __init__(self, hass: Any, kind: str, optional: tuple[str, ...]) -> None:
         self.hass, self.kind, self.optional = hass, kind, optional
         self.items: dict[str, dict[str, Any]] = {}
-        # The command that gets no answer, for a timeout test.
+        # The command that gets no answer, for a timeout test. A create, an update or a
+        # delete still makes its change, as core's handler goes on after the caller's
+        # wait ends (components/websocket_api/decorators.py).
         self.silent: str | None = None
         # The error message that refuses each create. A collection rule that only the
         # create runs gives such a message, such as a date or a time for an
@@ -405,9 +407,21 @@ class HelperCollection:
             return
         connection.send_result(message["id"], list(self.items.values()))
 
+    def _admin(self, connection: Any, message: dict[str, Any]) -> bool:
+        """Send the error of core's require_admin, which guards each change command."""
+        if connection.user.is_admin:
+            return True
+        connection.send_error(message["id"], "unauthorized", "Unauthorized")
+        return False
+
+    def _answer(
+        self, action: str, connection: Any, message_id: int, result: Any
+    ) -> None:
+        if self.silent != action:
+            connection.send_result(message_id, result)
+
     def _create(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
-        if not connection.user.is_admin:
-            connection.send_error(message["id"], "unauthorized", "Unauthorized")
+        if not self._admin(connection, message):
             return
         if self.refuse_create is not None:
             connection.send_error(message["id"], "invalid_format", self.refuse_create)
@@ -419,9 +433,11 @@ class HelperCollection:
         hass.entity_registry.entries.append(
             RegistryEntry(f"{self.kind}.{helper_id}", helper_id, self.kind)
         )
-        connection.send_result(message["id"], item)
+        self._answer("create", connection, message["id"], item)
 
     def _update(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
+        if not self._admin(connection, message):
+            return
         helper_id = message[f"{self.kind}_id"]
         if helper_id not in self.items:
             connection.send_error(
@@ -429,9 +445,11 @@ class HelperCollection:
             )
             return
         self.items[helper_id] = {"id": helper_id, **self._fields(message)}
-        connection.send_result(message["id"], self.items[helper_id])
+        self._answer("update", connection, message["id"], self.items[helper_id])
 
     def _delete(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
+        if not self._admin(connection, message):
+            return
         helper_id = message[f"{self.kind}_id"]
         if self.items.pop(helper_id, None) is None:
             connection.send_error(
@@ -439,7 +457,7 @@ class HelperCollection:
             )
             return
         hass.entity_registry.async_remove(f"{self.kind}.{helper_id}")
-        connection.send_result(message["id"])
+        self._answer("delete", connection, message["id"], None)
 
 
 EXPOSED_KEY = "homeassistant.exposed_entities"
@@ -546,18 +564,74 @@ REFUSED_KEY = "refused_by_the_stand_in"
 validated: list[tuple[str | None, dict[str, Any]]] = []
 
 
+class ValidationErrors(HomeAssistantError):
+    """Stand-in for helpers.validation_errors.ValidationErrors: all faults of a config.
+
+    Its text is the first fault only, as core's is.
+    """
+
+    def __init__(self, errors: list[Exception]) -> None:
+        super().__init__(errors)
+        self.errors = tuple(errors)
+
+    def __str__(self) -> str:
+        return str(self.errors[0])
+
+
+def _humanize(data: Any, error: Exception) -> str:
+    """Stand-in for helpers.validation_errors.humanize_validation_errors.
+
+    Core gives one line for each fault. This stand-in leaves out the value at each path.
+    """
+    if isinstance(error, ValidationErrors):
+        return "\n".join(str(fault) for fault in error.errors)
+    return str(error)
+
+
 def _refuse_if_marked(config: dict[str, Any]) -> None:
     if config.get(REFUSED_KEY) == "invalid":
         raise Invalid(f"extra keys not allowed @ data['{REFUSED_KEY}']")
     if config.get(REFUSED_KEY) == "error":
         raise HomeAssistantError("the stand-in refuses this configuration")
+    if config.get(REFUSED_KEY) == "errors":
+        raise ValidationErrors(
+            [
+                Invalid("first fault @ data['triggers'][0]"),
+                Invalid("second fault @ data['actions'][1]"),
+            ]
+        )
+
+
+# The older automation keys and the keys that core's validation renames them to, in
+# place (components/automation/config.py, `_backward_compat_schema`).
+AUTOMATION_RENAMES = {
+    "trigger": "triggers",
+    "condition": "conditions",
+    "action": "actions",
+}
 
 
 async def _validate_item(hass: Any, key: str, config: dict[str, Any]) -> Any:
-    """Stand-in for async_validate_config_item of an automation and of a script."""
+    """Stand-in for async_validate_config_item of a script."""
     validated.append((key, config))
     _refuse_if_marked(config)
     return config
+
+
+async def _validate_automation(hass: Any, key: str, config: dict[str, Any]) -> Any:
+    """Stand-in for async_validate_config_item of an automation.
+
+    It renames each older key in the given config, as core's `cv.renamed` does:
+    `value[new_key] = value.pop(old_key)`, so the new key goes to the end.
+    """
+    for old, new in AUTOMATION_RENAMES.items():
+        if old in config:
+            if new in config:
+                raise Invalid(
+                    f"Cannot specify both '{old}' and '{new}'. Please use '{new}' only."
+                )
+            config[new] = config.pop(old)
+    return await _validate_item(hass, key, config)
 
 
 def _validate_scene(config: dict[str, Any]) -> Any:
@@ -567,12 +641,33 @@ def _validate_scene(config: dict[str, Any]) -> Any:
     return config
 
 
+def _slugify(text: str) -> str:
+    """Stand-in for util.slugify on ASCII text, with the separator "_".
+
+    Each run of other characters becomes one "_", with none at either end, and a text
+    with no letter or digit becomes "unknown" (util/__init__.py).
+    """
+    if text == "":
+        return ""
+    slug = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+    return slug or "unknown"
+
+
 def _slug(value: Any) -> str:
-    """Stand-in for helpers.config_validation.slug."""
+    """Stand-in for helpers.config_validation.slug: the text must equal its slug."""
     text = str(value)
-    if not re.fullmatch(r"[a-z0-9_]+", text) or text.startswith("_"):
-        raise Invalid(f"invalid slug {value}")
+    slug = _slugify(text)
+    if text != slug:
+        raise Invalid(f"invalid slug {value} (try {slug})")
     return text
+
+
+def _load_yaml(path: Any) -> Any:
+    """Stand-in for util.yaml.load_yaml, which turns a parse fault into a core error."""
+    try:
+        return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except yaml.YAMLError as error:
+        raise HomeAssistantError(str(error)) from error
 
 
 def _write_atomic(path: str, text: str) -> None:
@@ -606,10 +701,15 @@ def install_stand_ins() -> None:
     flow.InvalidData = type("InvalidData", (Exception,), {})
     flow.UnknownFlow = type("UnknownFlow", (Exception,), {})
     _module("homeassistant.util").slugify = lambda text: str(text).lower()
-    for domain in ("automation", "script"):
-        _module(
-            f"homeassistant.components.{domain}.config"
-        ).async_validate_config_item = _validate_item
+    _module(
+        "homeassistant.components.automation.config"
+    ).async_validate_config_item = _validate_automation
+    _module(
+        "homeassistant.components.script.config"
+    ).async_validate_config_item = _validate_item
+    validation_errors = _module("homeassistant.helpers.validation_errors")
+    validation_errors.ValidationErrors = ValidationErrors
+    validation_errors.humanize_validation_errors = _humanize
     _module("homeassistant.components.scene").PLATFORM_SCHEMA = _validate_scene
     lovelace = _module("homeassistant.components.lovelace.const")
     lovelace.LOVELACE_DATA = "lovelace"
@@ -672,9 +772,7 @@ def install_stand_ins() -> None:
     _module("homeassistant.components.llm").LLMTools = LLMTools
 
     util_yaml = _module("homeassistant.util.yaml")
-    util_yaml.load_yaml = lambda path: yaml.safe_load(
-        Path(path).read_text(encoding="utf-8")
-    )
+    util_yaml.load_yaml = _load_yaml
     util_yaml.dump = lambda value: yaml.safe_dump(
         value, default_flow_style=False, allow_unicode=True, sort_keys=False
     )
@@ -810,7 +908,15 @@ class Hass:
         )
         self.entity_registry = EntityRegistry()
         self.ran_in_executor: list[str] = []
+        # A function to run after the executor function with this name, such as a change
+        # by the UI while a tool writes its record. The stand-in's executor runs inline,
+        # so only this hook puts a change between two steps of a tool (finding C10).
+        self.after_executor: dict[str, Any] = {}
         self.task_names: list[str | None] = []
+        self.tasks: list[asyncio.Future[Any]] = []
+        # While it is not set, each reload waits for it, so a test can cancel a call
+        # during the reload (finding B7).
+        self.reload_gate: asyncio.Event | None = None
         # Home Assistant's users by their IDs, and each connection that a call made
         # through the WebSocket API stand-in.
         self.users: dict[str, Any] = {
@@ -892,6 +998,8 @@ class Hass:
         self.action_calls.append((domain, action, data, blocking, context))
         if action != "reload":
             return
+        if self.reload_gate is not None:
+            await self.reload_gate.wait()
         if domain == "automation" and "id" in data:
             self._give_entity("automation", "automation", data["id"], "on")
         elif domain == "script":
@@ -922,11 +1030,18 @@ class Hass:
     def async_create_task(self, coroutine: Any, name: str | None = None) -> Any:
         """Start a coroutine as a task on the running loop, as Home Assistant does."""
         self.task_names.append(name)
-        return asyncio.ensure_future(coroutine)
+        task = asyncio.ensure_future(coroutine)
+        self.tasks.append(task)
+        return task
 
     async def async_add_executor_job(self, function: Any, *arguments: Any) -> Any:
-        self.ran_in_executor.append(getattr(function, "__name__", repr(function)))
-        return function(*arguments)
+        name = getattr(function, "__name__", repr(function))
+        self.ran_in_executor.append(name)
+        result = function(*arguments)
+        after = self.after_executor.pop(name, None)
+        if after is not None:
+            after()
+        return result
 
 
 def for_kind(definitions: Any, kind: Any) -> SimpleNamespace:
@@ -944,7 +1059,6 @@ def for_kind(definitions: Any, kind: Any) -> SimpleNamespace:
     return SimpleNamespace(
         WriteRefused=definitions.WriteRefused,
         item_key=bound(definitions.item_key),
-        async_get=bound(definitions.async_get),
         async_plan_save=bound(definitions.async_plan_save),
         async_plan_delete=bound(definitions.async_plan_delete),
         async_save=bound(definitions.async_save),
