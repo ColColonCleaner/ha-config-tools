@@ -63,6 +63,7 @@ from collections.abc import Callable, Mapping, Sequence
 import io
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -205,12 +206,52 @@ def python_check(arguments: Sequence[str], environment: Mapping[str, str]) -> Re
     return done.returncode == 0, done.stdout + done.stderr
 
 
+def tested_version() -> str:
+    """Return TESTED_VERSION from the converter's mapping module, read as text."""
+    mapping = ROOT / "custom_components" / "config_tools" / "converter" / "mapping.py"
+    found = re.search(
+        r'^TESTED_VERSION = "([^"]+)"$',
+        mapping.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if found is None:
+        raise ValueError(f"{mapping} holds no TESTED_VERSION")
+    return found.group(1)
+
+
+def core_source_version(folder: Path) -> str | None:
+    """Return the version that a core clone's homeassistant/const.py names, or None."""
+    try:
+        text = (folder / "homeassistant" / "const.py").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    parts = [
+        re.search(rf"^{name}: Final = (.+)$", text, re.MULTILINE)
+        for name in ("MAJOR_VERSION", "MINOR_VERSION", "PATCH_VERSION")
+    ]
+    if None in parts:
+        return None
+    return ".".join(part.group(1).strip().strip('"') for part in parts if part)
+
+
 def full_type_check(environment: Mapping[str, str]) -> Result:
-    """Run the type check that reads the source of Home Assistant core."""
+    """Run the type check that reads the source of Home Assistant core.
+
+    The clone must hold the version that the tests ran against, or the check would
+    pass against a stale clone (finding D10).
+    """
     if not environment.get("MYPYPATH"):
         return False, (
             "MYPYPATH is not set. It names a clone of Home Assistant core, and "
             "mypy-homeassistant.ini says how to make the clone."
+        )
+    found = core_source_version(Path(environment["MYPYPATH"]))
+    wanted = tested_version()
+    if found != wanted:
+        return False, (
+            f"MYPYPATH names a core source of version {found}, and the tests ran "
+            f"against {wanted}. Clone the core source at the tag {wanted}, as "
+            "mypy-homeassistant.ini says."
         )
     arguments = dict(PYTHON_CHECKS)[FULL_TYPE_CHECK]
     return python_check(arguments, environment)
@@ -237,6 +278,28 @@ def integration_tar() -> bytes:
         for path in tracked_files():
             archive.add(ROOT / path, arcname=path, recursive=False)
     return stream.getvalue()
+
+
+def build() -> tuple[bytes | None, str]:
+    """Return the integration's tar stream, or None and the reason why none exists.
+
+    The stream is made before a command starts, so its fault is never reported as a
+    missing program (finding D8). A tracked file that is gone raises OSError, and a git
+    that fails raises CalledProcessError.
+    """
+    try:
+        return integration_tar(), ""
+    except subprocess.CalledProcessError as error:
+        text = (error.stderr or b"").decode("utf-8", errors="replace").strip()
+        return None, (
+            f"git ls-files ended with exit code {error.returncode}, so no build "
+            f"exists: {text}"
+        )
+    except OSError as error:
+        return (
+            None,
+            f"The build cannot read a tracked file, so no build exists: {error}",
+        )
 
 
 def hassfest_command(ssh_arguments: str | None) -> list[str]:
@@ -271,10 +334,13 @@ def hassfest_verdict(returncode: int, output: str) -> bool:
 def hassfest_check(environment: Mapping[str, str]) -> Result:
     """Run hassfest on the integration in a container, and return its verdict."""
     command = hassfest_command(environment.get("CONFIG_TOOLS_HASSFEST_SSH"))
+    stream, fault = build()
+    if stream is None:
+        return False, fault
     try:
         done = subprocess.run(
             command,
-            input=integration_tar(),
+            input=stream,
             env=without_git(environment),
             capture_output=True,
             check=False,
@@ -318,10 +384,13 @@ def integration_check(environment: Mapping[str, str]) -> Result:
                 f"build went to the test instance, and no integration test ran.\n{output}"
             )
     command = shlex.split(environment[DEPLOY_VARIABLE])
+    stream, fault = build()
+    if stream is None:
+        return False, f"{fault}\nNo build went to the test instance.\n{output}"
     try:
         deployed = subprocess.run(
             command,
-            input=integration_tar(),
+            input=stream,
             env=without_git(environment),
             capture_output=True,
             check=False,
@@ -346,10 +415,12 @@ def tree_check(environment: Mapping[str, str]) -> Result:
     change that the commit leaves out, and "??" is an untracked file. In a pre-commit
     hook, git gives the commit's index also for a commit that names its paths. Git's
     hooks document does not say so, and a test in tests/test_validate.py holds it.
-    This check keeps git's variables, because they name that index.
+    This check keeps git's variables, because they name that index. The option
+    --untracked-files=all shows each untracked file, also when the setting
+    status.showUntrackedFiles hides them (finding D9).
     """
     done = subprocess.run(
-        ["git", "status", "--porcelain"],
+        ["git", "status", "--porcelain", "--untracked-files=all"],
         cwd=ROOT,
         env=dict(environment),
         capture_output=True,

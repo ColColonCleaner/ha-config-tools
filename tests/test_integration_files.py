@@ -64,10 +64,29 @@ class FilesTest(unittest.TestCase):
         self.assertTrue((PACKAGE / "translations" / "en.json").is_file())
         self.assertFalse((PACKAGE / "strings.json").exists())
 
-    def test_texts_hold_the_step_and_the_abort_of_a_second_entry(self) -> None:
+    def test_texts_hold_the_step_and_no_abort_text(self) -> None:
+        # Finding D14: core aborts a second flow itself, with its own translation
+        # domain (config_entries.py, reason single_instance_allowed), so an abort text
+        # here is never shown.
         config = _json(PACKAGE / "translations" / "en.json")["config"]
         self.assertEqual(config["step"]["user"]["title"], const.TITLE)
-        self.assertIn("single_instance_allowed", config["abort"])
+        self.assertNotIn("abort", config)
+
+    def test_marketplace_file_holds_only_documented_keys(self) -> None:
+        # Finding D18: the Marketplace ignores each other key
+        # (marketplace/reference/hacs-json.md, section Keys).
+        documented = {
+            "name",
+            "content_in_root",
+            "filename",
+            "zip_release",
+            "persistent_directory",
+            "homeassistant",
+            "hide_default_branch",
+            "hacs",
+            "country",
+        }
+        self.assertLessEqual(set(_json(ROOT / "hacs.json")), documented)
 
     def test_marketplace_file_names_the_integration_and_a_minimum_version(self) -> None:
         listing = _json(ROOT / "hacs.json")

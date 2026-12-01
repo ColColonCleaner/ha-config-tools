@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from typing import Any
 import unittest
 from unittest import mock
 
@@ -125,9 +127,10 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual(set(steps), in_script)
         self.assertEqual(len(steps), len(_validate.PYTHON_CHECKS))
 
-    def test_workflow_runs_the_hassfest_action_whose_image_the_script_runs(
-        self,
-    ) -> None:
+    def test_hassfest_action_and_the_script_image_are_each_pinned(self) -> None:
+        # Finding D10: the old name claimed that both run one image. The action runs
+        # the untagged image, and the script runs a fixed digest, so the test checks
+        # only that each one is pinned.
         workflow = (ROOT / ".github" / "workflows" / "validate.yaml").read_text(
             encoding="utf-8"
         )
@@ -165,6 +168,11 @@ class ChecksTest(unittest.TestCase):
         # The README and the changelog tell a user which version the converter takes.
         for name in ("README.md", "CHANGELOG.md"):
             self.assertIn(tags[0], (ROOT / name).read_text(encoding="utf-8"), name)
+        # The Marketplace offers a release only to this version or a later one
+        # (finding D11).
+        listing = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
+        self.assertEqual(listing["homeassistant"], tags[0])
+        self.assertIn("`hacs.json`", (ROOT / "CONTRIBUTING.md").read_text("utf-8"))
 
     def test_run_holds_each_check_one_time_with_the_integration_tests_last(
         self,
@@ -211,6 +219,47 @@ class ChecksTest(unittest.TestCase):
         passed, output = _validate.full_type_check({})
         self.assertFalse(passed)
         self.assertIn("MYPYPATH is not set", output)
+
+    def test_full_type_check_fails_for_core_source_of_another_version(self) -> None:
+        # Finding D10: a stale clone passed, because the check only tested that the
+        # variable had a value.
+        with tempfile.TemporaryDirectory() as folder:
+            const = Path(folder) / "homeassistant" / "const.py"
+            const.parent.mkdir()
+            const.write_text(
+                "MAJOR_VERSION: Final = 2026\n"
+                "MINOR_VERSION: Final = 11\n"
+                'PATCH_VERSION: Final = "3"\n',
+                encoding="utf-8",
+            )
+            ran: list[Any] = []
+            with mock.patch.object(
+                _validate, "python_check", lambda *a: ran.append(a) or (True, "")
+            ):
+                passed, output = _validate.full_type_check({"MYPYPATH": folder})
+        self.assertFalse(passed)
+        self.assertIn("2026.11.3", output)
+        self.assertIn(_validate.tested_version(), output)
+        self.assertEqual(ran, [])
+
+    def test_full_type_check_runs_for_core_source_of_the_tested_version(self) -> None:
+        major, minor, patch = _validate.tested_version().split(".")
+        with tempfile.TemporaryDirectory() as folder:
+            const = Path(folder) / "homeassistant" / "const.py"
+            const.parent.mkdir()
+            const.write_text(
+                f"MAJOR_VERSION: Final = {major}\n"
+                f"MINOR_VERSION: Final = {minor}\n"
+                f'PATCH_VERSION: Final = "{patch}"\n',
+                encoding="utf-8",
+            )
+            ran: list[Any] = []
+            with mock.patch.object(
+                _validate, "python_check", lambda *a: ran.append(a) or (True, "")
+            ):
+                passed, _output = _validate.full_type_check({"MYPYPATH": folder})
+        self.assertTrue(passed)
+        self.assertEqual(len(ran), 1)
 
 
 class HassfestTest(unittest.TestCase):
@@ -268,6 +317,24 @@ class HassfestTest(unittest.TestCase):
         # A run with no result line, such as a docker error, is no pass.
         self.assertFalse(verdict(0, ""))
         self.assertFalse(verdict(125, _PASS_OUTPUT))
+
+    def test_build_that_cannot_be_made_names_its_reason(self) -> None:
+        # Finding D8: a tracked file that is gone, and a git that fails, were reported
+        # as a missing docker, or ended the run with a traceback.
+        gone = "custom_components/config_tools/no_such_file.py"
+        failed = subprocess.CalledProcessError(
+            128, ["git", "ls-files"], stderr=b"fatal: not a git repository"
+        )
+        for patch, text in (
+            ({"return_value": [gone]}, "no_such_file.py"),
+            ({"side_effect": failed}, "not a git repository"),
+        ):
+            with self.subTest(text=text):
+                with mock.patch.object(_validate, "tracked_files", **patch):
+                    passed, output = _validate.hassfest_check({})
+                self.assertFalse(passed)
+                self.assertIn(text, output)
+                self.assertNotIn("is not on this machine", output)
 
     def test_missing_program_is_a_failed_check_and_no_crash(self) -> None:
         saved = _validate.HASSFEST_DOCKER
@@ -390,6 +457,20 @@ class IntegrationCheckTest(unittest.TestCase):
         self.assertFalse(passed)
         self.assertIn("exit code 3", output)
         self.assertIn("no integration test ran", output)
+        self.assertEqual(self.ran, [])
+
+    def test_build_that_cannot_be_made_names_its_reason_and_deploys_nothing(
+        self,
+    ) -> None:
+        # Finding D8: the tar build ran inside the catch for a missing program, so a
+        # tracked file that is gone was reported as a missing deploy program.
+        gone = "custom_components/config_tools/no_such_file.py"
+        with mock.patch.object(_validate, "tracked_files", return_value=[gone]):
+            passed, output = _validate.integration_check(self._environment())
+        self.assertFalse(passed)
+        self.assertIn("no_such_file.py", output)
+        self.assertNotIn("is not on this machine", output)
+        self.assertFalse(self.seen.exists())
         self.assertEqual(self.ran, [])
 
     def test_missing_deploy_program_is_a_failed_check_and_no_crash(self) -> None:
@@ -520,6 +601,14 @@ class TreeTest(unittest.TestCase):
         self.assertEqual(self._tree_check(), (True, ""))
 
     def test_untracked_file_fails(self) -> None:
+        (self.repo / "new.txt").write_text("x\n", encoding="utf-8")
+        passed, output = self._tree_check()
+        self.assertFalse(passed)
+        self.assertIn("?? new.txt", output)
+
+    def test_untracked_file_fails_when_git_hides_untracked_files(self) -> None:
+        # Finding D9: with status.showUntrackedFiles=no, git status gives no "??" line.
+        _git(self.repo, "config", "status.showUntrackedFiles", "no")
         (self.repo / "new.txt").write_text("x\n", encoding="utf-8")
         passed, output = self._tree_check()
         self.assertFalse(passed)

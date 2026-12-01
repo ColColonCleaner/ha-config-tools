@@ -121,7 +121,7 @@ A new version shows under **Settings → Updates**. After an update, restart Hom
 
 ### Manual
 
-Download the newest [release]'s source code(https://github.com/ColColonCleaner/ha-config-tools/releases), and unpack it. Copy its folder `custom_components/config_tools` into your `config/custom_components/` folder and restart Home Assistant.
+Download the newest release's source code from the [releases page](https://github.com/ColColonCleaner/ha-config-tools/releases), and unpack it. Copy its folder `custom_components/config_tools` into your `config/custom_components/` folder and restart Home Assistant.
 
 ## Setup
 

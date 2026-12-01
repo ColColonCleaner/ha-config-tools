@@ -165,6 +165,13 @@ def publish(
         ) from err
     except urllib.error.URLError as err:
         raise ReleaseError(f"GitHub did not answer: {err.reason}") from err
+    except OSError as err:
+        # A timeout or a reset after the request went out (finding D13). URLError is an
+        # OSError too, so this catch comes after it.
+        raise ReleaseError(
+            f"The connection to GitHub ended before its whole answer: {err!r}. The "
+            "release can exist. Check the releases page before a second run."
+        ) from err
     if status != CREATED:
         raise ReleaseError(
             f"GitHub answered {status} to the request that creates the release {tag}, "

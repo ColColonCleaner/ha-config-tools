@@ -66,6 +66,10 @@ class Instance:
         self.url = url.rstrip("/")
         self._token = token
         self._request_id = 0
+        # urlopen reads each proxy variable in the environment, and each request holds
+        # the admin token, so the opener uses no proxy, as the WebSocket connection
+        # does (finding D17).
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def request(
         self, method: str, path: str, body: Any = None, accept: str = "application/json"
@@ -81,7 +85,7 @@ class Instance:
         if data is not None:
             request.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+            with self._opener.open(request, timeout=REQUEST_TIMEOUT) as response:
                 text = response.read().decode("utf-8")
                 return response.status, (json.loads(text) if text else None)
         except urllib.error.HTTPError as error:
@@ -390,7 +394,14 @@ class Instance:
             for part in result.get("content", [])
             if part.get("type") == "text"
         ]
-        data = json.loads(texts[0]) if texts else None
+        if not texts:
+            return ToolReply(error=bool(result.get("isError")), data=None)
+        try:
+            data = json.loads(texts[0])
+        except ValueError:
+            # The MCP server gives a HomeAssistantError from a tool as the text
+            # "Error calling tool: ..." (components/mcp_server/server.py, finding D17).
+            return ToolReply(error=True, data={"error": texts[0]})
         return ToolReply(error=bool(result.get("isError")), data=data)
 
     def entity_of(self, kind: str, key: str, present: bool = True) -> str | None:

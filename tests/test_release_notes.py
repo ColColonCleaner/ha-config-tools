@@ -265,6 +265,17 @@ class PublishTest(unittest.TestCase):
         with self.assertRaisesRegex(_release.ReleaseError, "did not answer"):
             self._publish()
 
+    def test_connection_that_ends_during_the_answer_is_reported(self) -> None:
+        # Finding D13: a timeout or a reset after the request went out raised a plain
+        # OSError, so the run ended with a traceback.
+        for fault in (TimeoutError("timed out"), ConnectionResetError("reset")):
+            with self.subTest(fault=type(fault).__name__):
+                self.answer = fault
+                with self.assertRaisesRegex(
+                    _release.ReleaseError, "Check the releases page"
+                ):
+                    self._publish()
+
 
 class PublishCommandTest(unittest.TestCase):
     """The command with --publish, against a scratch repository."""
@@ -296,6 +307,19 @@ class PublishCommandTest(unittest.TestCase):
             json.loads(request.data)["body"].startswith("The first paragraph.")
         )
         self.assertNotIn(ENVIRONMENT["GITHUB_TOKEN"], out)
+
+    def test_notes_with_no_publish_go_to_the_standard_output_as_utf_8(self) -> None:
+        # Finding D13: no test reached this path, which writes to the stream's buffer.
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="utf-8")
+        with contextlib.redirect_stdout(out):
+            code = _release.main(["v1.2.3"], ENVIRONMENT, self._opener)
+        out.flush()
+        self.assertEqual(code, 0)
+        self.assertTrue(
+            raw.getvalue().decode("utf-8").startswith("The first paragraph.")
+        )
+        self.assertEqual(self.requests, [])
 
     def test_wrong_tag_sends_no_request(self) -> None:
         code, _out, errors = self._main("v1.2.2", "--publish")

@@ -75,6 +75,18 @@ class DryRunTest(ExposureCase):
                 self.assertTrue(result.error)
                 self.assertIn("does not fit Home Assistant 0.0.0", result.data["error"])
 
+    def test_entity_with_no_stored_value_shows_its_default_exposure(self) -> None:
+        # Finding D16: core gives the default exposure for an entity with no stored
+        # value (exposed_entities.py, async_get_should_expose), and the stand-in gave
+        # False.
+        self.hass.exposure.defaults[SWITCH] = True
+        result = self.call(assistant=ASSIST, entity_ids=[SWITCH], expose=False)
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(
+            result.data["entities"],
+            [{"entity_id": SWITCH, "exposed_now": True, "changes": True}],
+        )
+
     def test_dry_run_shows_each_entity_now_and_changes_nothing(self) -> None:
         result = self.call(
             assistant=ASSIST, entity_ids=[LIGHT, SENSOR, SWITCH], expose=True

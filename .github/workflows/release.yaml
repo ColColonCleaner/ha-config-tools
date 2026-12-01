@@ -17,14 +17,26 @@ on:
         required: true
         type: string
 
-# A release needs write access to the contents. Each permission that this list does not
-# name is "none".
+# The workflow reads only. The release job alone gets write access to the contents. Each
+# permission that a list does not name is "none".
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  # The same checks as the workflow Validate, on the tag's commit, before any release
+  # (finding D2). A called workflow from this repository comes from the caller's commit,
+  # and its checkout follows the caller's ref, which is a branch in a manual run. So the
+  # call names the tag. The workflow's permissions stay at read.
+  validate:
+    uses: ./.github/workflows/validate.yaml
+    with:
+      ref: refs/tags/${{ inputs.tag || github.ref_name }}
   release:
+    needs: validate
     runs-on: ubuntu-latest
+    # A release needs write access to the contents.
+    permissions:
+      contents: write
     env:
       # A pushed tag gives its own name. In a manual run, the ref is the branch that got the
       # run, so the input names the tag. The steps read the name from this variable and
@@ -37,12 +49,17 @@ jobs:
       # The action is named by the commit of its tag v7, because this job holds a token
       # with write access and a commit cannot move. The token does not stay in the
       # checkout's git configuration.
+      # fetch-depth 0 fetches each branch's history, for the check that the commit is on
+      # main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
+          fetch-depth: 0
       # Stops the job unless the checked out commit is the tag's commit.
       - run: test "$(git rev-parse HEAD)" = "$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}")"
+      # Stops the job unless main holds the tag's commit (finding D2).
+      - run: git merge-base --is-ancestor HEAD origin/main
       # The script refuses a tag that is not "v" plus the manifest's version at this commit,
       # and a changelog with no entry for the version. Only this step gets the token.
       - run: python3 scripts/release_notes.py "$TAG" --publish

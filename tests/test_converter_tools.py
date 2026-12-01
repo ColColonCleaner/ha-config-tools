@@ -334,6 +334,79 @@ class ConvertTest(ToolsCase):
         self.assertEqual(self.hass.data[const.DOMAIN]["converter_runs"], {})
         self.assertEqual(self.hass.task_names, ["config_tools convert 0a1b2c3d"])
 
+    def test_call_with_other_arguments_starts_its_own_run(self) -> None:
+        # Finding D15: a call with the same batch and another timeout joined the first
+        # run and got its result.
+        started: list[tuple[Any, ...]] = []
+
+        async def scenario() -> int:
+            gate = asyncio.Event()
+
+            async def slow_convert(
+                api: Any, entity_ids: Any, batch: Any, timeout: Any
+            ) -> dict[str, Any]:
+                started.append((tuple(entity_ids), timeout))
+                await gate.wait()
+                return {"batch": batch, "converted": []}
+
+            with (
+                mock.patch.object(engine, "convert", slow_convert),
+                mock.patch.object(converter_tools, "WAIT", 0.01),
+            ):
+                for more in ({}, {"timeout": 30}):
+                    await self.call(
+                        converter_tools.ConvertEntitiesTool,
+                        entity_ids=[ZERO],
+                        batch="0a1b2c3d",
+                        **more,
+                    )
+                runs = len(self.hass.data[const.DOMAIN]["converter_runs"])
+                gate.set()
+                await asyncio.sleep(0.01)
+            return runs
+
+        self.assertEqual(asyncio.run(scenario()), 2)
+        self.assertEqual(started, [((ZERO,), 120), ((ZERO,), 30)])
+
+    def test_result_of_a_run_that_ended_before_the_call_says_so(self) -> None:
+        # Finding D15: a call after the run ended got that run's old result with no
+        # sign, also after the caller corrected the cause.
+        async def scenario() -> list[Any]:
+            gate = asyncio.Event()
+
+            async def failing_convert(
+                api: Any, entity_ids: Any, batch: Any, timeout: Any
+            ) -> dict[str, Any]:
+                await gate.wait()
+                raise engine.Stop("the YAML definition is still in its file")
+
+            arguments = {"entity_ids": [ZERO], "batch": "0a1b2c3d"}
+            with (
+                mock.patch.object(engine, "convert", failing_convert),
+                mock.patch.object(converter_tools, "WAIT", 0.01),
+            ):
+                first = await self.call(
+                    converter_tools.ConvertEntitiesTool, **arguments
+                )
+                gate.set()
+                await asyncio.sleep(0.01)
+                second = await self.call(
+                    converter_tools.ConvertEntitiesTool, **arguments
+                )
+                third = await self.call(
+                    converter_tools.ConvertEntitiesTool, **arguments
+                )
+            return [first, second, third]
+
+        first, second, third = asyncio.run(scenario())
+        self.assertIs(first.data["running"], True)
+        self.assertTrue(second.error)
+        self.assertIs(second.data["earlier_run"], True)
+        self.assertIn("still in its file", second.data["error"])
+        self.assertIn("A new call starts a new run", second.data["error"])
+        self.assertTrue(third.error)
+        self.assertNotIn("earlier_run", third.data)
+
     def test_wrong_value_types_get_an_error_result(self) -> None:
         # Finding A13: a value that was no list of text raised TypeError in the code.
         cases = (

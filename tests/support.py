@@ -245,7 +245,8 @@ class Tool:
     name: str
     title: str | None = None
     description: str | None = None
-    parameters: Any = None
+    # Core's default is an empty schema (helpers/llm.py, finding D16).
+    parameters: Any = Schema({})
     annotations: ToolAnnotations = ToolAnnotations()
     integration: str | None = None
 
@@ -466,16 +467,21 @@ EXPOSED_KEY = "homeassistant.exposed_entities"
 class Exposure:
     """Stand-in for the object that holds the exposure of entities to assistants.
 
-    An entity with no stored value is not exposed. `ignores` names the entity IDs
-    whose exposure a write does not change.
+    An entity with no stored value gets its default exposure, as core computes one
+    from the domain and the device class (exposed_entities.py). `defaults` holds that
+    default for each entity, and an entity that it does not name is not exposed.
+    `ignores` names the entity IDs whose exposure a write does not change.
     """
 
     def __init__(self) -> None:
         self.values: dict[tuple[str, str], bool] = {}
+        self.defaults: dict[str, bool] = {}
         self.ignores: set[str] = set()
 
     def async_get_should_expose(self, assistant: str, entity_id: str) -> bool:
-        return self.values.get((assistant, entity_id), False)
+        return self.values.get(
+            (assistant, entity_id), self.defaults.get(entity_id, False)
+        )
 
 
 def _expose_entity(hass: Any, assistant: str, entity_id: str, expose: bool) -> None:

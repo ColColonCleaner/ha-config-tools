@@ -5,7 +5,9 @@ Assistant do, and answers a fault there with its own error result (finding H1).
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
+import re
 import tempfile
 from types import SimpleNamespace
 from typing import Any
@@ -90,6 +92,25 @@ class ArgumentTest(unittest.TestCase):
                 result = self.call(tool, {texts[0]: 123})
                 self.assertTrue(result.error)
                 self.assertIn(f"expected str at '{texts[0]}'", result.data["error"])
+
+    def test_changelog_entry_of_the_manifest_version_fits_the_code(self) -> None:
+        # Finding D6: the entry that a release publishes named three tools that are gone
+        # and an older core version.
+        package = Path(tools.__file__).resolve().parent
+        root = package.parents[1]
+        manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
+        changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+        after = changelog.split(f"\n## {manifest['version']}\n", 1)[1]
+        entry = re.split(r"^## ", after, flags=re.MULTILINE)[0]
+        self.assertEqual(
+            set(re.findall(r"config_tools__\w+", entry)),
+            {tool.name for tool in every_tool()},
+        )
+        mapping = (package / "converter" / "mapping.py").read_text(encoding="utf-8")
+        (tested,) = re.findall(r'^TESTED_VERSION = "([^"]+)"$', mapping, re.MULTILINE)
+        self.assertEqual(
+            set(re.findall(r"\b\d{4}\.\d{1,2}\.\d+(?:b\d+)?\b", entry)), {tested}
+        )
 
     def test_each_tool_with_a_change_code_asks_to_show_its_dry_run(self) -> None:
         # Finding D4: the MCP server gives the model no API prompt, so only a tool's

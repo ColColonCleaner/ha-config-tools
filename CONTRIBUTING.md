@@ -112,7 +112,7 @@ The helper tools also use a part of Home Assistant that its developer documents 
 To move the integration to a new version of Home Assistant:
 
 1. Bring the test instance to that version.
-2. Set `TESTED_VERSION` to it. Set the same tag in each command that clones the core source: in this document, in `mypy-homeassistant.ini` and in the Validate workflow. Name the version in the README and in the changelog. A unit test compares these places.
+2. Set `TESTED_VERSION` to it. Set the same tag in each command that clones the core source: in this document, in `mypy-homeassistant.ini` and in the Validate workflow. Set it as the minimum version `homeassistant` in `hacs.json`, so that the Marketplace offers the release to no older version. Name the version in the README and in the changelog. A unit test compares these places.
 3. Clone the core source at that tag for `MYPYPATH`, and run the validation. The second type check finds a changed signature, and the integration tests find a changed form.
 
 ## Terminology

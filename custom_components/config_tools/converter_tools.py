@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine
+import json
 from typing import Any
 
 import probatio
@@ -56,6 +57,10 @@ RUNNING_TEXT = (
     "returns running, and a second call with the same arguments waits for the result."
 )
 _ERRORS = (engine.Stop, engine.ApiError, mapping.Refusal)
+EARLIER_RUN_TEXT = (
+    "This result is from a run that ended before this call. A new call starts a new "
+    "run."
+)
 
 
 def _refused(error: Exception) -> ToolResult:
@@ -79,26 +84,33 @@ def converter_api(hass: HomeAssistant) -> engine.Api:
 
 async def _wait_for_run(
     hass: HomeAssistant,
-    key: tuple[str, str],
+    kind: str,
+    batch: str,
+    arguments: dict[str, Any],
     start: Callable[[], Coroutine[Any, Any, dict[str, Any]]],
 ) -> ToolResult:
-    """Start the run of this key, or find it, and wait for its result.
+    """Start the run for these arguments, or find it, and wait for its result.
 
     The run is a task of Home Assistant, so it goes on when this call ends first. Each
     call that waits when the run ends gets its result, and a later call starts a new run.
+    The key holds each argument, so a call with other arguments starts its own run. A
+    run that ended before the call gives its result one more time, because its caller
+    can have stopped waiting, and the result says so (finding D15).
     """
-    runs: dict[tuple[str, str], asyncio.Task[dict[str, Any]]] = hass.data.setdefault(
-        DOMAIN, {}
-    ).setdefault("converter_runs", {})
+    runs: dict[tuple[str, str, str], asyncio.Task[dict[str, Any]]] = (
+        hass.data.setdefault(DOMAIN, {}).setdefault("converter_runs", {})
+    )
+    key = (kind, batch, json.dumps(arguments, sort_keys=True))
     task = runs.get(key)
+    earlier = task is not None and task.done()
     if task is None:
-        task = hass.async_create_task(start(), f"{DOMAIN} {key[0]} {key[1]}")
+        task = hass.async_create_task(start(), f"{DOMAIN} {kind} {batch}")
         runs[key] = task
     done, _pending = await asyncio.wait({task}, timeout=WAIT)
     if not done:
         running: dict[str, Any] = {
             "running": True,
-            "batch": key[1],
+            "batch": batch,
             "next": f"The run goes on in Home Assistant. It did not end in {WAIT} "
             "seconds. Call this tool again with the same arguments to wait for its "
             "result.",
@@ -107,9 +119,19 @@ async def _wait_for_run(
     # Two calls can wait on one run, and the first one that wakes removes it.
     runs.pop(key, None)
     try:
-        return ToolResult(data=task.result())
+        result = task.result()
     except _ERRORS as error:
-        return _refused(error)
+        if not earlier:
+            return _refused(error)
+        return ToolResult(
+            data={"error": f"{error} {EARLIER_RUN_TEXT}", "earlier_run": True},
+            error=True,
+        )
+    if earlier:
+        return ToolResult(
+            data={**result, "earlier_run": True, "earlier_run_text": EARLIER_RUN_TEXT}
+        )
+    return ToolResult(data=result)
 
 
 def _entity_ids_schema() -> Any:
@@ -220,7 +242,11 @@ class ProveConversionTool(CheckedTool):
         batch: str = arguments["batch"]
         api = converter_api(hass)
         return await _wait_for_run(
-            hass, ("proof", batch), lambda: engine.proof(api, entity_ids, batch)
+            hass,
+            "proof",
+            batch,
+            {"entity_ids": entity_ids},
+            lambda: engine.proof(api, entity_ids, batch),
         )
 
 
@@ -273,7 +299,9 @@ class ConvertEntitiesTool(CheckedTool):
         api = converter_api(hass)
         return await _wait_for_run(
             hass,
-            ("convert", batch),
+            "convert",
+            batch,
+            {"entity_ids": entity_ids, "timeout": timeout},
             lambda: engine.convert(api, entity_ids, batch, timeout),
         )
 
