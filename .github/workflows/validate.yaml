@@ -48,7 +48,7 @@ jobs:
       - run: python3 -m venv .venv
       - run: .venv/bin/python -m pip install ruff==0.17.5
       - run: .venv/bin/python -m ruff check .
-      # The code has the format of the same ruff version.
+      # The code has the same ruff version's format.
       - run: .venv/bin/python -m ruff format --check .
       # The type checks of mypy.ini, which read no Home Assistant.
       - run: .venv/bin/python -m pip install mypy==2.4.1

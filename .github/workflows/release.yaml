@@ -1,6 +1,6 @@
 name: Release
 
-# Makes the GitHub release of a version tag, with the changelog entry of the version as its
+# Makes a version tag's GitHub release, with the version's changelog entry as its
 # notes. The script scripts/release_notes.py holds each check and the request, so that the
 # unit tests cover them. CONTRIBUTING.md, section Releasing, gives the steps before the tag.
 on:
@@ -41,7 +41,7 @@ jobs:
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
-      # Stops the job unless the checked out commit is the commit of the tag.
+      # Stops the job unless the checked out commit is the tag's commit.
       - run: test "$(git rev-parse HEAD)" = "$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}")"
       # The script refuses a tag that is not "v" plus the manifest's version at this commit,
       # and a changelog with no entry for the version. Only this step gets the token.

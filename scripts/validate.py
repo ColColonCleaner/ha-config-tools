@@ -2,8 +2,8 @@
 
     python scripts/validate.py
 
-Run it from any folder, before each commit, with a Python that holds the packages of the
-checks. CONTRIBUTING.md names them with their versions. The script runs the unit tests, the
+Run it from any folder, before each commit, with a Python that holds the checks'
+packages. CONTRIBUTING.md names them with their versions. The script runs the unit tests, the
 static checks and the format check of ruff, both type checks of mypy, hassfest, and the
 integration tests on a test instance of Home Assistant. It prints the result of each
 check. It exits with 1 when a check fails or cannot run, and no option leaves a check out.
@@ -11,7 +11,7 @@ check. It exits with 1 when a check fails or cannot run, and no option leaves a 
 Three checks read values from the environment, in seven variables:
 
 MYPYPATH
-    The path of a clone of Home Assistant core, at the tag of the Home Assistant version
+    The path to a Home Assistant core clone, at the tag for the Home Assistant version
     that runs the integration. mypy-homeassistant.ini says how to make the clone.
 CONFIG_TOOLS_HASSFEST_SSH
     Optional. The arguments of ssh for a host that runs Docker: its options, then the
@@ -28,18 +28,18 @@ CONFIG_TOOLS_TEST_DEPLOY
     the folder custom_components as a tar stream on its standard input, and takes an exit
     code of 0 as a build that is in place. Write its paths with forward slashes.
 CONFIG_TOOLS_TEST_PACKAGE
-    A command that changes a YAML package of the test instance, with no restart of Home
-    Assistant. The test of a conversion adds `<name> <file>` to it, to put a YAML file as
+    A command that changes a YAML package on the test instance, with no restart of Home
+    Assistant. The conversion test adds `<name> <file>` to it, to put a YAML file as
     the package `<name>`, or `--remove <name>`, to remove that package. An exit code of 0
-    says that the configuration of the test instance holds the change and passed the
-    configuration check of Home Assistant. Write its paths with forward slashes.
+    says that the test instance's configuration holds the change and passed Home
+    Assistant's configuration check. Write its paths with forward slashes.
 CONFIG_TOOLS_TEST_VERSION_CHECK
-    Optional. A command that exits with 0 when the test instance runs the version of Home
-    Assistant that the tests must prove, such as the version of the instance that will
-    run the integration. The script runs it before the deploy. When it fails, no build
+    Optional. A command that exits with 0 when the test instance runs the Home Assistant
+    version that the tests must prove, such as the version that the instance which will
+    run the integration runs. The script runs it before the deploy. When it fails, no build
     goes to the test instance, and no integration test runs.
 
-The integration tests are the files of the folder integration_tests. They first wait
+The integration tests are the files in the folder integration_tests. They first wait
 until the instance runs, and they call each tool over MCP, as an MCP client does.
 
 hassfest is the validation of Home Assistant for an integration's manifest, translations,
@@ -85,7 +85,7 @@ PYTHON_CHECKS: tuple[tuple[str, tuple[str, ...]], ...] = (
 # The check that needs MYPYPATH.
 FULL_TYPE_CHECK = "mypy with the types of Home Assistant"
 
-# The image of the hassfest action, by its digest. A tag can move to another image, and a
+# The hassfest action's image, by its digest. A tag can move to another image, and a
 # digest cannot. To take a newer image, pull the tag "latest" on the Docker host, and put
 # the digest that docker prints here.
 HASSFEST_IMAGE = (
@@ -101,10 +101,10 @@ HASSFEST_IN_CONTAINER = (
     "tar -x -o -f - -C /github/workspace"
     " && exec /usr/src/homeassistant/script/hassfest/docker/entrypoint.sh"
 )
-# --pull never: a run never fetches an image. A host with no copy of the image fails.
-# --network none, and no volume: the container reaches no host and no file of the host.
+# --pull never: a run never fetches an image. A host with no image copy fails.
+# --network none, and no volume: the container reaches no host and no host file.
 # --cap-drop ALL and no-new-privileges: the processes in the container hold no capability.
-# The three limits keep a run small beside the other work of the host.
+# The three limits keep a run small beside the host's other work.
 HASSFEST_DOCKER: tuple[str, ...] = (
     "docker",
     "run",
@@ -152,7 +152,7 @@ INTEGRATION_VARIABLES: tuple[str, ...] = (
     "CONFIG_TOOLS_TEST_PACKAGE",
 )
 DEPLOY_VARIABLE = "CONFIG_TOOLS_TEST_DEPLOY"
-# The optional command that checks the version of the test instance before the deploy.
+# The optional command that checks the test instance's version before the deploy.
 VERSION_CHECK_VARIABLE = "CONFIG_TOOLS_TEST_VERSION_CHECK"
 
 type Result = tuple[bool, str]
@@ -164,8 +164,8 @@ def without_git(environment: Mapping[str, str]) -> dict[str, str]:
 
     In a hook, git sets variables such as GIT_DIR and GIT_INDEX_FILE, which name this
     repository. A check that starts git in another folder would then act on this
-    repository: a unit test that made a scratch repository changed the settings of the
-    clone that way. So only the check of the working tree gets these variables.
+    repository: a unit test that made a scratch repository changed the clone's settings
+    that way. So only the working tree check gets these variables.
     """
     return {
         name: value
@@ -187,10 +187,10 @@ def robust_output() -> None:
 
 
 def python_check(arguments: Sequence[str], environment: Mapping[str, str]) -> Result:
-    """Run one Python module in the root of the repository, with the Python of this run.
+    """Run one Python module in the repository's root, with this run's Python.
 
     The module writes its output as UTF-8, which this function reads. With no such
-    setting, a Python on Windows writes to a pipe in the encoding of the system.
+    setting, a Python on Windows writes to a pipe in the system's encoding.
     """
     done = subprocess.run(
         [sys.executable, *arguments],
@@ -230,7 +230,7 @@ def tracked_files() -> list[str]:
 def integration_tar() -> bytes:
     """Return the tracked files of custom_components as a tar stream.
 
-    An untracked file, such as an editor's swap file, stays out of the build.
+    The build leaves out an untracked file, such as an editor's swap file.
     """
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w") as archive:
@@ -344,9 +344,9 @@ def tree_check(environment: Mapping[str, str]) -> Result:
     `git status --porcelain` gives two letters for each path: the state in the index, and
     the state in the working tree against the index. A letter in the second place is a
     change that the commit leaves out, and "??" is an untracked file. In a pre-commit
-    hook, git gives the index of the commit also for a commit that names its paths. The
-    document of the hooks does not say so, and a test in tests/test_validate.py holds it.
-    This check keeps the variables of git, because they name that index.
+    hook, git gives the commit's index also for a commit that names its paths. Git's
+    hooks document does not say so, and a test in tests/test_validate.py holds it.
+    This check keeps git's variables, because they name that index.
     """
     done = subprocess.run(
         ["git", "status", "--porcelain"],
@@ -387,7 +387,7 @@ def tree_check(environment: Mapping[str, str]) -> Result:
 
 
 def checks(environment: Mapping[str, str], tree_is_the_commit: bool) -> list[Check]:
-    """Return each check with its name, in the order of the run."""
+    """Return each check with its name, in run order."""
     found: list[Check] = []
     if tree_is_the_commit:
         found.append(
@@ -418,7 +418,7 @@ def run(to_run: Sequence[Check], show: Callable[[str], None] = print) -> int:
     if failed:
         show(f"{len(failed)} of {len(to_run)} checks failed: {', '.join(failed)}")
         return 1
-    show(f"Each of the {len(to_run)} checks passed.")
+    show(f"All {len(to_run)} checks passed.")
     return 0
 
 

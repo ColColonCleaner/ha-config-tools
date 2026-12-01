@@ -1,9 +1,9 @@
-# The YAML entities for the integration tests of the converter of ha-config-tools.
+# The YAML entities for the ha-config-tools converter's integration tests.
 #
-# A test instance holds this file as a package of its configuration, with the name
-# config_tools_test. CONTRIBUTING.md says how. The tests plan a conversion of each
-# entity here against the helper forms of the instance, and they make the proof helpers
-# of the filter sensor beside it. They never remove a definition of this file, so no
+# A test instance holds this file as a package in its configuration, with the name
+# config_tools_test. CONTRIBUTING.md says how. The tests plan a conversion for each
+# entity here against the instance's helper forms, and they make the filter sensor's
+# proof helpers beside it. They never remove a definition from this file, so no
 # test converts one of these entities.
 #
 # The first sensor holds the version of this file as its state. The tests compare it

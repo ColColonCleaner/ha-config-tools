@@ -6,19 +6,19 @@
 Run the first form before the push of a tag: it shows what the release will say, or why the
 tag is wrong. The script exits with 1, and names the reason, when:
 
-- the tag is not "v" plus the version of the manifest at this commit,
+- the tag is not "v" plus the manifest's version at this commit,
 - CHANGELOG.md has no entry for that version, or an entry with no text,
-- the section "Unreleased" of CHANGELOG.md holds text. A release then would leave a change
-  out of its notes, so each change of the commit belongs to the entry of its version.
+- CHANGELOG.md's section "Unreleased" holds text. A release then would leave a change
+  out of its notes, so each change in the commit belongs to its version's entry.
 
-The notes are the changelog entry of the version, without its heading.
+The notes are the version's changelog entry, without its heading.
 
 The Release workflow runs the second form for a pushed tag. After the same checks, it
-creates the GitHub release of the tag, with the tag as its name and the notes as its text,
-and prints the address of the release. It reads three environment variables, which a
+creates the tag's GitHub release, with the tag as its name and the notes as its text,
+and prints the release's address. It reads three environment variables, which a
 GitHub workflow provides: GITHUB_TOKEN, a token with write access to the repository's
-contents, GITHUB_REPOSITORY, the owner and the name of the repository, and GITHUB_API_URL,
-the root of the API. The script never prints the token.
+contents, GITHUB_REPOSITORY, the repository's owner and name, and GITHUB_API_URL,
+the API's root. The script never prints the token.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = Path("custom_components") / "config_tools" / "manifest.json"
 TAG_PREFIX = "v"
 UNRELEASED = "Unreleased"
-# The version of the GitHub REST API whose document for "Create a release" this script
+# The GitHub REST API version whose document for "Create a release" this script
 # follows.
 API_VERSION = "2026-03-10"
 DEFAULT_API_URL = "https://api.github.com"
@@ -79,7 +79,7 @@ def section(changelog: str, name: str) -> str | None:
 
 
 def notes_for(tag: str, root: Path) -> str:
-    """Return the notes of the release for this tag, or raise ReleaseError."""
+    """Return the release notes for this tag, or raise ReleaseError."""
     version = manifest_version(root)
     if tag != f"{TAG_PREFIX}{version}":
         raise ReleaseError(
@@ -160,19 +160,20 @@ def publish(
     except urllib.error.HTTPError as err:
         text = err.read().decode("utf-8", errors="replace")[:500]
         raise ReleaseError(
-            f"GitHub answered {err.code} to the creation of the release {tag}: {text}"
+            f"GitHub answered {err.code} to the request that creates the release {tag}: "
+            f"{text}"
         ) from err
     except urllib.error.URLError as err:
         raise ReleaseError(f"GitHub did not answer: {err.reason}") from err
     if status != CREATED:
         raise ReleaseError(
-            f"GitHub answered {status} to the creation of the release {tag}, "
+            f"GitHub answered {status} to the request that creates the release {tag}, "
             f"and {CREATED} means that the release exists: {answer[:500]}"
         )
     try:
         return str(json.loads(answer).get("html_url", ""))
     except (ValueError, AttributeError):
-        # The release exists. Its address is only a convenience of the output.
+        # The release exists. Its address is only an output convenience.
         return ""
 
 
