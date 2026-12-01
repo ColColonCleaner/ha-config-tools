@@ -20,12 +20,12 @@ from .setting_tools import setting_tools
 from .tools import all_tools
 
 PROMPT = (
-    "The tools whose names start with config_tools__ read and change what the editors "
-    "of the UI hold: the automations, the scripts, the scenes and the dashboards. A "
+    "The tools whose names start with config_tools__ read and change what the UI "
+    "editors hold: the automations, the scripts, the scenes and the dashboards. A "
     "tool that changes something makes a dry run first: a call with no change_code "
     "changes nothing and returns a change code, and a second call with that code "
-    "makes the change. Show the user the dry run before the second call. Three of the "
-    "tools make a helper of the UI from an entity that a YAML file defines: "
+    "makes the change. Show the user the dry run before the second call. Three "
+    "tools make a UI helper from an entity that a YAML file defines: "
     "config_tools__plan_conversion is their dry run, and its batch code is their "
     "change code. config_tools__list_yaml_entities lists each such entity. config_tools__delete_config_entry deletes a helper or the setup of "
     "an integration, with each entity of it. config_tools__set_exposure exposes "
@@ -43,7 +43,7 @@ def async_get_tools(
 ) -> llm.LLMTools | None:
     """Return the tools for the set "Home Assistant", and None for each other set.
 
-    While no config entry of the integration is loaded, the integration offers no tool.
+    While the integration has no loaded config entry, it offers no tool.
     """
     if api_id != LLM_API_HOME_ASSISTANT:
         return None

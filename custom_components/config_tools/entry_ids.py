@@ -7,9 +7,9 @@ full entry ID, or by the short form that `config__get_config_entries` of Home As
 returns: the domain of its integration, a colon, and the last characters of its entry
 ID, such as `template:X001`.
 
-The data of an entry can hold a login of its integration. So no function here returns
-a value of the data: a tool shows the identity of an entry, and a record keeps the
-options and only the names of the data.
+An entry's data can hold its integration's login. So no function here returns a data
+value: a tool shows an entry's identity, and a record keeps the options and only the
+data's key names.
 """
 
 from __future__ import annotations
@@ -57,10 +57,10 @@ def find_entry(entries: Sequence[Mapping[str, Any]], given: str) -> Mapping[str,
     if not colon or not domain or len(end) < SHORT_ID_LENGTH:
         raise EntryNotFound(
             f"No config entry has the ID {given!r}. Give the full entry ID, or the "
-            f"domain of the integration, a colon and at least {SHORT_ID_LENGTH} of the "
-            "last characters of the entry ID."
+            f"integration's domain, a colon and at least {SHORT_ID_LENGTH} characters "
+            "from the entry ID's end."
         )
-    # Core's resolver of the short form looks the domain up in lower case.
+    # Core's short-form resolver looks the domain up in lower case.
     domain = domain.lower()
     matches = [
         entry
@@ -86,8 +86,8 @@ def described(
 ) -> dict[str, Any]:
     """Return what a tool shows of an entry: its identity, its entities, its devices.
 
-    The view says whether the entry holds setup data, and it holds no value of the
-    data and of the options.
+    The view says whether the entry holds setup data, and it holds no data value and
+    no option value.
     """
     view: dict[str, Any] = {key: entry.get(key) for key in IDENTITY}
     view["holds_setup_data"] = bool(entry.get("data"))

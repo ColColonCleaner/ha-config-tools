@@ -17,7 +17,7 @@ from typing import Any
 
 from .items import as_json
 
-# The folder of the records, below the configuration folder of Home Assistant.
+# The records folder, below Home Assistant's configuration folder.
 RECORD_FOLDER = ("config_tools", "records")
 # The longest part of a file name that comes from an item's ID.
 KEY_LENGTH = 60
@@ -30,8 +30,8 @@ class RecordError(Exception):
 def record_name(time: datetime.datetime, kind: str, key: str) -> str:
     """Return the file name of a record: the UTC time, the kind of item and its ID.
 
-    Each character of the ID that is no letter, digit, hyphen or underscore becomes an
-    underscore, so the ID of an item is never a path.
+    Each ID character that is no letter, digit, hyphen or underscore becomes an
+    underscore, so an item's ID is never a path.
     """
     stamp = time.astimezone(datetime.UTC).strftime("%Y%m%dT%H%M%S%fZ")
     safe = re.sub(r"[^A-Za-z0-9_-]", "_", key)[:KEY_LENGTH]

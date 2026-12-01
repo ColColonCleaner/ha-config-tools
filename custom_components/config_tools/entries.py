@@ -1,8 +1,8 @@
 """The config entries of Home Assistant: what a tool shows of one, and how it deletes one.
 
 A config entry is one helper, or one setup of an integration. Home Assistant removes an
-entry with each entity of it, and with each device that no other entry holds, as the
-menu item Delete of the UI does. The module entry_ids holds how a caller names an entry
+entry with each of its entities, and with each device that no other entry holds, as
+the UI's menu item Delete does. The module entry_ids holds how a caller names an entry
 and what a tool shows of it.
 """
 
@@ -39,11 +39,11 @@ class EntryRemoval:
     entry_id: str
     # The entry as a tool shows it, with its entities and its devices.
     now: dict[str, Any]
-    # What a record keeps of the entry.
+    # What a record keeps from the entry.
     kept: dict[str, Any]
     # The change code of this removal.
     code: str
-    # The state of the entry, such as loaded or setup_retry. The code does not hold
+    # The entry's state, such as loaded or setup_retry. The code does not hold
     # it, because a state can change while the entry stays the same.
     state: str | None = None
 
@@ -130,7 +130,7 @@ async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
     ]
     now = described(plain, entities, devices)
     # The code changes with the options, so an entry that someone edited after the dry
-    # run is not deleted. The code takes no part of the data.
+    # run is not deleted. The code holds no data value.
     code = write_code({"entry": now, "options": change_code(plain["options"])}, None)
     return EntryRemoval(
         entry_id=entry.entry_id,
@@ -142,7 +142,7 @@ async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
 
 
 async def async_plan_delete(hass: HomeAssistant, given: str) -> EntryRemoval:
-    """Return what the removal of the entry would remove, and change nothing."""
+    """Return what the entry's removal would remove, and change nothing."""
     return await _async_removal(hass, given)
 
 
@@ -184,7 +184,7 @@ async def async_delete(
         )
         # Home Assistant must end a removal that it started, also when this call ends
         # first. So the removal is a task of Home Assistant, and no end of this call
-        # stops it. The view of the UI for a removal does the same.
+        # stops it. The UI's removal view does the same.
         task = hass.async_create_task(
             hass.config_entries.async_remove(removal.entry_id),
             f"{DOMAIN} remove config entry {removal.entry_id}",

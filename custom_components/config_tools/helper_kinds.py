@@ -3,10 +3,10 @@
 This module imports nothing from Home Assistant.
 
 A storage helper is a helper that the UI makes with no config entry: Home Assistant
-keeps the helpers of one kind together in one file of its storage. The kind is the
-domain of the helper's integration, and it is also the domain of the helper's entity.
-The UI makes, changes, deletes and lists the helpers of a kind with four commands of
-the WebSocket API, and this module builds those commands.
+keeps one kind's helpers together in one storage file. The kind is the domain that the
+helper's integration and the helper's entity share. The UI makes, changes, deletes and
+lists a kind's helpers with four WebSocket API commands, and this module builds those
+commands.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def id_key(kind: str) -> str:
 
 
 def command_type(kind: str, action: str) -> str:
-    """Return the type of the command for an action on a kind."""
+    """Return the command type for an action on a kind."""
     return f"{check_kind(kind)}/{action}"
 
 
@@ -80,7 +80,7 @@ def command(
 def find_helper(
     items: Sequence[Mapping[str, Any]], helper_id: str
 ) -> Mapping[str, Any] | None:
-    """Return the helper of the ID in a list of a kind, or None."""
+    """Return the helper with this ID in a kind's list, or None."""
     for item in items:
         if item.get(ID) == helper_id:
             return item

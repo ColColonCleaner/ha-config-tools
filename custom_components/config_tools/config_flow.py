@@ -1,4 +1,4 @@
-"""The config flow of the integration: one step with no option."""
+"""The integration's config flow: one step with no option."""
 
 from __future__ import annotations
 

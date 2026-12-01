@@ -1,6 +1,6 @@
 """What the tools do with an item of a UI file, with no import from Home Assistant.
 
-An item is one automation, script or scene, as the file of the UI's editor holds it.
+An item is one automation, script or scene, as the UI editor's file holds it.
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ import uuid
 ID_KEY = "id"
 # The number of hexadecimal characters of a change code.
 CHANGE_CODE_LENGTH = 16
-# The keys of an automation that come first in the file, in this order, after the ID. The
-# automation editor of the UI writes an automation in this order.
+# An automation's keys that come first in the file, in this order, after the ID. The
+# UI's automation editor writes an automation in this order.
 AUTOMATION_KEY_ORDER: tuple[str, ...] = (
     "alias",
     "description",
@@ -28,7 +28,7 @@ AUTOMATION_KEY_ORDER: tuple[str, ...] = (
     "actions",
     "action",
 )
-# The same for a scene, as the scene editor of the UI writes it.
+# The same for a scene, as the UI's scene editor writes it.
 SCENE_KEY_ORDER: tuple[str, ...] = ("name", "entities")
 
 
@@ -57,7 +57,7 @@ def change_code(value: Any) -> str:
     """Return the change code of an item: a short code of its content.
 
     Two items have the same code only when their content is the same, whatever the
-    order of their keys. A tool that writes an item takes the code of the item that its
+    order of their keys. A tool that writes an item takes the code for the item that its
     caller read, and refuses the write when the item has another code by then.
     """
     text = json.dumps(
@@ -67,7 +67,7 @@ def change_code(value: Any) -> str:
 
 
 def find_by_id(items: Sequence[Any], key: str) -> dict[str, Any] | None:
-    """Return the first item of the list whose ID is the key, or None."""
+    """Return the list's first item whose ID is the key, or None."""
     for item in items:
         # An item with no ID gives no text, so the key "None" does not find it.
         if isinstance(item, dict) and ID_KEY in item and str(item[ID_KEY]) == key:
@@ -76,11 +76,11 @@ def find_by_id(items: Sequence[Any], key: str) -> dict[str, Any] | None:
 
 
 def write_code(now: Any, new: Any) -> str:
-    """Return the change code of one write: of the item as it is now, and as it will be.
+    """Return one write's change code: for the item as it is now, and as it will be.
 
     A dry run returns this code, and the write takes it back. The write goes on only
     when the item is still as the dry run saw it, and when the new content is the
-    content of the dry run. None stands for an item that does not exist.
+    dry run's content. None stands for an item that does not exist.
     """
     return change_code({"now": now, "new": new})
 
@@ -108,7 +108,7 @@ def ordered_item(
 
 
 def put_item(items: Sequence[Any], key: str, item: dict[str, Any]) -> list[Any]:
-    """Return the list with the item in the place of the first item of that ID.
+    """Return the list with the item replacing the first item that has that ID.
 
     With no item of that ID, the new item is the last one. Each other entry stays as it
     is, also an entry that is no item.

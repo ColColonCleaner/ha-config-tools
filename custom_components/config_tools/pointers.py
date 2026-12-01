@@ -4,12 +4,12 @@ The path is a JSON Pointer of RFC 6901: the empty text for the whole document, o
 `/` and one token for each step, such as `/views/2/cards/0`. In a token, `~1` stands for
 `/` and `~0` stands for `~`. A token of a list is the index of an element.
 
-A change is one operation of a JSON Patch, RFC 6902, of the kind `add`, `remove` or
-`replace`. The kinds `move`, `copy` and `test` of that document are not here. The
-operations of a list apply in their order, each one to the result of the one before.
+A change is one JSON Patch operation, RFC 6902, and its kind is `add`, `remove` or
+`replace`. That RFC's kinds `move`, `copy` and `test` are not here. A list's
+operations apply in their order, each one to the previous one's result.
 
 None stands for a document that does not exist, which RFC 6902 does not know. A
-`remove` of the whole document leaves None, and only an `add` of the whole document
+`remove` on the whole document leaves None, and only an `add` on the whole document
 fits None.
 """
 
@@ -106,7 +106,7 @@ def resolve(document: Any, pointer: str) -> Any:
 
 
 def _parent(document: Any, pointer: str) -> tuple[Any, str]:
-    """Return the value that holds the target of the pointer, and the last token."""
+    """Return the value that holds the pointer's target, and the last token."""
     steps = tokens(pointer)
     value = document
     for token in steps[:-1]:
@@ -140,7 +140,7 @@ def _apply_one(document: Any, kind: str, path: str, value: Any) -> Any:
     """Return the document after one operation. The document itself can change."""
     if path == "":
         if kind in ("remove", "replace") and document is None:
-            raise PointerError(f"A {kind} of the whole document needs a document.")
+            raise PointerError(f"A {kind} on the whole document needs a document.")
         if kind == "remove":
             return None
         if value is None:
@@ -188,7 +188,7 @@ def changes(
 ) -> tuple[Any, list[dict[str, Any]]]:
     """Return the document after the operations, and what each operation changed.
 
-    The given document stays as it is. Each entry of the list holds the kind, the path,
+    The given document stays as it is. Each list entry holds the kind, the path,
     the value at the path before the operation and the value after it. None stands for
     a place that holds nothing. An operation that does not fit refuses the whole list.
     """
@@ -226,7 +226,7 @@ def _count(value: Any) -> int:
 def outline(config: Any) -> dict[str, Any]:
     """Return a short description of a dashboard's configuration.
 
-    It names each key of the top level, and each view with its pointer, its title, its
+    It names each top-level key, and each view with its pointer, its title, its
     URL path, its type, and its number of sections, cards and badges.
     """
     if not isinstance(config, Mapping):

@@ -1,12 +1,12 @@
-"""The dashboards of the UI: what the tools read, and how a tool changes one.
+"""The UI's dashboards: what the tools read, and how a tool changes one.
 
-Home Assistant keeps one object for each dashboard, in the data of its integration
-lovelace, under the URL path of the dashboard. The object loads and saves the whole
-configuration of its dashboard. The default dashboard has the key None there, or the
+Home Assistant keeps one object for each dashboard, in the data that its integration
+lovelace holds, under the dashboard's URL path. The object loads and saves its
+dashboard's whole configuration. The default dashboard has the key None there, or the
 key "lovelace" when it has an entry of its own, and a tool names it "lovelace" in both
 cases. A dashboard with no stored configuration is one that Home Assistant generates.
 
-A change is a list of operations on parts of the configuration, as the module pointers
+A change is a list of operations on configuration parts, as the module pointers
 describes them. The tool builds the new whole configuration and saves it, because Home
 Assistant saves a dashboard only whole. Home Assistant does not validate the
 configuration of a dashboard at a save: a wrong card shows its error in the browser.
@@ -34,7 +34,7 @@ from .items import as_json, change_code, write_code
 from .pointers import PointerError, changes, outline, resolve
 from .records import RECORD_FOLDER, record, record_name, write_record
 
-# The name of the default dashboard in each tool, which is also its URL path.
+# The default dashboard's name in each tool, which is also its URL path.
 DEFAULT_NAME = "lovelace"
 # The kind of item in a record file and in its name.
 RECORD_KIND = "dashboard"
@@ -73,14 +73,14 @@ class DashboardApplied:
 def shown(value: Any) -> Any:
     """Return a part of a configuration as a caller reads it.
 
-    An object and a list become YAML text, as the editor of the UI shows them. A text,
+    An object and a list become YAML text, as the UI editor shows them. A text,
     a number, a truth value and None stay as they are.
     """
     return str(dump(as_json(value))) if isinstance(value, (dict, list)) else value
 
 
 def _data(hass: HomeAssistant) -> Any:
-    """Return the data of the integration lovelace, or refuse when it is not loaded."""
+    """Return the integration lovelace's data, or refuse when it is not loaded."""
     data = hass.data.get(LOVELACE_DATA)
     if data is None:
         raise WriteRefused(
@@ -158,7 +158,7 @@ async def async_list(hass: HomeAssistant) -> list[dict[str, Any]]:
 async def async_get(hass: HomeAssistant, name: str, path: str | None) -> dict[str, Any]:
     """Return the outline of a dashboard, or the part that a path names.
 
-    Both forms hold the change code of the whole configuration.
+    Both forms hold the whole configuration's change code.
     """
     dashboard = _find(hass, name)
     config = await _async_config(dashboard)
@@ -269,8 +269,8 @@ async def async_resources(hass: HomeAssistant) -> dict[str, Any]:
     if getattr(resources, "loaded", True):
         listed = resources.async_items() or []
     else:
-        # The first load of the collection moves the resources of an old default
-        # dashboard into the resource store and saves both files
+        # The collection's first load moves an old default dashboard's resources
+        # into the resource store and saves both files
         # (components/lovelace/resources.py lines 97 to 130 of 2026.11.3). This tool
         # only reads, so it reads the store and leaves the load to Home Assistant.
         stored = await resources.store.async_load()

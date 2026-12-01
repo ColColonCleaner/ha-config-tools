@@ -49,14 +49,14 @@ class HelperChange:
     """What one call would change for one helper."""
 
     kind: str
-    # The ID of the helper. None stands for a helper that the change makes.
+    # The helper's ID. None stands for a helper that the change makes.
     helper_id: str | None
-    # The fields of the helper now and after. None stands for no helper.
+    # The helper's fields now and after. None stands for no helper.
     now: dict[str, Any] | None
     new: dict[str, Any] | None
     # The whole fields that the command of a save sends. None stands for a removal.
     sends: dict[str, Any] | None
-    # The entity of the helper now, or None.
+    # The helper's entity now, or None.
     entity_id: str | None
     # The change code of this change.
     code: str
@@ -138,7 +138,7 @@ def _entity(hass: HomeAssistant, kind: str, helper_id: str) -> str | None:
 async def async_list(
     hass: HomeAssistant, context: Context | None, kind: str
 ) -> list[dict[str, Any]]:
-    """Return each helper of the kind: its ID, its entity ID and its fields."""
+    """Return each helper in the kind: its ID, its entity ID and its fields."""
     _kind(kind)
     _validated(hass, kind, "list", command(kind, "list"))
     items: list[dict[str, Any]] = await _async_send(
@@ -178,8 +178,8 @@ async def async_plan_save(
 ) -> HelperChange:
     """Return what a save would make or change, and change nothing.
 
-    A save of a helper that exists sends the whole fields: the fields of now, with the
-    fields of the call in their place. Home Assistant validates that whole.
+    A save on a helper that exists sends all its fields: the current fields, with the
+    call's fields replacing them. Home Assistant validates that whole set.
     """
     _kind(kind)
     reserved = [key for key in reserved_keys(kind) if key in config]
@@ -196,8 +196,8 @@ async def async_plan_save(
     new = _validated(hass, kind, action, command(kind, action, helper_id, sends))
     held: dict[str, Any] = {"kind": kind, "helper_id": helper_id, "now": now}
     if helper_id is None:
-        # A create has no item of now, so its code holds the IDs that exist. A repeat
-        # of the same create then finds another code, and makes no second helper.
+        # A create has no current item, so its code holds the IDs that exist. A repeated
+        # create then finds another code, and makes no second helper.
         items = await _async_send(hass, context, command(kind, "list"))
         held["ids"] = sorted(str(item[ID]) for item in items)
     code = write_code(held, as_json(config))
@@ -251,7 +251,7 @@ async def async_save(
 ) -> HelperApplied:
     """Make or change the helper, when the code is the change code of this change.
 
-    After the command, the helper's fields come from a new read of the list.
+    After the command, the helper's fields come from a new list read.
     """
     async with _lock(hass):
         change = await async_plan_save(hass, context, kind, helper_id, config)

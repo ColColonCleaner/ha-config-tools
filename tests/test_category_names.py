@@ -28,7 +28,7 @@ class ScopeTest(unittest.TestCase):
     def test_scope_that_the_ui_does_not_show_is_refused(self) -> None:
         with self.assertRaises(category_names.NoScope) as caught:
             category_names.scope_of("sensor.a", "sensors")
-        self.assertIn("no category of the scope 'sensors'", str(caught.exception))
+        self.assertIn("no category scope 'sensors'", str(caught.exception))
         self.assertIn("automation, script, scene, helpers", str(caught.exception))
 
     def test_scope_of_another_domain_is_refused(self) -> None:

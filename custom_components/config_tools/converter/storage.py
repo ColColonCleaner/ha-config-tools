@@ -1,6 +1,6 @@
 """The files that the converter keeps, with no import from Home Assistant.
 
-All files are JSON, in the folder `config_tools/converter` of the configuration folder:
+All files are JSON, in the configuration folder under `config_tools/converter`:
 
     <batch>.json                         the proposal of a dry run
     records/<batch>/<entity ID>.json     the record of one entity, before each change
@@ -16,28 +16,27 @@ import os
 from pathlib import Path
 from typing import Any
 
-# The folder of the converter's files, as the parts of its path in the configuration
-# folder.
+# The converter's file folder, as its path parts in the configuration folder.
 FOLDER: tuple[str, ...] = ("config_tools", "converter")
 
 
 def folder(config_dir: Path) -> Path:
-    """Return the folder of the converter's files."""
+    """Return the converter's file folder."""
     return Path(config_dir).joinpath(*FOLDER)
 
 
 def proposal_path(config_dir: Path, batch: str) -> Path:
-    """Return the path of the proposal of a dry run."""
+    """Return a dry run's proposal path."""
     return folder(config_dir) / f"{batch}.json"
 
 
 def record_path(config_dir: Path, batch: str, entity_id: str) -> Path:
-    """Return the path of the record of one entity of a batch."""
+    """Return the record path for one entity in a batch."""
     return folder(config_dir) / "records" / batch / f"{entity_id}.json"
 
 
 def stages_path(config_dir: Path) -> Path:
-    """Return the path of the file that holds the filter stages."""
+    """Return the path to the file that holds the filter stages."""
     return folder(config_dir) / "stages.json"
 
 
@@ -64,7 +63,7 @@ def write_json(path: Path, value: Any) -> None:
 
 
 def read_json(path: Path) -> Any:
-    """Return the content of the file, or None when the file does not exist."""
+    """Return the file's content, or None when the file does not exist."""
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:

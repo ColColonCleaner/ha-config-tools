@@ -9,10 +9,10 @@ This module needs PyYAML and nothing of Home Assistant.
 - It differs from that loader in three points. It never opens `secrets.yaml`, and
   each other tag, such as `!secret x`, becomes the text `<!secret x>`, a marker with
   no value, which the module mapping refuses. It reads no file outside the
-  configuration folder. It reads the subfolders of an included folder in the order
-  of their names, where that loader takes the order of the operating system.
-- Each mapping keeps the file and the line where it starts, for the record of the
-  converter.
+  configuration folder. It reads an included folder's subfolders in name order,
+  where that loader takes the operating system's order.
+- Each mapping keeps the file and the line where it starts, for the converter's
+  record.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ BLOCK_KEYS: tuple[str, ...] = (
     "variables",
     "trigger_variables",
 )
-# The platforms of the keys `sensor:` and `binary_sensor:` that the converter knows.
+# The platforms under the keys `sensor:` and `binary_sensor:` that the converter knows.
 PLATFORMS: tuple[str, ...] = ("filter", "history_stats", "statistics", "template")
 
 
@@ -94,13 +94,13 @@ def _yaml_files(folder: Path) -> list[Path]:
 
 
 def _tag(loader: _Loader, suffix: str, node: Any) -> Any:
-    """Return the content of the target of an include tag, and a marker for another tag."""
+    """Return an include tag's target content, and a marker for another tag."""
     tag = "!" + suffix
     text = node.value if isinstance(node, yaml.ScalarNode) else ""
     if tag not in INCLUDES:
         return f"<{tag} {text}>".replace(" >", ">")
     if not text:
-        # Without this stop, the target is the folder of the file itself, and a
+        # Without this stop, the target is the file's own folder, and a
         # folder tag then loads that file again with no end.
         file = loader.path.relative_to(loader.root).as_posix()
         line = node.start_mark.line + 1
@@ -191,7 +191,7 @@ def _place(definition: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def entities(config: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Return each YAML entity that the converter knows, in the order of the files.
+    """Return each YAML entity that the converter knows, in file order.
 
     Each one is a dict: `kind` (`template`, `filter`, `history_stats`, `statistics` or
     `legacy_template`), `platform` (the entity domain), `unique_id`, `definition`,
@@ -230,7 +230,7 @@ def entities(config: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _template_entities(block: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Return each entity of one block of the key `template:`."""
+    """Return each entity in one block under the key `template:`."""
     found: list[dict[str, Any]] = []
     meta = {key: block[key] for key in BLOCK_KEYS if key in block}
     triggered = "trigger" in block or "triggers" in block

@@ -2,8 +2,8 @@
 
 An assistant of Home Assistant sees and controls only the entities that are exposed to
 it. `conversation` is Assist, and `cloud.alexa` and `cloud.google_assistant` are the
-two assistants of Home Assistant Cloud. The page of the voice assistants in the UI sets
-the same value, with the same function of Home Assistant.
+two assistants in Home Assistant Cloud. The UI's voice assistants page sets the same
+value, with the same Home Assistant function.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ class ExposureChange:
 
     assistant: str
     expose: bool
-    # For each entity ID of the call, in its order: whether it is exposed now.
+    # For each entity ID in the call, in its order: whether it is exposed now.
     now: dict[str, bool]
     # The change code of this change.
     code: str
@@ -45,7 +45,7 @@ class ExposureChange:
 
 @dataclass(frozen=True, slots=True)
 class ExposureApplied:
-    """A change of the exposure that is made."""
+    """An exposure change that is made."""
 
     assistant: str
     expose: bool

@@ -1,14 +1,14 @@
-"""The calls of Home Assistant that the engine of the converter needs.
+"""The Home Assistant calls that the converter's engine needs.
 
-This module is the only part of the converter that reaches Home Assistant, and it stays
+This module is the only converter part that reaches Home Assistant, and it stays
 thin: each method makes one call and decides nothing. The class `engine.Api` lists the
 methods.
 
-The helper forms are the config flows of the integrations, started through the flow
+The helper forms are the integrations' config flows, started through the flow
 manager as the frontend starts them. `er._serialize_aliases` and
-`er._deserialize_aliases` are private functions of the entity registry. They give the
-stored form of the aliases. The template sensor form checks its unit and its state class
-with two private functions of its config flow, after its schema. The engine stops on a
+`er._deserialize_aliases` are private functions in the entity registry. They give the
+aliases' stored form. The template sensor form checks its unit and its state class
+with two private functions in its config flow, after its schema. The engine stops on a
 version other than the tested one, because a release can change a private function.
 """
 
@@ -224,7 +224,7 @@ class Api:
     def move_entity(
         self, entity_id: str, platform: str, entry_id: str, unique_id: str
     ) -> None:
-        # Core looks for an equal unique ID only in the old platform of the entry
+        # Core looks for an equal unique ID only in the entry's old platform
         # (helpers/entity_registry.py lines 2147 to 2155 of 2026.11.3), so the new
         # platform is checked here.
         domain = entity_id.split(".", 1)[0]

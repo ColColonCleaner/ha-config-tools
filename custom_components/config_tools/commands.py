@@ -1,11 +1,10 @@
-"""One command of the WebSocket API of Home Assistant, sent from inside Home Assistant.
+"""One Home Assistant WebSocket API command, sent from inside Home Assistant.
 
-Some functions of the UI have no other interface than a command of the WebSocket API,
-such as the helpers of a storage collection. This module gives such a command to Home
-Assistant as its WebSocket server gives it the message of a browser: through an object
-of ActiveConnection for one user, and its method async_handle. Home Assistant then
-validates the command with its own schema, checks the rights of the user, and runs the
-code of the UI.
+Some UI functions have no interface other than a WebSocket API command, such as a
+storage collection's helpers. This module gives such a command to Home Assistant as its
+WebSocket server gives it a browser's message: through an ActiveConnection object for
+one user, and its method async_handle. Home Assistant then validates the command with
+its own schema, checks the user's rights, and runs the UI's code.
 
 The developer documents of Home Assistant describe the WebSocket API for a client
 outside Home Assistant, and no call of it from an integration. So this module follows
@@ -30,7 +29,7 @@ from .definitions import WriteRefused
 _LOGGER = logging.getLogger(__name__)
 # How long a call waits for the result of its command, in seconds.
 TIMEOUT = 30
-# The ID of the one message of a connection.
+# The ID for a connection's one message.
 MESSAGE_ID = 1
 
 
@@ -75,8 +74,8 @@ async def async_command(
         ):
             reply.set_result(decoded)
 
-    # A new connection names itself as the current connection of its context. A copy
-    # of the context keeps that out of the context of this call.
+    # A new connection names itself as its context's current connection. A context copy
+    # keeps that out of this call's context.
     context = contextvars.copy_context()
     connection = context.run(
         websocket_api.ActiveConnection,

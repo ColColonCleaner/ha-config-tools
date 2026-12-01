@@ -1,20 +1,20 @@
-"""Plan a batch of the converter, with no import from Home Assistant.
+"""Plan a converter batch, with no import from Home Assistant.
 
-The plan joins three inputs: the entity IDs of the batch, the YAML entities that the
-loader found, and the entries of the entity registry. For each entity ID it gives one
-item with the proposals of the module mapping, or with the reason why the converter
-refuses it.
+The plan joins three inputs: the batch's entity IDs, the YAML entities that the
+loader found, and the entity registry's entries. For each entity ID it gives one
+item with the proposals that the module mapping makes, or with the reason why the
+converter refuses it.
 
 An item is a dict:
 
-    entity_id   the entity ID of the batch
+    entity_id   the entity ID in the batch
     status      `ready` or `refused`
     reason      why the item is refused, else None
-    kind        the kind of the YAML entity, with `file`, `line` and `definition`, its
+    kind        the YAML entity's kind, with `file`, `line` and `definition`, its
                 YAML definition
-    unique_id   the unique ID of the YAML entity, and `registered`, whether a registry
+    unique_id   the YAML entity's unique ID, and `registered`, whether a registry
                 entry exists
-    proposals   for each helper to make, in order: the proposal of the module mapping,
+    proposals   for each helper to make, in order: the module mapping's proposal,
                 or for a filter sensor its stages, each with the stage of
                 `mapping.cascade` under `stage`
 """
@@ -50,8 +50,8 @@ def find_yaml(
 ) -> dict[str, Any] | None:
     """Return the YAML entity of an entity ID, or None.
 
-    The search goes by the unique ID of the registry entry. For an entity with no
-    registry entry, it goes by the `default_entity_id` of the definition.
+    The search goes by the registry entry's unique ID. For an entity with no
+    registry entry, it goes by the definition's `default_entity_id`.
     """
     if entry is not None:
         for item in found:
@@ -76,7 +76,7 @@ def listing(
 ) -> list[dict[str, Any]]:
     """Return each YAML entity that the loader found, as a caller reads it.
 
-    A row has the entity ID of the registry entry with the unique ID of the entity, or
+    A row has the entity ID from the registry entry with the entity's unique ID, or
     the `default_entity_id` of a definition with no registry entry. It has no part of
     the definition.
     """
@@ -86,7 +86,7 @@ def listing(
     rows: list[dict[str, Any]] = []
     for item in found:
         definition = item["definition"]
-        # A template entity of the old form `platform: template` is an entity of the
+        # A template entity in the old form `platform: template` belongs to the
         # integration template too.
         platform = REGISTRY_PLATFORM.get(item["kind"], "template")
         entry = (
@@ -171,7 +171,7 @@ def _item(
         "registered": entry is not None,
     }
     if found_item:
-        # The definition goes into the record of the converter. A convert runs after
+        # The definition goes into the converter's record. A convert runs after
         # the definition left the YAML file, so the dry run must keep it.
         item.update(
             kind=found_item["kind"],
@@ -190,11 +190,11 @@ def plan_batch(
     accept: Mapping[str, Sequence[str]] | None = None,
     states: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return one item for each entity ID of the batch.
+    """Return one item for each entity ID in the batch.
 
     `accept` names, for an entity ID, each loss that the caller accepts for it, such as
-    `icon template`. `states` gives, for the entity ID of an entity with a trigger, the
-    state template of its helper. A fault of the batch itself is a `Refusal`.
+    `icon template`. `states` gives, for an entity with a trigger, its helper's state
+    template by the entity ID. A fault in the batch itself is a `Refusal`.
     """
     if not entity_ids or len(entity_ids) > MAX_BATCH:
         raise mapping.Refusal(

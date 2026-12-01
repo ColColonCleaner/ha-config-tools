@@ -3,8 +3,8 @@
 Home Assistant keeps the categories in its category registry, one set for each scope,
 and the registry entry of an entity holds the ID of its category for each scope. The
 module category_names holds the scopes and how a name finds a category. A tool sets a
-category as the UI does: it makes a category of a new name, and it changes the one
-scope of the entity's categories.
+category as the UI does: it makes a category with a new name, and it changes one
+scope in the entity's categories.
 """
 
 from __future__ import annotations
@@ -33,13 +33,13 @@ class CategoryChange:
 
     entity_id: str
     scope: str
-    # The name of the entity's category now and after. None stands for no category.
+    # The entity's category name now and after. None stands for no category.
     now: str | None
     new: str | None
-    # The ID of the category after the change. None stands for no category, and for a
+    # The category's ID after the change. None stands for no category, and for a
     # category that the change makes.
     new_id: str | None
-    # True when no category of the new name exists yet.
+    # True when no category with the new name exists yet.
     makes_category: bool
     # The change code of this change.
     code: str
@@ -52,7 +52,7 @@ class CategoryApplied:
     entity_id: str
     scope: str
     before: str | None
-    # The name of the category that the entity holds after the change, or None.
+    # The category name that the entity holds after the change, or None.
     after: str | None
     # True when that category is the one that the call asked for.
     as_asked: bool
@@ -141,8 +141,8 @@ async def async_apply(
         change = plan(hass, entity_id, name, given_scope)
         if code != change.code:
             raise WriteRefused(
-                "The change code is not the code of this change. Either the category "
-                "of the entity or the categories of the scope changed after the dry "
+                "The change code is not the code of this change. Either the entity's "
+                "category or the scope's categories changed after the dry "
                 "run, or this call names other values than the dry run. Make a new "
                 "dry run, and use its change code."
             )
