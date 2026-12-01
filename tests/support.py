@@ -1,6 +1,6 @@
 """The helpers that the tests share.
 
-`load` loads one module of the integration without a Home Assistant installation.
+`load` loads one integration module without a Home Assistant installation.
 `install_stand_ins` puts stand-ins for the modules of Home Assistant that the integration
 imports, and for its schema library probatio, into `sys.modules`. `Hass` is a stand-in
 for the Home Assistant object, with a configuration folder and an entity registry.
@@ -28,9 +28,9 @@ PACKAGE = ROOT / "custom_components" / PACKAGE_NAME
 
 
 def load(name: str):
-    """Load one module of the integration, such as "items", with the stand-ins in place.
+    """Load one integration module, such as "items", with the stand-ins in place.
 
-    A module that another module of the integration imports loads by the same way,
+    A module that another integration module imports loads by the same way,
     because the package stand-in names the integration's folder.
     """
     install_stand_ins()
@@ -74,7 +74,7 @@ def _where(path: list[Any]) -> str:
 
 
 def _check(validator: Any, value: Any, path: list[Any]) -> Any:
-    """Return the value after one validator of the forms that the tools use.
+    """Return the value after one validator from the tools' forms.
 
     The rules follow the source of probatio 0.13.0, which core pins: a type is a bare
     `isinstance`, so `True` passes as an `int` (`src/probatio/_compile.py` lines 183 to
@@ -135,7 +135,7 @@ class Schema:
 
 
 class All:
-    """Stand-in for probatio.All: each validator in turn, on the value of the one before."""
+    """Stand-in for probatio.All: each validator in turn, on the previous one's value."""
 
     def __init__(self, *validators: Any) -> None:
         self.validators = validators
@@ -291,7 +291,7 @@ WEBSOCKET_KEY = "websocket_api"
 class ActiveConnection:
     """Stand-in for websocket_api.ActiveConnection: it runs one registered command.
 
-    A command is registered in `hass.data` under the domain of the WebSocket API, as
+    A command is registered in `hass.data` under the WebSocket API's domain, as
     (handler, schema). The answer goes to the function that the connection got: a
     result as JSON bytes, and an error as a dict, as Home Assistant sends them.
     """
@@ -349,10 +349,11 @@ class HelperCollection:
     def __init__(self, hass: Any, kind: str, optional: tuple[str, ...]) -> None:
         self.hass, self.kind, self.optional = hass, kind, optional
         self.items: dict[str, dict[str, Any]] = {}
-        # The command that gets no answer, for a test of the wait.
+        # The command that gets no answer, for a timeout test.
         self.silent: str | None = None
-        # The text of a refusal of each create, as a rule of the collection that only
-        # the create runs gives one, such as a date or a time for an input_datetime.
+        # The error message that refuses each create. A collection rule that only the
+        # create runs gives such a message, such as a date or a time for an
+        # input_datetime.
         self.refuse_create: str | None = None
         commands = hass.data.setdefault(WEBSOCKET_KEY, {})
         for action in ("list", "create", "update", "delete"):
@@ -493,7 +494,7 @@ class Dashboard:
 
 
 class Resources:
-    """Stand-in for the collection of the dashboard resources, which loads one time."""
+    """Stand-in for the dashboard resource collection, which loads one time."""
 
     def __init__(self, items: list[dict[str, Any]]) -> None:
         self.items = items
@@ -579,7 +580,7 @@ def install_stand_ins() -> None:
 
     _module("homeassistant.exceptions").HomeAssistantError = HomeAssistantError
     # The names that the module converter.api imports. No unit test calls that module:
-    # the tests of the converter's tools give the engine a stand-in of their own.
+    # the converter tools' tests give the engine a stand-in of their own.
     _module("homeassistant.const").__version__ = "0.0.0"
     flow = _module("homeassistant.data_entry_flow")
     flow.FlowResultType = SimpleNamespace(
@@ -664,7 +665,7 @@ def install_stand_ins() -> None:
 
 @dataclass(frozen=True, slots=True)
 class RegistryEntry:
-    """Stand-in for an entry of the entity registry."""
+    """Stand-in for an entity registry entry."""
 
     entity_id: str
     unique_id: str
@@ -672,13 +673,13 @@ class RegistryEntry:
     config_entry_id: str | None = None
     name: str | None = None
     original_name: str | None = None
-    # The ID of the entity's category, for each scope.
+    # The entity's category ID, for each scope.
     categories: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
 class Category:
-    """Stand-in for an entry of the category registry."""
+    """Stand-in for a category registry entry."""
 
     category_id: str
     name: str
@@ -728,7 +729,7 @@ class ConfigEntry:
 
 @dataclass(slots=True)
 class Device:
-    """Stand-in for an entry of the device registry."""
+    """Stand-in for a device registry entry."""
 
     name: str | None
     config_entries: set[str]
@@ -778,9 +779,9 @@ class Hass:
     executor and of each action call.
 
     An action call of `automation.reload` does what Home Assistant does for an
-    automation of the UI's file: the automation gets an entity `automation.<its ID>`
+    automation in the UI's file: the automation gets an entity `automation.<its ID>`
     with the state "on", when the entity registry holds none for it. An action call of
-    `script.reload` or `scene.reload` gives an entity to each item of the file that has
+    `script.reload` or `scene.reload` gives an entity to each item in the file that has
     none: `script.<its object ID>` with the state "off", or `scene.<its ID>` with the
     state "unknown".
     """
@@ -793,8 +794,8 @@ class Hass:
         self.entity_registry = EntityRegistry()
         self.ran_in_executor: list[str] = []
         self.task_names: list[str | None] = []
-        # The users of Home Assistant by their IDs, and each connection of the stand-in
-        # for the WebSocket API that a call made.
+        # Home Assistant's users by their IDs, and each connection that a call made
+        # through the WebSocket API stand-in.
         self.users: dict[str, Any] = {
             "user-1": SimpleNamespace(id="user-1", is_admin=True),
             "user-2": SimpleNamespace(id="user-2", is_admin=False),
@@ -891,7 +892,7 @@ class Hass:
             self.state_values[entity_id] = state
 
     def async_create_task(self, coroutine: Any, name: str | None = None) -> Any:
-        """Start a coroutine as a task of the running loop, as Home Assistant does."""
+        """Start a coroutine as a task on the running loop, as Home Assistant does."""
         self.task_names.append(name)
         return asyncio.ensure_future(coroutine)
 
@@ -901,10 +902,10 @@ class Hass:
 
 
 def for_kind(definitions: Any, kind: Any) -> SimpleNamespace:
-    """Return the functions of the module definitions with the kind already given.
+    """Return the definitions module's functions with the kind already given.
 
-    A test of one kind then calls `async_save(hass, name, ...)`, and the kind is the
-    second argument of the real call.
+    A test for one kind then calls `async_save(hass, name, ...)`, and the kind is the
+    real call's second argument.
     """
 
     def bound(function: Any) -> Any:

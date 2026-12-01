@@ -90,7 +90,7 @@ class DashboardCase(unittest.TestCase):
 
 
 class FrameTest(unittest.TestCase):
-    """What each of the four tools declares."""
+    """What each tool declares, for all four."""
 
     def test_four_tools_have_the_prefix_and_name_the_integration(self) -> None:
         tools = dashboard_tools.dashboard_tools()
@@ -128,7 +128,7 @@ class FrameTest(unittest.TestCase):
 
 
 class ListTest(DashboardCase):
-    """The list of the dashboards."""
+    """The dashboard list."""
 
     def test_list_names_each_dashboard_with_its_entry_and_its_views(self) -> None:
         result = self.call(dashboard_tools.ListDashboardsTool)
@@ -436,7 +436,7 @@ class ResourcesTest(DashboardCase):
     """The resources that the dashboards load."""
 
     def test_resources_come_from_the_store_with_no_load(self) -> None:
-        # The first load of the collection can move resources and save two files, and
+        # The collection's first load can move resources and save two files, and
         # the tool only reads (L8).
         first = self.call(dashboard_tools.ListDashboardResourcesTool)
         second = self.call(dashboard_tools.ListDashboardResourcesTool)

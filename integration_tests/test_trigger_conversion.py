@@ -4,10 +4,10 @@ The helper form of a template entity has no trigger. So an entity with a trigger
 a helper that stores its value, an automation with its trigger that writes the value,
 and a template helper that shows it. The test makes the first two with the tools for a
 storage helper and for an automation, and the third with the converter. It measures the
-behaviour of the YAML entity first, and then the same behaviour of the three parts.
+YAML entity's behaviour first, and then the same behaviour in the three parts.
 
-The storing helper and the automation take the name of the entity. So the three parts
-have one object ID in three domains, and a search for it shows the three. The automation
+The storing helper and the automation take the entity's name. So the three parts have
+one object ID in three domains, and a search for it shows the three. The automation
 gets a category, which groups the automations of this kind.
 """
 
@@ -30,7 +30,7 @@ PACKAGE = "config_tools_trigger"
 FILE = Path(__file__).parent / "fixtures" / "config_tools_trigger.yaml"
 SOURCE = "binary_sensor.config_tools_trigger_source"
 HELD_TITLE = "Config Tools Trigger Held"
-# The object ID of the YAML entity, which the timer and the automation take too.
+# The YAML entity's object ID, which the timer and the automation take too.
 OBJECT_ID = "config_tools_trigger_held"
 HELD = f"binary_sensor.{OBJECT_ID}"
 TIMER_ID = OBJECT_ID
@@ -38,7 +38,7 @@ TIMER = f"timer.{OBJECT_ID}"
 AUTOMATION = OBJECT_ID
 AUTOMATION_ENTITY = f"automation.{OBJECT_ID}"
 CATEGORY = "Config Tools Trigger Test"
-# The auto_off time of the YAML entity, in seconds, which is the duration of the timer.
+# The YAML entity's auto_off time, in seconds, which is the timer's duration.
 HOLD = 3
 STATE = f"{{{{ is_state('{TIMER}', 'active') }}}}"
 AUTOMATION_CONFIG: dict[str, Any] = {
@@ -158,8 +158,8 @@ class TriggerConversionTest(unittest.TestCase):
         ]
         self.assertIsNone(yaml_entry["config_entry_id"])
 
-        # The storing helper and the automation, each with its tool and with the name of
-        # the entity. Each one gets the object ID of the entity in its own domain.
+        # The storing helper and the automation, each with its tool and with the
+        # entity's name. Each one gets the entity's object ID in its own domain.
         timer = self.apply(
             SAVE_HELPER,
             kind="timer",

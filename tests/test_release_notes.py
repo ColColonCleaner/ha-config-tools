@@ -161,7 +161,7 @@ class _Response:
         return self._body
 
 
-# The values of a workflow run, with a text in the place of the token.
+# A workflow run's values, with placeholder text in the token's place.
 ENVIRONMENT = {
     "GITHUB_TOKEN": "text-in-the-place-of-the-token",
     "GITHUB_REPOSITORY": "owner/name",
@@ -321,7 +321,7 @@ class PublishCommandTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
-    """The command line of the script, against this repository."""
+    """The script's command line, against this repository."""
 
     def test_this_repository_has_an_entry_for_its_manifest_version(self) -> None:
         version = _release.manifest_version(ROOT)

@@ -1,7 +1,7 @@
 """The tools for the storage helpers, and the command that they send.
 
-The stand-in for Home Assistant holds the helpers of two kinds with their four
-commands, and a stand-in for a connection of the WebSocket API runs a command.
+The stand-in for Home Assistant holds helpers of two kinds with their four commands,
+and a stand-in for a WebSocket API connection runs a command.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ class HelperCase(unittest.TestCase):
 
 
 class CommandTest(HelperCase):
-    """One command of the WebSocket API from inside Home Assistant."""
+    """One WebSocket API command from inside Home Assistant."""
 
     def send(self, message: dict[str, Any], user_id: str | None = "user-1") -> Any:
         return asyncio.run(commands.async_command(self.hass, user_id, message))
@@ -205,7 +205,7 @@ class SaveTest(HelperCase):
         self.assertEqual(self.texts.items, {})
 
     def test_change_code_of_a_create_makes_one_helper_only(self) -> None:
-        # A repeat of the apply call with the same code must not make a second helper
+        # A repeated apply call with the same code must not make a second helper
         # (M6).
         arguments = {"kind": "input_text", "config": {"name": "Note"}}
         dry = self.call(helper_tools.SaveHelperTool, **arguments)

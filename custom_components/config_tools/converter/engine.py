@@ -700,8 +700,8 @@ class _Run:
         for key in ATTRIBUTES:
             now = storage.plain(state["attributes"].get(key))
             if key == UNIT and old_unit is not None:
-                # The helper must show the unit that the YAML entity showed. The unit of
-                # the form can differ from it, where Home Assistant converts the unit.
+                # The helper must show the unit that the YAML entity showed. The form's
+                # unit can differ from it, where Home Assistant converts the unit.
                 if now != old_unit:
                     differ.append(
                         f"{key} is {now!r}, and the YAML entity had {old_unit!r}"

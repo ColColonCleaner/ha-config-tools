@@ -1,4 +1,4 @@
-"""The read of one automation from the file of the UI's automation editor."""
+"""Reading one automation from the UI automation editor's file."""
 
 from __future__ import annotations
 

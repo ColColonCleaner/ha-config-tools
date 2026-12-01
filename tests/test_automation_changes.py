@@ -1,4 +1,4 @@
-"""The save and the delete of one automation of the UI's file."""
+"""Saving and deleting one automation in the UI's file."""
 
 from __future__ import annotations
 
@@ -234,7 +234,7 @@ class SaveTest(ChangeTest):
 
     def test_code_of_a_dry_run_is_refused_for_another_content(self) -> None:
         change = self.run_(automations.async_plan_save(self.hass, "evening", NEW))
-        other = {**NEW, "description": "not the text of the dry run"}
+        other = {**NEW, "description": "not the dry run's text"}
         self.refused(
             automations.async_save(
                 self.hass,

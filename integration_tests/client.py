@@ -1,8 +1,8 @@
-"""The client of the integration tests: an administrator of a test instance of Home Assistant.
+"""The integration tests' client: an administrator on a Home Assistant test instance.
 
 The tests speak to the instance as an MCP client does: one JSON-RPC request in each HTTP POST
-to the endpoint of the tool set "Home Assistant". They also use the endpoints of the UI's
-editors, to make their test items and to read what Home Assistant holds.
+to the endpoint for the tool set "Home Assistant". They also use the UI editors' endpoints,
+to make their test items and to read what Home Assistant holds.
 
 Two environment variables name the instance, and a third one gives the tests a way to
 its YAML files. CONTRIBUTING.md says how to set them.
@@ -13,7 +13,7 @@ CONFIG_TOOLS_TEST_URL
 CONFIG_TOOLS_TEST_TOKEN
     A long-lived access token of an administrator of that instance.
 CONFIG_TOOLS_TEST_PACKAGE
-    A command that changes a YAML package of the test instance, with no restart of Home
+    A command that changes a YAML package on the test instance, with no restart of Home
     Assistant. The tests add `<name> <file>` to it, to put a YAML file as the package
     `<name>`, or `--remove <name>`, to remove that package.
 """
@@ -70,7 +70,7 @@ class Instance:
     def request(
         self, method: str, path: str, body: Any = None, accept: str = "application/json"
     ) -> tuple[int, Any]:
-        """Send one request, and return the status and the JSON of the answer.
+        """Send one request, and return the status and the answer's JSON.
 
         An answer with an error status returns its status and the start of its text.
         """
@@ -114,7 +114,7 @@ class Instance:
         return [entry for entry in entries if entry.get("domain") == domain]
 
     def make_template_sensor(self, name: str, state: str) -> str:
-        """Make a template sensor helper, as the helper form of the UI does.
+        """Make a template sensor helper, as the UI's helper form does.
 
         Return the entry ID of its config entry.
         """
@@ -138,9 +138,7 @@ class Instance:
             "DELETE", f"/api/config/config_entries/entry/{entry_id}"
         )
         if status != 200:
-            raise RuntimeError(
-                f"The delete of the entry {entry_id} gave {status}: {body}"
-            )
+            raise RuntimeError(f"Deleting the entry {entry_id} gave {status}: {body}")
 
     def state(self, entity_id: str) -> dict[str, Any] | None:
         """Return the state of an entity with its attributes, or None for no state."""
@@ -170,15 +168,15 @@ class Instance:
         )
 
     def registry_entities(self) -> list[dict[str, Any]]:
-        """Return each entry of the entity registry, as the UI reads the list."""
+        """Return each entity registry entry, as the UI reads the list."""
         (reply,) = self.websocket({"type": "config/entity_registry/list"})
         if not reply["success"]:
-            raise RuntimeError(f"The list of the registry failed: {reply['error']}")
+            raise RuntimeError(f"The registry list failed: {reply['error']}")
         entries: list[dict[str, Any]] = reply["result"]
         return entries
 
     def update_registry(self, entity_id: str, **changes: Any) -> None:
-        """Change settings of a registry entry, as the entity's dialog of the UI does."""
+        """Change a registry entry's settings, as the UI's entity dialog does."""
         (reply,) = self.websocket(
             {
                 "type": "config/entity_registry/update",
@@ -192,7 +190,7 @@ class Instance:
             )
 
     def registry_entry(self, entity_id: str) -> dict[str, Any]:
-        """Return one entry of the entity registry with its settings, as the UI reads it."""
+        """Return one entity registry entry with its settings, as the UI reads it."""
         (reply,) = self.websocket(
             {"type": "config/entity_registry/get", "entity_id": entity_id}
         )
@@ -204,17 +202,17 @@ class Instance:
         return entry
 
     def categories(self, scope: str) -> list[dict[str, Any]]:
-        """Return the categories of one scope, as a page of the UI reads them."""
+        """Return one scope's categories, as a UI page reads them."""
         (reply,) = self.websocket(
             {"type": "config/category_registry/list", "scope": scope}
         )
         if not reply["success"]:
-            raise RuntimeError(f"The list of the categories failed: {reply['error']}")
+            raise RuntimeError(f"The category list failed: {reply['error']}")
         listed: list[dict[str, Any]] = reply["result"]
         return listed
 
     def make_category(self, scope: str, name: str) -> str:
-        """Make a category, as a page of the UI does, and return its ID."""
+        """Make a category, as a UI page does, and return its ID."""
         (reply,) = self.websocket(
             {"type": "config/category_registry/create", "scope": scope, "name": name}
         )
@@ -224,7 +222,7 @@ class Instance:
         return category_id
 
     def delete_category(self, scope: str, category_id: str) -> None:
-        """Delete a category, as a page of the UI does."""
+        """Delete a category, as a UI page does."""
         self.websocket(
             {
                 "type": "config/category_registry/delete",
@@ -234,7 +232,7 @@ class Instance:
         )
 
     def storage_helpers(self, kind: str) -> list[dict[str, Any]]:
-        """Return the storage helpers of one kind, as the helpers page of the UI does."""
+        """Return one kind's storage helpers, as the UI's helpers page does."""
         (reply,) = self.websocket({"type": f"{kind}/list"})
         if not reply["success"]:
             raise RuntimeError(f"The list of {kind} helpers failed: {reply['error']}")
@@ -244,25 +242,25 @@ class Instance:
     def change_storage_helper(
         self, kind: str, action: str, helper_id: str, **fields: Any
     ) -> None:
-        """Update or delete one storage helper, as the helpers page of the UI does."""
+        """Update or delete one storage helper, as the UI's helpers page does."""
         (reply,) = self.websocket(
             {"type": f"{kind}/{action}", f"{kind}_id": helper_id, **fields}
         )
         if not reply["success"]:
             raise RuntimeError(
-                f"The {action} of the {kind} helper {helper_id} failed: {reply['error']}"
+                f"The {kind} helper {helper_id}'s {action} failed: {reply['error']}"
             )
 
     def exposed_entities(self) -> dict[str, dict[str, bool]]:
         """Return each exposed entity with its assistants, as the UI reads the list."""
         (reply,) = self.websocket({"type": "homeassistant/expose_entity/list"})
         if not reply["success"]:
-            raise RuntimeError(f"The list of the exposure failed: {reply['error']}")
+            raise RuntimeError(f"The exposure list failed: {reply['error']}")
         exposed: dict[str, dict[str, bool]] = reply["result"]["exposed_entities"]
         return exposed
 
     def expose(self, assistant: str, entity_id: str, should_expose: bool) -> None:
-        """Set the exposure of one entity, as the page of the voice assistants does."""
+        """Set one entity's exposure, as the voice assistants page does."""
         (reply,) = self.websocket(
             {
                 "type": "homeassistant/expose_entity",
@@ -275,7 +273,7 @@ class Instance:
             raise RuntimeError(f"The exposure of {entity_id} failed: {reply['error']}")
 
     def remove_registry_entry(self, entity_id: str) -> None:
-        """Remove a registry entry, as the entity's dialog of the UI does."""
+        """Remove a registry entry, as the UI's entity dialog does."""
         (reply,) = self.websocket(
             {"type": "config/entity_registry/remove", "entity_id": entity_id}
         )
@@ -303,7 +301,7 @@ class Instance:
             raise RuntimeError(f"The delete of {entity_id} gave {status}: {body}")
 
     def reload_yaml(self, *domains: str) -> None:
-        """Reload the YAML configuration of each domain, as the YAML page of the UI does."""
+        """Reload each domain's YAML configuration, as the UI's YAML page does."""
         for domain in domains:
             status, body = self.request("POST", f"/api/services/{domain}/reload", {})
             if status != 200:
@@ -364,7 +362,7 @@ class Instance:
         return {tool["name"]: tool for tool in listed}
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolReply:
-        """Call one tool of the tool set "Home Assistant"."""
+        """Call one tool in the tool set "Home Assistant"."""
         reply = self.mcp("tools/call", {"name": name, "arguments": arguments})
         if "error" in reply:
             return ToolReply(error=True, data=None, protocol_error=reply["error"])
@@ -380,8 +378,8 @@ class Instance:
     def entity_of(self, kind: str, key: str, present: bool = True) -> str | None:
         """Wait until Home Assistant holds an entity for the item, or none.
 
-        Return the entity ID of the item, or None when no entity holds it. The state
-        of an automation and of a scene names the item's ID in an attribute. A script
+        Return the item's entity ID, or None when no entity holds it. An automation's
+        state and a scene's state name the item's ID in an attribute. A script
         has no such attribute, and its entity is `script.` and its object ID. The wait
         ends after 20 s with an error.
         """
@@ -416,17 +414,17 @@ class Instance:
         return self.entity_of("automation", key, present)
 
     def editor(self, kind: str, key: str) -> str:
-        """Return the path of the endpoint of the UI's editor for one item."""
+        """Return the UI editor's endpoint path for one item."""
         return f"/api/config/{kind}/config/{key}"
 
     def delete_if_present(self, kind: str, key: str) -> None:
-        """Delete a test item through the endpoint of the UI's editor."""
+        """Delete a test item through the UI editor's endpoint."""
         status, _body = self.request("GET", self.editor(kind, key))
         if status == 200:
             self.request("DELETE", self.editor(kind, key))
 
     def delete_automation_if_present(self, key: str) -> None:
-        """Delete a test automation through the endpoint of the UI's editor."""
+        """Delete a test automation through the UI editor's endpoint."""
         self.delete_if_present("automation", key)
 
     def websocket(self, *commands: dict[str, Any]) -> list[dict[str, Any]]:
@@ -506,18 +504,18 @@ class Instance:
             return config
         if reply["error"].get("code") == "config_not_found":
             return None
-        raise RuntimeError(f"The read of the dashboard failed: {reply['error']}")
+        raise RuntimeError(f"The dashboard read failed: {reply['error']}")
 
     def save_dashboard_config(self, url_path: str, config: dict[str, Any]) -> None:
-        """Save the whole configuration of a dashboard, as the editor of the UI does."""
+        """Save a dashboard's whole configuration, as the UI editor does."""
         (reply,) = self.websocket(
             {"type": "lovelace/config/save", "url_path": url_path, "config": config}
         )
         if not reply["success"]:
-            raise RuntimeError(f"The save of the dashboard failed: {reply['error']}")
+            raise RuntimeError(f"The dashboard save failed: {reply['error']}")
 
     def dashboard_resources(self) -> list[dict[str, Any]]:
-        """Return the resources of the dashboards, as the UI reads them."""
+        """Return the dashboards' resources, as the UI reads them."""
         (reply,) = self.websocket({"type": "lovelace/resources"})
         if not reply["success"]:
             raise RuntimeError(f"The list of resources failed: {reply['error']}")
@@ -526,15 +524,15 @@ class Instance:
 
 
 def package_command(*arguments: str) -> None:
-    """Run the command that changes a YAML package of the test instance.
+    """Run the command that changes a YAML package on the test instance.
 
     A missing variable is an error and no skipped test, as for the instance itself.
     """
     command = os.environ.get(PACKAGE_VARIABLE)
     if not command:
         raise RuntimeError(
-            "The test of a conversion needs a way to the YAML files of the test "
-            f"instance: set {PACKAGE_VARIABLE}."
+            "The conversion test needs a way to the test instance's YAML files: "
+            f"set {PACKAGE_VARIABLE}."
         )
     done = subprocess.run(
         [*shlex.split(command), *arguments],

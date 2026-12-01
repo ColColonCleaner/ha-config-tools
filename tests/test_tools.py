@@ -1,4 +1,4 @@
-"""The tools of the integration, and what Home Assistant gets from llm.py."""
+"""The integration's tools, and what Home Assistant gets from llm.py."""
 
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ class WriteToolFrameTest(unittest.TestCase):
 
 
 class WriteToolCallTest(unittest.TestCase):
-    """Calls of the tools save_automation and delete_automation."""
+    """Calls to the tools save_automation and delete_automation."""
 
     CONFIG: ClassVar[dict[str, Any]] = {
         "alias": "Evening lights",

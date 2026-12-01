@@ -221,7 +221,7 @@ class ChangesTest(unittest.TestCase):
         self.assertEqual(done[0]["now"], DASHBOARD)
 
     def test_null_as_the_whole_document_is_refused(self) -> None:
-        # A remove of the root is the one way to delete the stored configuration (L7).
+        # Removing the root is the one way to delete the stored configuration (L7).
         for kind in ("add", "replace"):
             with (
                 self.subTest(kind=kind),

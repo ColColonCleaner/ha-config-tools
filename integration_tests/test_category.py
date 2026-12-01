@@ -1,7 +1,7 @@
-"""The tool that sets the category of an item, on a test instance of Home Assistant.
+"""The tool that sets an item's category, on a test instance of Home Assistant.
 
 Each test makes a template sensor helper, and reads the entity registry and the
-category registry over the WebSocket API of Home Assistant, as the pages of the UI do.
+category registry over Home Assistant's WebSocket API, as the UI's pages do.
 A test deletes the helper and each category that it made.
 """
 
@@ -58,7 +58,7 @@ class CategoryTest(unittest.TestCase):
         return self.call(category, change_code=code)
 
     def names(self) -> dict[str, str]:
-        """Return the test categories of the scope: the name of each, by its ID."""
+        """Return the scope's test categories: each one's name, by its ID."""
         return {
             category["category_id"]: category["name"]
             for category in self.instance.categories(SCOPE)
@@ -66,7 +66,7 @@ class CategoryTest(unittest.TestCase):
         }
 
     def held(self) -> str | None:
-        """Return the ID of the category that the test entity holds in the scope."""
+        """Return the category ID that the test entity holds in the scope."""
         held: str | None = self.instance.registry_entry(ENTITY)["categories"].get(SCOPE)
         return held
 

@@ -92,7 +92,7 @@ class KindTest(unittest.TestCase):
 
 
 class ScriptTest(KindTest):
-    """A script of the script file."""
+    """A script in the script file."""
 
     def in_file(self) -> dict:
         return yaml.safe_load(self.script_file.read_text(encoding="utf-8"))
@@ -215,7 +215,7 @@ class ScriptTest(KindTest):
 
 
 class SceneTest(KindTest):
-    """A scene of the scene file."""
+    """A scene in the scene file."""
 
     def in_file(self) -> list:
         return yaml.safe_load(self.scene_file.read_text(encoding="utf-8"))

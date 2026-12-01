@@ -1,8 +1,8 @@
-"""The script scripts/validate.py runs each check of the validation.
+"""The script scripts/validate.py runs each validation check.
 
 It lets no check pass by default.
 
-The checks of the script and of the Validate workflow must stay the same. hassfest must
+The script's checks and the Validate workflow's checks must stay the same. hassfest must
 run with no network and no volume, from an image that is named by its digest.
 """
 
@@ -75,7 +75,7 @@ def _git(folder: Path, *arguments: str, **environment: str) -> str:
 
 
 class OutputTest(unittest.TestCase):
-    """The text of a check, from its module to the output of the script."""
+    """A check's text, from its module to the script's output."""
 
     def test_python_check_reads_each_character_that_its_module_prints(self) -> None:
         # The outer environment must not give the module its encoding.
@@ -137,7 +137,7 @@ class ChecksTest(unittest.TestCase):
         )
 
     def test_each_place_names_one_tag_of_the_core_source(self) -> None:
-        # The workflow, CONTRIBUTING.md and the settings of the full type check each give
+        # The workflow, CONTRIBUTING.md and the full type check's settings each give
         # the command that clones Home Assistant core. One tag serves all three.
         tags = []
         for name in (
@@ -284,7 +284,7 @@ class IntegrationCheckTest(unittest.TestCase):
     """The check that puts the build on a test instance and runs the integration tests.
 
     No test here reaches an instance. A stand-in for the deploy command records what it
-    got, and a stand-in for the run of the test files records its arguments.
+    got, and a stand-in for the test file run records its arguments.
     """
 
     def setUp(self) -> None:
@@ -474,7 +474,7 @@ class TreeTest(unittest.TestCase):
 
     Each test runs with the variables that git gives a hook, which name a decoy
     repository here. In a real hook they name this repository, and a scratch repository
-    that took them changed the settings of the clone.
+    that took them changed the clone's settings.
     """
 
     def setUp(self) -> None:
@@ -550,7 +550,7 @@ class TreeTest(unittest.TestCase):
     def test_hook_of_a_commit_that_names_its_paths_sees_the_index_of_that_commit(
         self,
     ) -> None:
-        # The document of the git hooks does not state this, and the check rests on it.
+        # The githooks documentation does not state this, and the check rests on it.
         seen = self.repo / "seen-by-the-hook.txt"
         hook = self.repo / ".git" / "hooks" / "pre-commit"
         hook.parent.mkdir(parents=True, exist_ok=True)
@@ -562,7 +562,7 @@ class TreeTest(unittest.TestCase):
         hook.chmod(0o755)
         for name in ("a.txt", "b.txt"):
             (self.repo / name).write_text("two\n", encoding="utf-8")
-        # Nothing is staged. The commit names one of the two changed files.
+        # Nothing is staged. The commit names one changed file, and a second one stays.
         _git(
             self.repo,
             "commit",

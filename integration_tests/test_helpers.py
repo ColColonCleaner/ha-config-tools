@@ -1,7 +1,7 @@
 """The three tools for the storage helpers, on a test instance of Home Assistant.
 
-A test makes a helper of each of the nine kinds with the tool, and reads the helpers
-over the WebSocket API of Home Assistant, as the helpers page of the UI does. A test
+A test makes one helper for all nine kinds with the tool, and reads the helpers
+over Home Assistant's WebSocket API, as the UI's helpers page does. A test
 deletes each helper that it made.
 """
 
@@ -34,7 +34,7 @@ NEEDED: dict[str, dict[str, Any]] = {
 
 
 def name_of(kind: str) -> str:
-    """Return the name of the test helper of a kind. Its ID follows from the name."""
+    """Return one kind's test helper name. Its ID follows from the name."""
     return f"Config Tools Test {kind}"
 
 

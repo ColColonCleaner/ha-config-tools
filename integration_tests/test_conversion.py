@@ -1,13 +1,13 @@
 """A whole conversion on a test instance of Home Assistant.
 
 The test puts a package of YAML entities on the instance and plans their conversion.
-It makes the proof helpers of the filter sensor, removes the package, and converts. It
-then compares each helper with its YAML entity through the interfaces of Home
-Assistant. At its end it deletes each helper that it made.
+It makes the filter sensor's proof helpers, removes the package, and converts. It
+then compares each helper with its YAML entity through Home Assistant's interfaces.
+At its end it deletes each helper that it made.
 
-The change of the YAML files goes through the command of CONFIG_TOOLS_TEST_PACKAGE,
-which client.py describes. Home Assistant must not restart between the plan and the
-conversion, so the test reloads the YAML domains, as the YAML page of the UI does.
+The command in CONFIG_TOOLS_TEST_PACKAGE, which client.py describes, changes the YAML
+files. Home Assistant must not restart between the plan and the conversion, so the
+test reloads the YAML domains, as the UI's YAML page does.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ DELAYED = "binary_sensor.config_tools_conversion_delayed"
 FILTERED = "sensor.config_tools_conversion_filtered"
 HISTORY = "sensor.config_tools_conversion_history"
 STATISTICS = "sensor.config_tools_conversion_statistics"
-# The entity IDs of the batch in its order, with the domain of the helper of each.
+# The batch's entity IDs in order, each with its helper's domain.
 BATCH: dict[str, str] = {
     CONSTANT: "template",
     MOVED: "template",
@@ -70,7 +70,7 @@ NEW_ICON = "mdi:test-tube"
 
 
 class Source:
-    """Write a new state of the source entity two times a second, until the block ends.
+    """Write a new state to the source entity two times a second, until the block ends.
 
     A filter helper and a statistics helper give their first state only after a change
     of their source.
@@ -249,7 +249,7 @@ class ConversionTest(unittest.TestCase):
         )
         batch = plan.data["batch"]
 
-        # The proof of the filter sensor, beside the YAML sensor.
+        # The filter sensor's proof, beside the YAML sensor.
         proof = self.run_tool(PROVE, {"entity_ids": [FILTERED], "batch": batch})
         self.assertIn("of other entities", proof.data["error"])
         filter_plan = self.instance.call_tool(PLAN, {"entity_ids": [FILTERED]})
@@ -280,8 +280,8 @@ class ConversionTest(unittest.TestCase):
             sorted(BATCH),
         )
 
-        # The conversion. The plan of the whole batch is older than the plan of the
-        # filter sensor alone, and it is still the newest plan of the batch.
+        # The conversion. The whole batch's plan is older than the filter sensor's
+        # own plan, and it is still the batch's newest plan.
         arguments = {"entity_ids": list(BATCH), "batch": batch, "timeout": 60}
         with Source(self.instance):
             reply = self.run_tool(CONVERT, arguments)
@@ -296,12 +296,12 @@ class ConversionTest(unittest.TestCase):
                     self.assertEqual(row["warnings"], [])
                     continue
                 # An instance with metric units shows the flow helper in L/min. The
-                # converter then gives it the display unit of the YAML entity.
+                # converter then gives it the YAML entity's display unit.
                 self.assertLessEqual(len(row["warnings"]), 1)
                 for warning in row["warnings"]:
                     self.assertIn("the display unit gal/min", warning)
 
-        # Each entity ID now belongs to a helper, with the settings of the YAML entity.
+        # Each entity ID now belongs to a helper, with the YAML entity's settings.
         entries = self.registry()
         self.assertEqual(
             sorted(entries), sorted([*BATCH, results[FILTERED]["helpers"][0]])
@@ -329,7 +329,7 @@ class ConversionTest(unittest.TestCase):
             },
         )
 
-        # The states of the helpers.
+        # The helpers' states.
         constant = self.wait_for(CONSTANT, "21.5")
         self.assertEqual(
             {key: constant["attributes"].get(key) for key in SOURCE_ATTRIBUTES},
@@ -364,10 +364,9 @@ class ConversionTest(unittest.TestCase):
                     now["attributes"].get(key), before["attributes"].get(key)
                 )
 
-        # The recorder holds the states of the YAML entity and of the helper under one
-        # entity ID: the value of the YAML entity, then unavailable from the reload,
-        # then the value of the helper. The recorder writes its rows some seconds
-        # after a change.
+        # The recorder holds the YAML entity's states and the helper's states under one
+        # entity ID: the YAML entity's value, then unavailable from the reload, then
+        # the helper's value. The recorder writes its rows some seconds after a change.
         values: list[str] = []
         for _attempt in range(30):
             recorded = self.instance.history(CONSTANT, started)

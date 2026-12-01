@@ -24,7 +24,7 @@ PREFIX = "The arguments do not fit this tool: "
 
 
 def every_tool() -> list[Any]:
-    """Return one instance of each of the 20 tools."""
+    """Return one instance for each tool, 20 in all."""
     return [
         *tools.all_tools(),
         *dashboard_tools.dashboard_tools(),

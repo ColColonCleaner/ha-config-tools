@@ -1,11 +1,11 @@
-"""The three tools of the converter on a test instance of Home Assistant.
+"""The converter's three tools on a test instance of Home Assistant.
 
 The first class needs no YAML entity on the instance. The second class needs the
-fixture package of the folder fixtures, which CONTRIBUTING.md describes. It plans each
-entity of the fixture against the helper forms of the instance, makes the proof helpers
-of the filter sensor and removes them, and proves that a conversion stops while a YAML
-file still defines its entity. No test here converts an entity, because a conversion
-needs a change of a YAML file between its two calls.
+fixture package in the folder fixtures, which CONTRIBUTING.md describes. It plans each
+fixture entity against the instance's helper forms, makes the filter sensor's proof
+helpers and removes them, and proves that a conversion stops while a YAML file still
+defines its entity. No test here converts an entity, because a conversion needs a
+change to a YAML file between its two calls.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ NO_ENTITY = "sensor.config_tools_test_no_such_entity"
 
 FIXTURE_FILE = Path(__file__).parent / "fixtures" / "config_tools_test.yaml"
 FIXTURE_PACKAGE = "packages/config_tools_test.yaml"
-# The state of the first sensor of the fixture file.
+# The fixture file's first sensor's state.
 FIXTURE_VERSION = "1"
 VERSION = "sensor.config_tools_test_fixture_version"
 CONSTANT = "sensor.config_tools_test_constant"
@@ -36,7 +36,7 @@ TRIGGERED = "sensor.config_tools_test_triggered"
 FILTERED = "sensor.config_tools_test_filtered"
 HISTORY = "sensor.config_tools_test_history"
 STATISTICS = "sensor.config_tools_test_statistics"
-# For each entity of the fixture: the helpers of its plan. No helper is a refusal.
+# For each fixture entity: its plan's helpers. No helper is a refusal.
 HELPERS: dict[str, list[str]] = {
     VERSION: ["template: Config Tools Test Fixture Version"],
     CONSTANT: ["template: Config Tools Test Constant"],
@@ -84,7 +84,7 @@ class ConverterCase(unittest.TestCase):
         self.fail(f"The run of {name} did not end in 10 calls")
 
     def helpers(self) -> dict[str, list[str]]:
-        """Return the titles of the helpers of each domain of the converter."""
+        """Return the helper titles in each converter domain."""
         return {
             domain: sorted(entry["title"] for entry in self.instance.entries(domain))
             for domain in HELPER_DOMAINS
@@ -92,7 +92,7 @@ class ConverterCase(unittest.TestCase):
 
 
 class ConverterTest(ConverterCase):
-    """The tools on an instance with no YAML entity of the tests."""
+    """The tools on an instance with no YAML test entity."""
 
     def test_three_tools_are_in_the_set_and_none_says_that_it_only_reads(self) -> None:
         tools = self.instance.tools()
@@ -158,7 +158,7 @@ class ConverterTest(ConverterCase):
 
 
 class FixtureTest(ConverterCase):
-    """The tools on the YAML entities of the fixture package."""
+    """The tools on the fixture package's YAML entities."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -173,7 +173,7 @@ class FixtureTest(ConverterCase):
             )
 
     def remove_test_helpers(self) -> None:
-        """Delete each helper of the converter's domains that a test made."""
+        """Delete each helper in the converter's domains that a test made."""
         for domain in HELPER_DOMAINS:
             for entry in self.instance.entries(domain):
                 if entry["title"].startswith(TEST_TITLE):

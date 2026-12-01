@@ -1,4 +1,4 @@
-"""The loader of the YAML configuration, on a throwaway configuration folder."""
+"""The YAML configuration loader, on a throwaway configuration folder."""
 
 from __future__ import annotations
 
@@ -128,7 +128,7 @@ class LoaderCase(unittest.TestCase):
 
 
 class IncludeTest(LoaderCase):
-    """The tags of the configuration."""
+    """The configuration's YAML tags."""
 
     def setUp(self) -> None:
         self.config = loader.load_config(self.make())

@@ -1,4 +1,4 @@
-"""The engine of the converter, against a stand-in for Home Assistant.
+"""The converter's engine, against a stand-in for Home Assistant.
 
 `Fake` holds a registry, the states, the config entries and the YAML entities of now,
 all in memory. Each test runs the real engine against it, with the real loader, plan,
@@ -99,7 +99,7 @@ def slug(domain: str, name: str) -> str:
 
 
 class Fake:
-    """Home Assistant in memory, with each call of the form `engine.Api`."""
+    """Home Assistant in memory, with each call in the form `engine.Api`."""
 
     boot = "boot-1"
 
@@ -124,9 +124,9 @@ class Fake:
         self.attributes: dict[str, dict[str, Any]] = {}
         # Helper name to the registry options that its integration writes itself.
         self.own_options: dict[str, dict[str, Any]] = {}
-        # The option domains that a write of the settings leaves out.
+        # The option domains that a settings write leaves out.
         self.lost_options: set[str] = set()
-        # The entity IDs whose state does not follow the display unit of the entity.
+        # The entity IDs whose state does not follow the entity's display unit.
         self.fixed_units: set[str] = set()
         # Helper names whose entity comes after the wait of flow_create.
         self.late: set[str] = set()
@@ -282,7 +282,7 @@ class Fake:
     async def reload_entry(self, entry_id: str) -> None:
         """Load the entity of an entry again, as core does for a known registry entry.
 
-        A sensor writes the options of the domain `sensor` at each add
+        A sensor writes the options for the domain `sensor` at each add
         (`_update_suggested_precision`), and `sensor.private` only for a new registry
         entry (`get_initial_entity_options`), in core 2026.11.3.
         """
@@ -308,9 +308,9 @@ class Fake:
     def apply_settings(self, entity_id: str, settings: dict[str, Any]) -> None:
         """Write the settings as Home Assistant does.
 
-        The options of a named domain replace the options of that domain, and each
-        other domain of the entry stays. The state of a sensor shows the display unit
-        of its options.
+        The options for a named domain replace the options for that domain, and each
+        other domain in the entry stays. A sensor's state shows the display unit in
+        its options.
         """
         settings = copy.deepcopy(settings)
         options = settings.pop("options", None) or {}
@@ -703,7 +703,7 @@ class ConvertTest(EngineCase):
         self,
     ) -> None:
         # A sensor that takes its unit and its classes from its source can show none
-        # of them at the moment of the plan, such as directly after its start.
+        # of them when the plan runs, such as directly after its start.
         api, ids = self.api, ["sensor.zero_num"]
         api.attributes["Zero Reading"] = {
             "unit_of_measurement": "%",
@@ -737,9 +737,9 @@ class ConvertTest(EngineCase):
         self.assertIn("these settings do not read back equal: options", text)
 
     def test_each_plan_has_its_own_batch_code(self) -> None:
-        # Two plans of the same entity with the same state in one run of Home
-        # Assistant. With one code for both, a conversion of the second plan would
-        # find the records of the first one.
+        # Two plans for one entity with the same state in one Home Assistant run.
+        # With one code for both, converting the second plan would find the first
+        # plan's records.
         first = self.dry("sensor.zero_num")
         second = self.dry("sensor.zero_num")
         self.assertNotEqual(first, second)

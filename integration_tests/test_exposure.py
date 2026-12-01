@@ -1,7 +1,7 @@
-"""The tool that sets the exposure of entities, on a test instance of Home Assistant.
+"""The tool that sets entities' exposure, on a test instance of Home Assistant.
 
-Each test makes a template sensor helper, and reads and writes the exposure over the
-WebSocket API of Home Assistant, as the page of the voice assistants does. A test
+Each test makes a template sensor helper, and reads and writes the exposure over
+Home Assistant's WebSocket API, as the voice assistants page does. A test
 deletes the helper that it made.
 """
 

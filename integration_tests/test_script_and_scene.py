@@ -1,7 +1,7 @@
 """The three tools for a script and the three tools for a scene.
 
 Each test runs against a test instance of Home Assistant, over MCP. It compares what a
-tool did with what the endpoint of the UI's editor returns, and it deletes each item
+tool did with what the UI editor's endpoint returns, and it deletes each item
 that it made.
 """
 
@@ -172,9 +172,9 @@ class ScriptTest(KindTest):
         self.assertEqual(self.in_editor(SCRIPT_KEY)[1], SCRIPT)
 
     def test_change_code_is_refused_after_a_change_in_the_editor(self) -> None:
-        changed = {**SCRIPT, "description": "The text of the tool."}
+        changed = {**SCRIPT, "description": "Written by the tool."}
         dry = self.tool("save", script=SCRIPT_KEY, config=changed)
-        by_editor = {**SCRIPT, "description": "The text of the editor."}
+        by_editor = {**SCRIPT, "description": "Written by the editor."}
         status, _body = self.instance.request(
             "POST", self.instance.editor("script", SCRIPT_KEY), by_editor
         )
@@ -187,7 +187,7 @@ class ScriptTest(KindTest):
         )
         self.assertTrue(late.error)
         self.assertEqual(
-            self.in_editor(SCRIPT_KEY)[1]["description"], "The text of the editor."
+            self.in_editor(SCRIPT_KEY)[1]["description"], "Written by the editor."
         )
 
     def test_delete_takes_the_script_and_its_entity_away(self) -> None:

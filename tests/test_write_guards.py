@@ -1,4 +1,4 @@
-"""The guards of a write to a file of the UI's editors (findings M2, M3, M4 and M7)."""
+"""The guards on a write to a UI editor's file (findings M2, M3, M4 and M7)."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ class WriteGuardCase(unittest.TestCase):
 
 
 class FileChangedTest(WriteGuardCase):
-    """M2: a save of the UI between the read and the write is not overwritten."""
+    """M2: a UI save between the read and the write is not overwritten."""
 
     def test_save_of_the_ui_during_the_record_write_is_kept(self) -> None:
         code = self.run_(automations.async_plan_save(self.hass, "evening", NEW)).code

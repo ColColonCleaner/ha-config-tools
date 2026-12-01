@@ -117,7 +117,7 @@ class NewKeyTest(unittest.TestCase):
 
 
 class OrderedItemTest(unittest.TestCase):
-    """An item for a file has its keys in the order of the editor."""
+    """An item for a file has its keys in the editor's order."""
 
     def test_id_comes_first_then_the_ordered_keys_then_the_rest(self) -> None:
         config = {

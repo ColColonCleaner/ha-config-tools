@@ -77,8 +77,8 @@ def listing(
     """Return each YAML entity that the loader found, as a caller reads it.
 
     A row has the entity ID from the registry entry with the entity's unique ID, or
-    the `default_entity_id` of a definition with no registry entry. It has no part of
-    the definition.
+    the `default_entity_id` of a definition with no registry entry. The row holds
+    nothing else from the definition.
     """
     by_unique = {
         (entry.get("platform"), entry.get("unique_id")): entry for entry in registry

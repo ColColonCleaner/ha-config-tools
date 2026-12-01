@@ -1,4 +1,4 @@
-"""The four tools of the converter, with the engine's stand-in for Home Assistant."""
+"""The converter's four tools, with the engine's stand-in for Home Assistant."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ class ToolsCase(unittest.TestCase):
 
 
 class FrameTest(unittest.TestCase):
-    """What each of the four tools declares."""
+    """What each tool declares, for all four."""
 
     def test_four_tools_have_the_prefix_and_name_the_integration(self) -> None:
         tools = converter_tools.converter_tools()
@@ -107,7 +107,7 @@ class FrameTest(unittest.TestCase):
 
 
 class ListTest(ToolsCase):
-    """The list of the YAML entities."""
+    """The YAML entity list."""
 
     def test_list_returns_each_yaml_entity_and_the_number_of_each_kind(self) -> None:
         result = self.run_call(converter_tools.ListYamlEntitiesTool)

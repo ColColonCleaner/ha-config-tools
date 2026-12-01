@@ -1,6 +1,6 @@
-"""The frame of the tools on a test instance of Home Assistant.
+"""The tools' frame on a test instance of Home Assistant.
 
-The test makes one automation through the endpoint of the UI's automation editor, calls
+The test makes one automation through the UI automation editor's endpoint, calls
 the tool config_tools__delete_automation over MCP for its frame and its dry run, reads
 the automation with Home Assistant's own tool automation__get_config, and deletes the
 automation at its end.
@@ -52,7 +52,7 @@ class ToolFrameTest(unittest.TestCase):
             self.instance.request("DELETE", EDITOR)
 
     def _wait_for_entity(self) -> None:
-        """Wait until Home Assistant holds the entity of the test automation."""
+        """Wait until Home Assistant holds the test automation's entity."""
         for _attempt in range(40):
             status, state = self.instance.request("GET", f"/api/states/{ENTITY_ID}")
             if status == 200 and state["attributes"].get("id") == KEY:

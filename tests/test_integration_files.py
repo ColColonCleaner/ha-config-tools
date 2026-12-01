@@ -19,7 +19,7 @@ def _json(path):
 
 
 class ConfigFlowTest(unittest.TestCase):
-    """The one step of the config flow."""
+    """The config flow's one step."""
 
     def test_flow_belongs_to_the_domain(self) -> None:
         self.assertEqual(config_flow.ConfigToolsConfigFlow.domain, const.DOMAIN)

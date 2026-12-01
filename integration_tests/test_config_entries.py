@@ -1,7 +1,7 @@
 """The tool that deletes a config entry, on a test instance of Home Assistant.
 
 Each test makes a template sensor helper through the helper form's flow, as the UI
-does, and reads the config entries through the endpoint of the UI. A test deletes each
+does, and reads the config entries through the UI's endpoint. A test deletes each
 helper that it made.
 """
 

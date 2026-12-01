@@ -1,7 +1,7 @@
 """The tools config_tools__save_automation and config_tools__delete_automation.
 
 Each test runs against a test instance of Home Assistant, over MCP. It compares what a
-tool did with what the endpoint of the UI's automation editor returns, and it deletes
+tool did with what the UI automation editor's endpoint returns, and it deletes
 each automation that it made.
 """
 
@@ -143,9 +143,9 @@ class WriteAutomationTest(unittest.TestCase):
         self.assertEqual(done.data["entity_id"], self.entity_id)
 
     def test_change_code_is_refused_after_a_change_in_the_editor(self) -> None:
-        changed = {**CONFIG, "description": "The text of the tool."}
+        changed = {**CONFIG, "description": "Written by the tool."}
         dry = self.save(config=changed, automation=KEY)
-        by_editor = {**CONFIG, "description": "The text of the editor."}
+        by_editor = {**CONFIG, "description": "Written by the editor."}
         status, _body = self.instance.request("POST", EDITOR + KEY, by_editor)
         self.assertEqual(status, 200)
         late = self.save(
@@ -154,7 +154,7 @@ class WriteAutomationTest(unittest.TestCase):
         self.assertTrue(late.error)
         self.assertIn("Make a new dry run", late.data["error"])
         self.assertEqual(
-            self.in_editor(KEY)[1]["description"], "The text of the editor."
+            self.in_editor(KEY)[1]["description"], "Written by the editor."
         )
 
     def test_change_code_fits_one_save_only(self) -> None:
