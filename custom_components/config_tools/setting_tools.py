@@ -49,7 +49,7 @@ class SetExposureTool(CheckedTool):
         "code is a dry run: it changes nothing, and returns for each entity whether "
         "it is exposed now and whether the call changes it, and a change code. To "
         "make the change, call again with the same values and that change code. The "
-        "call is refused when the exposure of one of the entities changed after the "
+        "call is refused when one entity's exposure changed after the "
         "dry run. A record file keeps the exposure of each entity from before the "
         "change. To read the exposure of entities, make a dry run."
     )
@@ -126,16 +126,16 @@ class SetExposureTool(CheckedTool):
 
 
 CATEGORY_ENTITY_TEXT = (
-    "The entity ID of the automation, the script, the scene or the helper, such as "
+    "The entity ID for the automation, script, scene or helper, such as "
     "automation.morning_lights."
 )
 CATEGORY_TEXT = (
-    "The name of the category, as the UI shows it. The tool makes a category of a "
+    "The category's name, as the UI shows it. The tool makes a category of a "
     "name that the scope does not hold yet. The empty text takes the entity out of "
     "its category."
 )
 SCOPE_TEXT = (
-    f"The page of the UI that shows the category: one of {', '.join(SCOPES)}. With "
+    f"The UI page that shows the category: one of {', '.join(SCOPES)}. With "
     "no scope, an automation, a script and a scene get the scope of their domain, "
     "and each other entity gets helpers."
 )
@@ -152,7 +152,7 @@ class SetCategoryTool(CheckedTool):
         "it changes nothing, and returns the category now, the category after, "
         "whether the call makes a new category, and a change code. To make the "
         "change, call again with the same values and that change code. The call is "
-        "refused when the category of the entity changed after the dry run. A record "
+        "refused when the entity's category changed after the dry run. A record "
         "file keeps the category from before the change. The tool deletes no "
         "category."
     )

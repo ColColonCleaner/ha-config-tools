@@ -21,14 +21,14 @@ from .records import RecordError
 from .tools import CHANGE_CODE_TEXT, WRITES, CheckedTool
 
 ENTRY_TEXT = (
-    "The entry ID of the config entry. The short form of an entry ID also names it: the "
-    "domain of the integration, a colon and at least 4 of the last characters of the "
-    "entry ID, such as template:X001."
+    "The config entry's ID. An entry ID's short form also names it: the integration's "
+    "domain, a colon and at least 4 characters from the entry ID's end, such as "
+    "template:X001."
 )
 NO_HELPER_TEXT = (
     "This entry is no helper with its whole configuration in its options. It holds "
     "the setup of an integration, and the record keeps no value of that setup. Only a "
-    "new setup of the integration makes this entry again."
+    "new integration setup makes this entry again."
 )
 
 
@@ -56,7 +56,7 @@ class DeleteConfigEntryTool(CheckedTool):
         "changes nothing, and returns the entry with its entities, its devices and a "
         "change code. To delete the entry, call again with the same entry and that "
         "change code. The call is refused when the entry changed after the dry run. A "
-        "record file keeps the options of the entry, which are the whole "
+        "record file keeps the entry's options, which are the whole "
         "configuration of a helper. It keeps no setup data of an integration, such as "
         "a login. The tool does not delete the entry of its own integration."
     )

@@ -40,12 +40,12 @@ READS = ToolAnnotations(
     read_only=True, destructive=False, idempotent=True, open_world=False
 )
 # A tool that changes what Home Assistant holds. A second call with the same arguments
-# is refused, because the change code of the first call no longer fits.
+# is refused, because the first call's change code no longer fits.
 WRITES = ToolAnnotations(
     read_only=False, destructive=True, idempotent=False, open_world=False
 )
 CHANGE_CODE_TEXT = (
-    "The change code of the dry run. With no change code, the call is a dry run and "
+    "The dry run's change code. With no change code, the call is a dry run and "
     "changes nothing."
 )
 DRY_RUN_TEXT = (
@@ -62,7 +62,7 @@ NAMES: dict[str, str] = {
     ),
     "script": (
         "The script's entity ID, such as script.morning_routine, or its object ID, "
-        "which is its key in scripts.yaml. A rename of the entity keeps the old key, "
+        "which is its key in scripts.yaml. An entity rename keeps the old key, "
         "so after a rename, give the entity ID."
     ),
     "scene": "The scene's entity ID, such as scene.movie_night, or its ID.",
@@ -246,16 +246,16 @@ class SaveAutomationTool(SaveTool):
     name = f"{TOOL_PREFIX}save_automation"
     title = "Save an automation"
     description = (
-        "Saves one automation of the automation editor of the UI: a new one, or the "
-        "whole configuration of one that exists. Home Assistant validates the "
+        "Saves one automation in the UI's automation editor: a new one, or the whole "
+        "configuration for one that exists. Home Assistant validates the "
         "configuration, and loads the automation after the save. " + DRY_RUN_TEXT
     )
     parameters = _save_schema(
         AUTOMATION,
-        "The whole configuration of the automation, with the keys of the automation "
-        "editor, such as alias, description, triggers, conditions, actions and mode. "
+        "The automation's whole configuration, with the automation editor's keys, "
+        "such as alias, description, triggers, conditions, actions and mode. "
         "It needs no id.",
-        "The entity ID or the ID of the automation to replace. An ID that the file "
+        "The entity ID or the ID for the automation to replace. An ID that the file "
         "does not hold makes a new automation with that ID. With no value, a dry run "
         "plans a new automation and returns its new ID.",
         required=False,
@@ -263,13 +263,13 @@ class SaveAutomationTool(SaveTool):
 
 
 class DeleteAutomationTool(DeleteTool):
-    """Delete one automation of the automation editor."""
+    """Delete one automation in the automation editor."""
 
     kind = AUTOMATION
     name = f"{TOOL_PREFIX}delete_automation"
     title = "Delete an automation"
     description = (
-        "Deletes one automation of the automation editor of the UI, with its entity. "
+        "Deletes one automation in the UI's automation editor, with its entity. "
         + DRY_RUN_TEXT
     )
     parameters = _delete_schema(AUTOMATION)
@@ -282,31 +282,30 @@ class SaveScriptTool(SaveTool):
     name = f"{TOOL_PREFIX}save_script"
     title = "Save a script"
     description = (
-        "Saves one script of the script editor of the UI: a new one, or the whole "
-        "configuration of one that exists. Home Assistant validates the "
+        "Saves one script in the UI's script editor: a new one, or the whole "
+        "configuration for one that exists. Home Assistant validates the "
         "configuration, and loads the scripts after the save. " + DRY_RUN_TEXT
     )
     parameters = _save_schema(
         SCRIPT,
-        "The whole configuration of the script, with the keys of the script editor, "
+        "The script's whole configuration, with the script editor's keys, "
         "such as alias, description, sequence, fields and mode.",
-        "The entity ID or the object ID of the script. A new script needs its object "
+        "The script's entity ID or object ID. A new script needs its object "
         "ID, which holds only lowercase letters, digits and underscores, and which "
-        "becomes the part of its entity ID after the dot. An entity ID names only a "
+        "becomes its entity ID's part after the dot. An entity ID names only a "
         "script that exists.",
         required=True,
     )
 
 
 class DeleteScriptTool(DeleteTool):
-    """Delete one script of the script editor."""
+    """Delete one script in the script editor."""
 
     kind = SCRIPT
     name = f"{TOOL_PREFIX}delete_script"
     title = "Delete a script"
     description = (
-        "Deletes one script of the script editor of the UI, with its entity. "
-        + DRY_RUN_TEXT
+        "Deletes one script in the UI's script editor, with its entity. " + DRY_RUN_TEXT
     )
     parameters = _delete_schema(SCRIPT)
 
@@ -318,15 +317,15 @@ class SaveSceneTool(SaveTool):
     name = f"{TOOL_PREFIX}save_scene"
     title = "Save a scene"
     description = (
-        "Saves one scene of the scene editor of the UI: a new one, or the whole "
-        "configuration of one that exists. Home Assistant validates the "
+        "Saves one scene in the UI's scene editor: a new one, or the whole "
+        "configuration for one that exists. Home Assistant validates the "
         "configuration, and loads the scenes after the save. " + DRY_RUN_TEXT
     )
     parameters = _save_schema(
         SCENE,
-        "The whole configuration of the scene, with the keys of the scene editor: "
+        "The scene's whole configuration, with the scene editor's keys: "
         "name, entities, and optionally icon and metadata. It needs no id.",
-        "The entity ID or the ID of the scene to replace. An ID that the file does "
+        "The entity ID or the ID for the scene to replace. An ID that the file does "
         "not hold makes a new scene with that ID. With no value, a dry run plans a "
         "new scene and returns its new ID.",
         required=False,
@@ -334,20 +333,19 @@ class SaveSceneTool(SaveTool):
 
 
 class DeleteSceneTool(DeleteTool):
-    """Delete one scene of the scene editor."""
+    """Delete one scene in the scene editor."""
 
     kind = SCENE
     name = f"{TOOL_PREFIX}delete_scene"
     title = "Delete a scene"
     description = (
-        "Deletes one scene of the scene editor of the UI, with its entity. "
-        + DRY_RUN_TEXT
+        "Deletes one scene in the UI's scene editor, with its entity. " + DRY_RUN_TEXT
     )
     parameters = _delete_schema(SCENE)
 
 
 def all_tools() -> list[llm.Tool]:
-    """Return one instance of each tool of the integration."""
+    """Return one instance for each tool in the integration."""
     return [
         SaveAutomationTool(),
         DeleteAutomationTool(),

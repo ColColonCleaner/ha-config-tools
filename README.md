@@ -17,21 +17,21 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__save_dashboard` | Changes parts of one dashboard that the UI can edit, such as one card or one view. |
 | `config_tools__list_dashboard_resources` | Returns the resources that the dashboards load, such as the module of a custom card. It only reads. |
 | `config_tools__list_yaml_entities` | Returns each entity that a YAML file defines and that the converter knows, with its entity ID, its kind, and the file and the line of its definition. It only reads. |
-| `config_tools__plan_conversion` | Plans the conversion of YAML entities to helpers of the UI. It returns the helpers to make for each entity, or the reason why the converter refuses the entity, and a batch code. It makes no helper. |
+| `config_tools__plan_conversion` | Plans how YAML entities become UI helpers. It returns the helpers to make for each entity, or the reason why the converter refuses the entity, and a batch code. It makes no helper. |
 | `config_tools__prove_conversion` | Makes the helpers of a YAML filter sensor beside that sensor, so that both run side by side for a comparison. |
 | `config_tools__convert_entities` | Makes the helpers of a plan, each with the entity ID and the settings of its YAML entity. |
 | `config_tools__delete_config_entry` | Deletes one config entry: a helper, or one setup of an integration, with each entity of it. |
 | `config_tools__set_exposure` | Exposes entities to one assistant, or hides them from it. Its dry run reads the exposure of each entity. |
 | `config_tools__set_category` | Sets the category of one automation, script, scene or helper, and makes a category of a new name. |
-| `config_tools__list_helpers` | Returns each helper of one kind that has no config entry: a counter, a timer, a schedule, or one of the six input helpers. It only reads. |
+| `config_tools__list_helpers` | Returns each helper of one kind that has no config entry: a counter, a timer, a schedule, or an input helper, which has six kinds. It only reads. |
 | `config_tools__save_helper` | Makes such a helper, or changes one that exists. |
 | `config_tools__delete_helper` | Deletes such a helper, with its entity. |
 
-The tools for automations, scripts and scenes find only an item that an editor of the UI holds. An item in another YAML file, such as a package, is not in the editor's file.
+The tools for automations, scripts and scenes find only an item that a UI editor holds. An item in another YAML file, such as a package, is not in the editor's file.
 
 ### How a tool names a part of a dashboard
 
-A path is a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html)), such as `/views/2/cards/0` for the first card of the third view. The empty path names the whole configuration. A change is a list of operations in the form of a JSON Patch ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902.html)), of the kinds `add`, `remove` and `replace`:
+A path is a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html)), such as `/views/2/cards/0` for the third view's first card. The empty path names the whole configuration. A change is a list of operations in JSON Patch form ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902.html)), and each operation is an `add`, a `remove` or a `replace`:
 
 ```json
 [
@@ -47,30 +47,30 @@ The tool builds the new whole configuration and saves it, because Home Assistant
 
 A tool that changes something works in two calls, so that you see a change before it happens:
 
-1. **The dry run.** A call with no change code changes nothing. It returns the YAML text of the item now, the new YAML text, and a change code.
+1. **The dry run.** A call with no change code changes nothing. It returns the item's YAML text now, the new YAML text, and a change code.
 2. **The change.** A second call with that change code makes the change. The tool refuses the call when the item changed after the dry run, or when the call names another content than the dry run.
 
-Before a change, the tool writes a record file with the item's configuration before and after, in the folder `config_tools/records` of the configuration folder. For a dashboard, the record holds its whole configuration. To put an item back, save the configuration that its record holds.
+Before a change, the tool writes a record file with the item's configuration before and after, in the configuration folder under `config_tools/records`. For a dashboard, the record holds its whole configuration. To put an item back, save the configuration that its record holds.
 
-`config_tools__delete_config_entry` works in the same two calls. Its dry run returns the entry with its entities and its devices, and no value of its configuration. Its record keeps the options of the entry. For a helper, the options hold all of its settings, so the record lets you make the helper again. The record keeps no setup data of an integration, such as a login. Only a new setup makes such an entry again, and the dry run says so. You name an entry by its entry ID or by its short form, such as `template:X001`. The tool `config__get_config_entries` of Home Assistant returns the short form.
+`config_tools__delete_config_entry` works in the same two calls. Its dry run returns the entry with its entities and its devices, and no value of its configuration. Its record keeps the entry's options. For a helper, the options hold all of its settings, so the record lets you make the helper again. The record keeps no setup data of an integration, such as a login. Only a new setup makes such an entry again, and the dry run says so. You name an entry by its entry ID or by its short form, such as `template:X001`. The tool `config__get_config_entries` of Home Assistant returns the short form.
 
 `config_tools__set_exposure` also works in two calls, for 1 to 100 entities and one assistant. The assistant is `conversation` for Assist, or `cloud.alexa` or `cloud.google_assistant` for Home Assistant Cloud. Its record keeps the exposure of each entity from before the change.
 
-`config_tools__set_category` takes the entity ID of the item and the name of the category. The UI shows a category on four pages, and each page has its own categories: automations, scripts, scenes and helpers. The tool takes the page from the entity's domain, and you can name it as the `scope`. The empty name takes the item out of its category. The tool deletes no category.
+`config_tools__set_category` takes the item's entity ID and the category's name. The UI shows a category on four pages, and each page has its own categories: automations, scripts, scenes and helpers. The tool takes the page from the entity's domain, and you can name it as the `scope`. The empty name takes the item out of its category. The tool deletes no category.
 
 ### The helpers with no config entry
 
 Nine kinds of helper have no config entry, so the tools of Home Assistant for config entries do not make them: `counter`, `input_boolean`, `input_button`, `input_datetime`, `input_number`, `input_select`, `input_text`, `schedule` and `timer`. The three helper tools are for these kinds. A helper of another kind, such as a template helper, is a config entry.
 
-`config_tools__save_helper` takes the fields of the helper's form in the UI, such as `name`, `icon`, and `min` and `max` for an `input_number`. The dry run checks the fields with the schema of Home Assistant's command. Some rules run only in the command, such as a date or a time for an `input_datetime`, and the call then returns the refusal of Home Assistant and changes nothing. With no helper ID, the tool makes a new helper, and Home Assistant makes the ID from the name. For a helper that exists, give only the fields to change. A field with the value `null` goes back to its default, or leaves the helper when it has no default.
+`config_tools__save_helper` takes the fields that the helper's UI form holds, such as `name`, `icon`, and `min` and `max` for an `input_number`. The dry run checks the fields with the schema of Home Assistant's command. Some rules run only in the command, such as a date or a time for an `input_datetime`, and the call then returns the refusal of Home Assistant and changes nothing. With no helper ID, the tool makes a new helper, and Home Assistant makes the ID from the name. For a helper that exists, give only the fields to change. A field with the value `null` goes back to its default, or leaves the helper when it has no default.
 
-Home Assistant has no function that gives these helpers to an integration. The UI makes them with commands of the WebSocket API, and the tools send the same commands from inside Home Assistant, with the rights of the user of the call. The developer documents of Home Assistant do not describe this use. So the integration tests make, change and delete a helper of each of the nine kinds on a real instance.
+Home Assistant has no function that gives these helpers to an integration. The UI makes them with WebSocket API commands, and the tools send the same commands from inside Home Assistant, with the rights that the calling user holds. The developer documents of Home Assistant do not describe this use. So the integration tests make, change and delete one helper for each kind, nine in all, on a real instance.
 
-An editor of the UI can save the same item at the same moment. The tool reads the file again directly before its write. It cannot take the editor's lock, so one of two saves in the same moment can be lost.
+A UI editor can save the same item at the same moment. The tool reads the file again directly before its write. It cannot take the editor's lock, so one of two saves in the same moment can be lost.
 
 ### How the converter makes a helper from a YAML entity
 
-A YAML entity is an entity that a YAML file of the configuration defines, so the UI cannot edit it. A helper is an entity that the UI makes and edits, under **Settings → Devices & services → Helpers**. The converter makes a helper with the values of a YAML definition, and gives it the entity ID of the YAML entity.
+A YAML entity is an entity that a configuration YAML file defines, so the UI cannot edit it. A helper is an entity that the UI makes and edits, under **Settings → Devices & services → Helpers**. The converter makes a helper with the values of a YAML definition, and gives it the YAML entity's ID.
 
 The converter handles these YAML entities:
 
@@ -81,18 +81,18 @@ The converter handles these YAML entities:
 
 A conversion is these steps:
 
-1. **The plan.** Call `config_tools__plan_conversion` with 1 to 10 entity IDs. This call is the dry run of the converter. The tool checks the form of each helper with the values of the YAML definition. It makes nothing. It returns the helpers to make for each entity, or the reason why the converter refuses the entity, and a batch code.
-2. **The proof, for a filter sensor.** `config_tools__prove_conversion` makes the helpers of the plan beside the YAML sensor. The last helper gets the entity ID of the YAML sensor with `_proof` at its end, so you can compare the two.
-3. **The YAML.** Take each YAML definition of the batch out of its YAML file, and reload its YAML domain under **Settings → Tools → YAML**. The converter never writes a YAML file, never reloads a YAML domain and never restarts.
-4. **The conversion.** Call `config_tools__convert_entities` with the same entity IDs and the batch code. For each entity, the tool writes a record and makes the helper. It then gives the helper the old registry entry, with the entity ID and the settings, reloads the helper, and checks its state. The entity keeps its history, because its entity ID does not change. A helper whose form stops changes nothing of the old entity.
+1. **The plan.** Call `config_tools__plan_conversion` with 1 to 10 entity IDs. This call is the converter's dry run. The tool checks each helper's form with the YAML definition's values. It makes nothing. It returns the helpers to make for each entity, or the reason why the converter refuses the entity, and a batch code.
+2. **The proof, for a filter sensor.** `config_tools__prove_conversion` makes the plan's helpers beside the YAML sensor. The last helper gets the YAML sensor's entity ID with `_proof` at its end, so you can compare the two.
+3. **The YAML.** Take each YAML definition in the batch out of its YAML file, and reload its YAML domain under **Settings → Tools → YAML**. The converter never writes a YAML file, never reloads a YAML domain and never restarts.
+4. **The conversion.** Call `config_tools__convert_entities` with the same entity IDs and the batch code. For each entity, the tool writes a record and makes the helper. It then gives the helper the old registry entry, with the entity ID and the settings, reloads the helper, and checks its state. The entity keeps its history, because its entity ID does not change. A helper whose form stops leaves the old entity as it was.
 
-The converter refuses an entity when its helper form cannot hold the YAML definition, and the plan gives the reason. A YAML option with no field in the form refuses the entity, such as an icon template, attributes or a picture. To convert the entity without that option, name the loss for its entity ID in `accept_losses` of the plan.
+The converter refuses an entity when its helper form cannot hold the YAML definition, and the plan gives the reason. A YAML option with no field in the form refuses the entity, such as an icon template, attributes or a picture. To convert the entity without that option, name the loss for its entity ID in the plan's `accept_losses`.
 
-A template entity with a trigger has no helper form, so it becomes three parts. First make a helper that stores its value, with `config_tools__save_helper`, and an automation with its trigger that writes the value there, with `config_tools__save_automation`. Then give the plan the state template that reads the storing helper, in `state_templates` for the entity ID. The converter makes the template helper with that state, and the plan names the trigger as lost. For a binary sensor with `auto_off`, a timer is the storing helper: the automation starts it when the source turns on and cancels it at each other change, and the state template is `{{ is_state('timer.<its ID>', 'active') }}`. The storing helper and the automation can take the name of the entity. Each one then has the entity's object ID in its own domain, so a search for that object ID shows the three parts.
+A template entity with a trigger has no helper form, so it becomes three parts. First make a helper that stores its value, with `config_tools__save_helper`, and an automation with its trigger that writes the value there, with `config_tools__save_automation`. Then give the plan the state template that reads the storing helper, in `state_templates` for the entity ID. The converter makes the template helper with that state, and the plan names the trigger as lost. For a binary sensor with `auto_off`, a timer is the storing helper: the automation starts it when the source turns on and cancels it at each other change, and the state template is `{{ is_state('timer.<its ID>', 'active') }}`. The storing helper and the automation can take the entity's name. Each one then has the entity's object ID in its own domain, so a search for that object ID shows the three parts.
 
-A conversion stops at the first check that fails, and it undoes nothing. Its error names the entity and the step. A second call with the same batch code continues from the records. Each plan has its own batch code, and a new plan of the same entities makes the code of the plan before invalid. The converter keeps its files in the folder `config_tools/converter` of the configuration folder: the plan of each batch, and under `records` one record for each entity, with its YAML definition, its registry entry and its state before the conversion.
+A conversion stops at the first check that fails, and it undoes nothing. Its error names the entity and the step. A second call with the same batch code continues from the records. Each plan has its own batch code, and a new plan for the same entities makes the earlier plan's code invalid. The converter keeps its files in the configuration folder under `config_tools/converter`: each batch's plan, and under `records` one record for each entity, with its YAML definition, its registry entry and its state before the conversion.
 
-The last step of a conversion compares the helper's state with the state that the YAML entity had at the plan: the unit, the state class and the device class. A difference stops the conversion of that entity. Home Assistant shows a sensor in a unit of the instance's unit system, such as `L/min` for `gal/min`. When the helper shows another unit than the YAML entity showed, the converter sets the helper's display unit to the unit of the YAML entity. The result of the conversion then holds a warning. The recorder keeps the states of the YAML entity and of the helper under one entity ID, so the history of the entity continues.
+The last step of a conversion compares the helper's state with the state that the YAML entity had at the plan: the unit, the state class and the device class. A difference stops the conversion of that entity. Home Assistant shows a sensor in a unit that the instance's unit system holds, such as `L/min` for `gal/min`. When the helper shows another unit than the YAML entity showed, the converter sets the helper's display unit to the YAML entity's unit. The conversion's result then holds a warning. The recorder keeps the YAML entity's states and the helper's states under one entity ID, so the entity's history continues.
 
 A proof or a conversion can take longer than the 60 seconds that Home Assistant gives one MCP request. So each one runs inside Home Assistant, and a call waits 45 seconds for it. A call that the run outlives returns `running`, and a second call with the same arguments waits for the result.
 
@@ -101,7 +101,7 @@ A proof or a conversion can take longer than the 60 seconds that Home Assistant 
 - Home Assistant 2026.12.0b3 or later. Its own tools `automation__get_config`, `script__get_config` and `scene__get_config` read an automation, a script and a scene, so this integration has no tool that reads them.
 - For the converter: Home Assistant 2026.12.0b3. A proof and a conversion stop on another version, because the converter uses the helper forms and private functions of Home Assistant, and its tests ran against that version.
 - An administrator. The tool set **Home Assistant** is for administrators only.
-- For an MCP client: **Model Context Protocol** turned on under **Settings → System → AI**. The client then uses the URL of the set **Home Assistant** on that card, which ends in `/api/mcp/homeassistant`.
+- For an MCP client: **Model Context Protocol** turned on under **Settings → System → AI**. The client then uses the URL that this card shows for the set **Home Assistant**, which ends in `/api/mcp/homeassistant`.
 
 ## Install
 
@@ -120,18 +120,18 @@ A new version shows under **Settings → Updates**. After an update, restart Hom
 
 ### Manual
 
-Download the source code of the newest [release](https://github.com/ColColonCleaner/ha-config-tools/releases), and unpack it. Copy its folder `custom_components/config_tools` into your `config/custom_components/` folder and restart Home Assistant.
+Download the newest [release]'s source code(https://github.com/ColColonCleaner/ha-config-tools/releases), and unpack it. Copy its folder `custom_components/config_tools` into your `config/custom_components/` folder and restart Home Assistant.
 
 ## Setup
 
 1. Open **Settings → Devices & services**, and select **Add integration**.
 2. Select **Config Tools**, and confirm the one step. It has no option.
 
-The tools are then part of the set **Home Assistant**. To take them out again, delete the integration's entry.
+The set **Home Assistant** then holds the tools. To take them out again, delete the integration's entry.
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) holds the standards of the repository: the validation before a commit, the words of its texts, and the steps of a release.
+[CONTRIBUTING.md](CONTRIBUTING.md) holds the repository's standards: the validation before a commit, the wording in its texts, and a release's steps.
 
 ## License
 

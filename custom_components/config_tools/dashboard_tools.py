@@ -1,6 +1,6 @@
-"""The four tools for the dashboards of the UI.
+"""The four tools for the UI's dashboards.
 
-Two tools read: the list of the dashboards, and one dashboard or a part of it. One tool
+Two tools read: the dashboard list, and one dashboard or a part of it. One tool
 changes a dashboard, with operations on its parts. One tool reads the resources that
 the dashboards load. The module dashboards holds what the tools do.
 """
@@ -31,11 +31,11 @@ from .records import RecordError
 from .tools import CHANGE_CODE_TEXT, READS, WRITES, CheckedTool
 
 DASHBOARD_TEXT = (
-    "The URL path of the dashboard, as the tool that lists the dashboards returns it. "
+    "The dashboard's URL path, as the tool that lists the dashboards returns it. "
     "The default dashboard has the name lovelace."
 )
 PATH_TEXT = (
-    "A JSON Pointer (RFC 6901) to one part of the configuration, such as /views/0 for "
+    "A JSON Pointer (RFC 6901) to one configuration part, such as /views/0 for "
     "the first view or /views/2/sections/0/cards/1 for one card. The empty text names "
     "the whole configuration. With no path, the tool returns an outline."
 )
@@ -82,7 +82,7 @@ def _done(applied: DashboardApplied) -> ToolResult:
 
 
 class ListDashboardsTool(CheckedTool):
-    """Return each dashboard of the UI."""
+    """Return each UI dashboard."""
 
     name = f"{TOOL_PREFIX}list_dashboards"
     title = "List the dashboards"
@@ -113,11 +113,11 @@ class GetDashboardTool(CheckedTool):
     name = f"{TOOL_PREFIX}get_dashboard"
     title = "Get a dashboard's configuration"
     description = (
-        "Returns one dashboard. With no path, the result is an outline: the keys of "
-        "the configuration, and each view with its pointer, its title and its number "
-        "of sections, cards and badges. With a path, the result is that part of the "
-        "configuration, as an object and as YAML text. Both forms hold a change code "
-        "of the whole configuration."
+        "Returns one dashboard. With no path, the result is an outline: the "
+        "configuration's keys, and each view with its pointer, its title and its "
+        "number of sections, cards and badges. With a path, the result is that "
+        "configuration part, as an object and as YAML text. Both forms hold a change "
+        "code for the whole configuration."
     )
     integration = DOMAIN
     annotations = READS
@@ -157,7 +157,7 @@ class SaveDashboardTool(CheckedTool):
         "Home Assistant does not validate the configuration of a dashboard, so a "
         "wrong card shows its error in the browser. For a dashboard that Home "
         "Assistant generates, one add with the empty path sets the whole "
-        "configuration, as the step Take control of the UI does. A remove with the "
+        "configuration, as the UI's step Take control does. A remove with the "
         "empty path deletes the stored configuration."
     )
     integration = DOMAIN

@@ -1,6 +1,6 @@
-"""The three tools of the converter, which makes a helper of the UI from a YAML entity.
+"""The converter's three tools, which make a UI helper from a YAML entity.
 
-One tool plans a conversion, and it is the dry run of the other two. One tool makes the
+One tool plans a conversion, which is the dry run for the other two. One tool makes the
 helpers of a filter sensor beside its YAML sensor, for a comparison. One tool makes the
 helpers of a plan. The package converter holds what the tools do.
 
@@ -35,7 +35,7 @@ MIN_STATE_WAIT = 10
 MAX_STATE_WAIT = 600
 DEFAULT_STATE_WAIT = 120
 # A plan changes nothing in Home Assistant, and it writes its proposal file. Each plan
-# has its own batch code, and it makes the code of the plan before invalid.
+# has its own batch code, and it makes the earlier plan's code invalid.
 PLANS = ToolAnnotations(
     read_only=False, destructive=False, idempotent=False, open_world=False
 )
@@ -44,12 +44,12 @@ ADDS = ToolAnnotations(
     read_only=False, destructive=False, idempotent=False, open_world=False
 )
 ENTITY_IDS_TEXT = (
-    "The entity IDs of the YAML entities, such as sensor.zero_reading. A batch holds 1 "
+    "The YAML entities' IDs, such as sensor.zero_reading. A batch holds 1 "
     f"to {plan.MAX_BATCH} entities."
 )
 BATCH_TEXT = (
-    "The batch code that the plan of the same entities returned. It must be the code "
-    "of the newest plan of these entities since the last start of Home Assistant."
+    "The batch code that the plan for the same entities returned. It must be the code "
+    "that the newest plan for these entities returned since Home Assistant's last start."
 )
 RUNNING_TEXT = (
     f"A call waits {WAIT} seconds for the run. When the run takes longer, the call "
@@ -121,12 +121,12 @@ class PlanConversionTool(CheckedTool):
     name = f"{TOOL_PREFIX}plan_conversion"
     title = "Plan a conversion of YAML entities"
     description = (
-        "Plans the conversion of YAML entities to helpers of the UI. A YAML entity is "
-        "an entity that a YAML file of the configuration defines, so the UI cannot "
+        "Plans how YAML entities become UI helpers. A YAML entity is "
+        "an entity that a configuration YAML file defines, so the UI cannot "
         "edit it. The tool handles a template entity with no trigger, and a "
-        "history_stats, a statistics and a filter sensor. This is the dry run of the "
-        "converter: it makes no helper and changes no entity. It checks the form of "
-        "each helper with the values of the YAML definition, and it keeps the plan in "
+        "history_stats, a statistics and a filter sensor. This is the converter's "
+        "dry run: it makes no helper and changes no entity. It checks each helper's "
+        "form with the YAML definition's values, and it keeps the plan in "
         "a file of its own. It returns a batch code, and for each entity the helpers "
         "to make, or the reason why the converter refuses it. A YAML option with no "
         "field in the form, such as an icon template, refuses the entity until the "
@@ -154,9 +154,9 @@ class PlanConversionTool(CheckedTool):
                 "state_templates",
                 description=(
                     "For each template entity with a trigger: an object with its "
-                    "entity ID as the key and the state template of its helper as the "
+                    "entity ID as the key and its helper's state template as the "
                     "value, such as {{ is_state('timer.door_hold', 'active') }}. The "
-                    "template reads the helper that stores the value of the trigger."
+                    "template reads the helper that stores the trigger's value."
                 ),
             ): dict,
         }
@@ -179,7 +179,7 @@ class PlanConversionTool(CheckedTool):
         data = engine.summary(document)
         data["next"] = (
             "This plan changed nothing. To make the helpers, first take each YAML "
-            "definition of the batch out of its YAML file and reload its YAML domain. "
+            "definition in the batch out of its YAML file and reload its YAML domain. "
             f"Then call {TOOL_PREFIX}convert_entities with the same entity_ids and "
             f"the batch {document['batch']!r}."
         )
@@ -194,8 +194,8 @@ class ProveConversionTool(CheckedTool):
     description = (
         "Makes the helpers of a YAML filter sensor beside that sensor, so that both "
         "run side by side for a comparison. A chain of filters becomes one filter "
-        "helper for each filter. The last helper gets the entity ID of the YAML "
-        "sensor with _proof at its end. The YAML sensor stays as it is. A later "
+        "helper for each filter. The last helper gets the YAML sensor's entity ID "
+        "with _proof at its end. The YAML sensor stays as it is. A later "
         "conversion deletes the proof helper and keeps the helpers before it. "
         + RUNNING_TEXT
     )
@@ -223,19 +223,19 @@ class ProveConversionTool(CheckedTool):
 
 
 class ConvertEntitiesTool(CheckedTool):
-    """Make the helpers of a plan, with the entity IDs of the YAML entities."""
+    """Make a plan's helpers, with the YAML entities' IDs."""
 
     name = f"{TOOL_PREFIX}convert_entities"
     title = "Convert YAML entities to helpers"
     description = (
-        "Makes the helpers of a plan, each with the entity ID and the settings of its "
-        "YAML entity. Before this call, each YAML definition of the batch must be out "
+        "Makes a plan's helpers, each with its YAML entity's ID and settings. "
+        "Before this call, each YAML definition in the batch must be out "
         "of its YAML file, and its YAML domain reloaded: the tool stops with the "
         "reason when a definition or a state of it is still there. For each entity, "
         "the tool writes a record, makes the helper, gives the helper the old "
         "registry entry with the entity ID and the settings, reloads the helper, and "
-        "checks its state. A helper whose form stops changes nothing of the old "
-        "entity. The tool stops at the first check that fails, and it undoes "
+        "checks its state. A helper whose form stops leaves the old entity as it "
+        "was. The tool stops at the first check that fails, and it undoes "
         "nothing. A second call with the same batch code continues from the records. "
         "The tool never writes a YAML file, never reloads a YAML domain and never "
         "restarts. " + RUNNING_TEXT
@@ -282,10 +282,10 @@ class ListYamlEntitiesTool(CheckedTool):
     name = f"{TOOL_PREFIX}list_yaml_entities"
     title = "List the YAML entities"
     description = (
-        "Returns each entity that a YAML file of the configuration defines and that "
+        "Returns each entity that a configuration YAML file defines and that "
         "the converter knows: a template entity, and a history_stats, a statistics "
         "and a filter sensor. The UI cannot edit such an entity. Each row has the "
-        "entity ID, the kind, the name, the file and the line of the definition, and "
+        "entity ID, the kind, the name, the definition's file and line, and "
         "whether the entity has a trigger. The result also has the number of entities "
         "of each kind. The tool reads the YAML files with their include tags, and it "
         "never opens secrets.yaml. It returns no part of a definition."
@@ -316,7 +316,7 @@ class ListYamlEntitiesTool(CheckedTool):
 
 
 def converter_tools() -> list[llm.Tool]:
-    """Return one instance of each tool of the converter."""
+    """Return one instance for each converter tool."""
     return [
         ListYamlEntitiesTool(),
         PlanConversionTool(),

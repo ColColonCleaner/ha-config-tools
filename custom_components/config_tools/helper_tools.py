@@ -29,14 +29,14 @@ from .helpers import (
 from .records import RecordError
 from .tools import CHANGE_CODE_TEXT, READS, WRITES, CheckedTool
 
-KIND_TEXT = f"The kind of the helper: one of {', '.join(KINDS)}."
+KIND_TEXT = f"The helper's kind: one of {', '.join(KINDS)}."
 HELPER_ID_TEXT = (
-    "The ID of the helper, as the tool that lists the helpers returns it. It is the "
-    "part of the helper's first entity ID after the dot."
+    "The helper's ID, as the tool that lists the helpers returns it. It is the "
+    "part after the dot in the helper's first entity ID."
 )
 CONFIG_TEXT = (
-    "The fields of the helper, as the helper's form of the UI has them: name and "
-    "icon for each kind, and the fields of the kind, such as min, max and step for an "
+    "The helper's fields, as its UI form has them: name and "
+    "icon for each kind, and the kind's own fields, such as min, max and step for an "
     "input_number, options for an input_select, or duration for a timer. For a helper "
     "that exists, give only the fields to change, and each other field stays. A field "
     "with the value null goes back to its default, or leaves the helper when it has "
@@ -71,7 +71,8 @@ class ListHelpersTool(CheckedTool):
     title = "List the helpers of a kind"
     description = (
         "Returns each helper of one kind that the UI made with no integration entry: "
-        "a counter, a timer, a schedule, or one of the six input helpers. Each one "
+        "a counter, a timer, a schedule, or an input helper, which has six kinds. "
+        "Each one "
         "has its ID, its entity ID and its fields. A helper of a YAML file is not in "
         "this list. A helper of another kind, such as a template helper, is a config "
         "entry, and the tools for config entries of Home Assistant list it."
@@ -102,7 +103,8 @@ class SaveHelperTool(CheckedTool):
     title = "Save a helper"
     description = (
         "Makes a helper of one kind, or changes one that exists: a counter, a timer, "
-        "a schedule, or one of the six input helpers. With no helper ID, the tool "
+        "a schedule, or an input helper, which has six kinds. With no helper ID, the "
+        "tool "
         "makes a new helper, and Home Assistant makes its ID from its name. A call "
         "with no change code is a dry run: it changes nothing, and returns the "
         "fields now and after, as YAML text, and a change code. To make the change, "
@@ -168,11 +170,11 @@ class DeleteHelperTool(CheckedTool):
     title = "Delete a helper"
     description = (
         "Deletes one helper of a kind that the UI made with no integration entry: a "
-        "counter, a timer, a schedule, or one of the six input helpers. Home "
+        "counter, a timer, a schedule, or an input helper, which has six kinds. Home "
         "Assistant removes the helper with its entity. A call with no change code is "
         "a dry run: it changes nothing, and returns the helper's fields and a change "
         "code. To delete the helper, call again with the same values and that change "
-        "code. A record file keeps the fields of the helper, so a save with them "
+        "code. A record file keeps the helper's fields, so a save with them "
         "makes it again."
     )
     integration = DOMAIN
