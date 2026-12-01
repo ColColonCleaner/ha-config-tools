@@ -248,7 +248,9 @@ class SaveAutomationTool(SaveTool):
     description = (
         "Saves one automation in the UI's automation editor: a new one, or the whole "
         "configuration for one that exists. Home Assistant validates the "
-        "configuration, and loads the automation after the save. " + DRY_RUN_TEXT
+        "configuration, and the file holds the form that the validation gives, so an "
+        "older key takes its current name, such as triggers for trigger and action for "
+        "service. Home Assistant loads the automation after the save. " + DRY_RUN_TEXT
     )
     parameters = _save_schema(
         AUTOMATION,
