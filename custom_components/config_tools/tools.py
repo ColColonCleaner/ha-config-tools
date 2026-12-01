@@ -4,7 +4,7 @@ Each kind of item has two tools: one that saves an item, and one that deletes an
 The kinds are an automation, a script and a scene. Home Assistant's own tools
 automation__get_config, script__get_config and scene__get_config read an item from
 2026.12 on. The two base classes hold what a tool does, and each tool below holds its
-kind and its texts.
+kind, its title, its description and its argument descriptions.
 """
 
 from __future__ import annotations

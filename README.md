@@ -131,7 +131,7 @@ The set **Home Assistant** then holds the tools. To take them out again, delete 
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) holds the repository's standards: the validation before a commit, the wording in its texts, and a release's steps.
+[CONTRIBUTING.md](CONTRIBUTING.md) holds the repository's standards: the validation before a commit, the [terminology](CONTRIBUTING.md#terminology), and the release steps.
 
 ## License
 

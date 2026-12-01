@@ -36,7 +36,7 @@ class ConfigFlowTest(unittest.TestCase):
 
 
 class FilesTest(unittest.TestCase):
-    """The manifest, the texts and the file for the Marketplace."""
+    """The manifest, the translation strings and the Marketplace file hacs.json."""
 
     def test_manifest_names_the_domain_one_entry_and_a_version(self) -> None:
         manifest = _json(PACKAGE / "manifest.json")
