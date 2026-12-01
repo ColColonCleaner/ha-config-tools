@@ -70,6 +70,30 @@ class WriteGuardCase(unittest.TestCase):
         )
 
 
+class FailedWriteTest(WriteGuardCase):
+    """B6: a write that fails leaves no record, and comes back as a refusal."""
+
+    def test_failed_write_removes_its_record(self) -> None:
+        code = self.run_(automations.async_plan_save(self.hass, "evening", NEW)).code
+        with (
+            mock.patch.object(
+                definitions, "_write_if_unchanged", side_effect=OSError("disk full")
+            ),
+            self.assertRaises(definitions.WriteRefused) as raised,
+        ):
+            self.save(code)
+        self.assertIn("disk full", str(raised.exception))
+        self.assertEqual(self.records(), [])
+
+    def test_key_that_json_cannot_hold_becomes_text(self) -> None:
+        from datetime import date
+
+        items = load("items")
+        self.assertEqual(
+            items.as_json({date(2026, 1, 2): {"a": 1}}), {"2026-01-02": {"a": 1}}
+        )
+
+
 class FileChangedTest(WriteGuardCase):
     """M2: a UI save between the read and the write is not overwritten."""
 

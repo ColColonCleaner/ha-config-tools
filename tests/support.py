@@ -823,6 +823,10 @@ class Hass:
         self.data: dict[str, Any] = {EXPOSED_KEY: self.exposure}
         self.action_calls: list[tuple[str, str, dict[str, Any], bool, Any]] = []
         self.state_values: dict[str, str] = {}
+        # The entity IDs whose state Home Assistant restored at its start, as core marks
+        # them with the attribute `restored` (helpers/entity_registry.py).
+        self.restored: set[str] = set()
+        self.loads_ui_files = True
         self.states = SimpleNamespace(get=self._state)
         self.services = SimpleNamespace(async_call=self._async_call)
         # The config entries, the devices, and the type of each integration that
@@ -872,7 +876,10 @@ class Hass:
 
     def _state(self, entity_id: str) -> Any:
         value = self.state_values.get(entity_id)
-        return None if value is None else SimpleNamespace(state=value)
+        if value is None:
+            return None
+        attributes = {"restored": True} if entity_id in self.restored else {}
+        return SimpleNamespace(state=value, attributes=attributes)
 
     async def _async_call(
         self,
@@ -902,6 +909,10 @@ class Hass:
         )
 
     def _give_entity(self, domain: str, platform: str, key: str, state: str) -> None:
+        # With loads_ui_files false, the reload gives no entity, as core does when
+        # configuration.yaml does not include the UI's file.
+        if not self.loads_ui_files:
+            return
         registry = self.entity_registry
         if registry.async_get_entity_id(domain, platform, key) is None:
             entity_id = f"{domain}.{key}"

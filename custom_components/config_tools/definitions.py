@@ -282,6 +282,13 @@ async def _async_validate(
             cv.slug(key)
             await async_validate_script(hass, key, config)
         else:
+            if "platform" in config or "states" in config:
+                # Core wraps a scene config only when it holds no platform, and imports
+                # a module by that platform's name (components/scene/__init__.py).
+                raise WriteRefused(
+                    "A scene for the UI's scene editor holds name and entities, and no "
+                    "platform or states."
+                )
             SCENE_SCHEMA(config)
     except (probatio.Invalid, HomeAssistantError) as error:
         raise WriteRefused(
@@ -298,6 +305,10 @@ def _new_key(hass: HomeAssistant, kind: Kind, name: str | None) -> str:
                 "its key in the file and the name of its entity."
             )
         return new_key()
+    if not name.strip():
+        # Core treats an empty ID as no ID (components/automation/services.py), and
+        # the UI cannot address an item with one (finding B5).
+        raise WriteRefused(f"The {kind.domain} name is empty. Give an ID, or no name.")
     key = item_key(hass, kind, name)
     if key is None:
         raise WriteRefused(f"The entity registry holds no {kind.domain} {name!r}.")
@@ -312,6 +323,18 @@ async def _async_plan_save(
     await _async_validate(hass, kind, key, config)
     content = await _async_content(hass, kind, strict=True)
     now = _find(kind, content, key)
+    if now is None:
+        # An entity with this key and a live state comes from another source, such as
+        # a package, and a second item with its key would clash with it. A deleted
+        # item's entity keeps only a restored state, so a new item may take its key.
+        held = _entity_id(hass, kind, key)
+        state = hass.states.get(held) if held else None
+        if state is not None and not state.attributes.get("restored"):
+            raise WriteRefused(
+                f"{held} comes from a source outside the UI's file, such as a package, "
+                f"so a save would make a second {kind.domain} with its key. Change it "
+                "in that source."
+            )
     new = dict(config) if kind.keyed else ordered_item(key, config, kind.key_order)
     change = Change(
         key=key,
@@ -475,6 +498,11 @@ async def _async_write(
     except WriteRefused:
         await hass.async_add_executor_job(remove_record, record_path)
         raise
+    except (OSError, HomeAssistantError) as error:
+        # A failed write, such as on a full disk, changed nothing, so its record goes
+        # too, and the caller gets the tool's own refusal (finding B6).
+        await hass.async_add_executor_job(remove_record, record_path)
+        raise WriteRefused(f"The file write failed: {error}") from error
 
 
 async def async_delete(

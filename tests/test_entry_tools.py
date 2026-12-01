@@ -133,6 +133,16 @@ class DryRunTest(EntryToolCase):
         self.assertIn("mcp_server", result.data["error"])
         self.assertIn(mcp, self.entry_ids())
 
+    def test_entry_that_home_assistant_makes_itself_is_refused(self) -> None:
+        # Finding C4: core makes an entry with the source system at each start, such
+        # as the backup entry, so a delete lasts only until the next restart.
+        backup = "01JBACKUP0000000000000001"
+        self.hass.entries.append(ConfigEntry(backup, "backup", "Backup", "system"))
+        result = self.call(entry_id=backup)
+        self.assertTrue(result.error)
+        self.assertIn("system", result.data["error"])
+        self.assertIn(backup, self.entry_ids())
+
     def test_dry_run_shows_the_state_of_the_entry(self) -> None:
         # The state shows a broken entry before its removal (L11).
         self.hass.entries[0].state = SimpleNamespace(value="setup_retry")

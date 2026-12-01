@@ -74,20 +74,44 @@ def _refused(error: Exception) -> ToolResult:
     return ToolResult(data={"error": str(error)}, error=True)
 
 
+# The older automation keys that Home Assistant's validation renames, so a save keeps
+# their content under the new name (components/automation/config.py).
+_RENAMED = {"trigger": "triggers", "condition": "conditions", "action": "actions"}
+
+
+def _dropped(now: Any, new: Any) -> list[str]:
+    """Return each top-level key that the item holds now and a save's new item lacks.
+
+    A key that the validation renames is no loss, when the new item holds its new name.
+    """
+    if not isinstance(now, dict) or not isinstance(new, dict):
+        return []
+    return sorted(key for key in set(now) - set(new) if _RENAMED.get(key) not in new)
+
+
 def _dry_run(change: Change, next_call: str) -> ToolResult:
     """Return the result of a dry run: the item now, the item after, and the code."""
-    return ToolResult(
-        data={
-            "dry_run": True,
-            "id": change.key,
-            "entity_id": change.entity_id,
-            "exists": change.now is not None,
-            "now": text_of(change.now),
-            "new": text_of(change.new),
-            "change_code": change.code,
-            "next": next_call,
-        }
-    )
+    data: dict[str, Any] = {
+        "dry_run": True,
+        "id": change.key,
+        "entity_id": change.entity_id,
+        "exists": change.now is not None,
+        "now": text_of(change.now),
+        "new": text_of(change.new),
+        "change_code": change.code,
+        "next": next_call,
+    }
+    if change.new is not None:
+        # A save replaces the item whole, so a key that the config lacks is gone, such
+        # as a scene's metadata, which core's scene__get_config does not return.
+        dropped = _dropped(change.now, change.new)
+        data["dropped_keys"] = dropped
+        if dropped:
+            data["next"] = (
+                f"{next_call} The save drops the key(s) {', '.join(dropped)} that the "
+                "item holds now. To keep one, add it to the config as `now` shows it."
+            )
+    return ToolResult(data=data)
 
 
 def _done(applied: Applied) -> ToolResult:
@@ -106,8 +130,19 @@ def _done(applied: Applied) -> ToolResult:
         "yaml": text_of(applied.after),
         "record": applied.record_path,
     }
-    if applied.reload_error is None:
+    if applied.reload_error is None and (
+        applied.after is None or applied.entity_id is not None
+    ):
         return ToolResult(data=data)
+    if applied.reload_error is None:
+        # The reload passed and loaded no entity, as when configuration.yaml includes
+        # no UI file for this domain (finding B4).
+        data["error"] = (
+            "The file holds the item, and Home Assistant loaded no entity for it after "
+            "the reload. Check that configuration.yaml includes the UI's file for this "
+            "domain."
+        )
+        return ToolResult(data=data, error=True)
     data["reload_error"] = applied.reload_error
     data["error"] = (
         "The file holds the change, and the reload after it failed, so Home Assistant "
@@ -248,9 +283,10 @@ class SaveAutomationTool(SaveTool):
     description = (
         "Saves one automation in the UI's automation editor: a new one, or the whole "
         "configuration for one that exists. Home Assistant validates the "
-        "configuration, and the file holds the form that the validation gives, so an "
-        "older key takes its current name, such as triggers for trigger and action for "
-        "service. Home Assistant loads the automation after the save. " + DRY_RUN_TEXT
+        "configuration, and its validation renames older keys in the file: trigger, "
+        "condition and action become triggers, conditions and actions, and service "
+        "becomes action. Home Assistant loads the automation after the save. "
+        + DRY_RUN_TEXT
     )
     parameters = _save_schema(
         AUTOMATION,
@@ -321,7 +357,9 @@ class SaveSceneTool(SaveTool):
     description = (
         "Saves one scene in the UI's scene editor: a new one, or the whole "
         "configuration for one that exists. Home Assistant validates the "
-        "configuration, and loads the scenes after the save. " + DRY_RUN_TEXT
+        "configuration, and loads the scenes after the save. Home Assistant's "
+        "scene__get_config returns no metadata, so the dry run's now holds it, and its "
+        "dropped_keys names each key that the save would drop. " + DRY_RUN_TEXT
     )
     parameters = _save_schema(
         SCENE,

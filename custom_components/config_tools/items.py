@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 import datetime
 import hashlib
 import json
-from typing import Any
+from typing import Any, TypeGuard
 import uuid
 
 # The key that holds the ID of an item in a file that is a list of items.
@@ -35,9 +35,24 @@ SCENE_KEY_ORDER: tuple[str, ...] = ("name", "entities")
 def as_json(value: Any) -> Any:
     """Return the value with only what JSON holds.
 
-    A value that JSON cannot hold, such as a date that YAML read, becomes its text.
+    A value that JSON cannot hold, such as a date that YAML read, becomes its text. So
+    does such a mapping key, which `default` does not reach (finding B6).
     """
-    return json.loads(json.dumps(value, default=_text))
+    return json.loads(json.dumps(_text_keys(value), default=_text))
+
+
+def _text_keys(value: Any) -> Any:
+    """Return the value with each mapping key that JSON cannot hold as its text."""
+    if isinstance(value, dict):
+        return {
+            key
+            if key is None or isinstance(key, (str, int, float, bool))
+            else str(key): (_text_keys(item))
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_text_keys(item) for item in value]
+    return value
 
 
 def _text(value: Any) -> str:
@@ -66,11 +81,19 @@ def change_code(value: Any) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:CHANGE_CODE_LENGTH]
 
 
+def _has_id(item: Any, key: str) -> TypeGuard[dict[str, Any]]:
+    """Return whether a list entry is an item whose ID is the key.
+
+    An item with no ID gives no text, so the key "None" names no such item. A find, a
+    put and a remove use this one test, so a dry run and its write agree (finding B2).
+    """
+    return isinstance(item, dict) and ID_KEY in item and str(item[ID_KEY]) == key
+
+
 def find_by_id(items: Sequence[Any], key: str) -> dict[str, Any] | None:
     """Return the list's first item whose ID is the key, or None."""
     for item in items:
-        # An item with no ID gives no text, so the key "None" does not find it.
-        if isinstance(item, dict) and ID_KEY in item and str(item[ID_KEY]) == key:
+        if _has_id(item, key):
             return item
     return None
 
@@ -115,7 +138,7 @@ def put_item(items: Sequence[Any], key: str, item: dict[str, Any]) -> list[Any]:
     """
     result = list(items)
     for index, existing in enumerate(result):
-        if isinstance(existing, dict) and str(existing.get(ID_KEY)) == key:
+        if _has_id(existing, key):
             result[index] = item
             return result
     result.append(item)
@@ -126,7 +149,7 @@ def remove_item(items: Sequence[Any], key: str) -> list[Any]:
     """Return the list without the first item of that ID. Each other entry stays."""
     result = list(items)
     for index, existing in enumerate(result):
-        if isinstance(existing, dict) and str(existing.get(ID_KEY)) == key:
+        if _has_id(existing, key):
             del result[index]
             break
     return result

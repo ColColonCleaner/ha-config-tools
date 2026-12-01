@@ -136,6 +136,40 @@ class PlanSaveTest(ChangeTest):
                 self.assertIn("Home Assistant refuses the configuration", message)
                 self.assertIn(text, message)
 
+    def test_empty_name_is_refused(self) -> None:
+        # Finding B5: an empty text became the ID '', which the UI cannot address.
+        for name in ("", "  "):
+            with self.subTest(name=name):
+                message = self.refused(
+                    automations.async_plan_save(self.hass, name, NEW)
+                )
+                self.assertIn("empty", message)
+
+    def test_item_that_another_source_defines_is_refused(self) -> None:
+        # Finding B1: a save by the ID or the entity ID of a package's automation wrote
+        # a second item with that ID into the UI's file.
+        self.hass.entity_registry.entries.append(
+            support.RegistryEntry("automation.from_package", "pkg", "automation")
+        )
+        self.hass.state_values["automation.from_package"] = "on"
+        for name in ("pkg", "automation.from_package"):
+            with self.subTest(name=name):
+                message = self.refused(
+                    automations.async_plan_save(self.hass, name, NEW)
+                )
+                self.assertIn("outside the UI's file", message)
+
+    def test_restored_entity_of_a_deleted_item_takes_a_new_item(self) -> None:
+        # A registry entry whose item is gone keeps a restored state only, so a save
+        # with its ID makes the item again.
+        self.hass.entity_registry.entries.append(
+            support.RegistryEntry("automation.gone", "gone", "automation")
+        )
+        self.hass.state_values["automation.gone"] = "unavailable"
+        self.hass.restored.add("automation.gone")
+        change = self.run_(automations.async_plan_save(self.hass, "gone", NEW))
+        self.assertIsNone(change.now)
+
     def test_entity_id_that_the_registry_does_not_hold_is_refused(self) -> None:
         message = self.refused(
             automations.async_plan_save(self.hass, "automation.no_such_entity", NEW)

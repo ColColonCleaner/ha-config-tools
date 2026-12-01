@@ -7,6 +7,8 @@ MCP client. Home Assistant finds the tools in llm.py, and asks that file for eac
 
 from __future__ import annotations
 
+import importlib
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
@@ -14,8 +16,15 @@ from homeassistant.core import HomeAssistant
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set the integration up.
 
-    The entry holds no data. llm.py offers the tools while the entry is loaded.
+    The entry holds no data. llm.py offers the tools while the entry is loaded. The
+    setup imports llm.py and its tool modules, so a Home Assistant release that breaks
+    one of their imports fails the entry, where the UI shows it. Without this import,
+    Home Assistant caches the platform as missing and offers no tool, while the entry
+    shows as loaded (finding B12).
     """
+    await hass.async_add_import_executor_job(
+        importlib.import_module, f"{__package__}.llm"
+    )
     return True
 
 

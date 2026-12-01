@@ -263,12 +263,32 @@ class SceneTest(KindTest):
         self.assertIsNone(self.instance.entity_of("scene", SCENE_KEY, present=False))
 
     def test_change_code_of_a_scene_does_not_fit_an_automation_tool(self) -> None:
+        # Finding B10: with no automation of that key, the tool refused before its code
+        # check, so the test passed with any code. An automation with the scene's key
+        # makes the code check decide.
+        self.addCleanup(self.instance.delete_automation_if_present, SCENE_KEY)
+        config = {
+            "alias": "Config Tools Code Test",
+            "triggers": [],
+            "conditions": [],
+            "actions": [],
+            "mode": "single",
+        }
+        arguments = {"automation": SCENE_KEY, "config": config}
+        plan = self.instance.call_tool("config_tools__save_automation", arguments)
+        self.assertFalse(plan.error, plan.data)
+        made = self.instance.call_tool(
+            "config_tools__save_automation",
+            {**arguments, "change_code": plan.data["change_code"]},
+        )
+        self.assertFalse(made.error, made.data)
         dry = self.tool("delete", scene=SCENE_KEY)
         refused = self.instance.call_tool(
             "config_tools__delete_automation",
             {"automation": SCENE_KEY, "change_code": dry.data["change_code"]},
         )
         self.assertTrue(refused.error)
+        self.assertIn("change code", refused.data["error"])
         self.assertEqual(self.in_editor(SCENE_KEY)[0], 200)
 
 

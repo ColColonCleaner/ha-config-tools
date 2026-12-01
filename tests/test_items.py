@@ -242,6 +242,14 @@ class ItemWithNoIdTest(unittest.TestCase):
         self.assertEqual(items.find_by_id(listed, "None"), listed[1])
         self.assertIsNone(items.find_by_id(listed[:1], "None"))
 
+    def test_put_and_remove_with_key_none_leave_an_item_with_no_id(self) -> None:
+        # Finding B2: the dry run found no item for "None", and the write replaced the
+        # first item with no ID.
+        listed = [{"alias": "No ID"}]
+        new = {"id": "None", "alias": "New"}
+        self.assertEqual(items.put_item(listed, "None", new), [listed[0], new])
+        self.assertEqual(items.remove_item(listed, "None"), listed)
+
 
 if __name__ == "__main__":
     unittest.main()

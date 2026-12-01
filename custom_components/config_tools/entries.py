@@ -20,14 +20,13 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.loader import IntegrationNotFound, async_get_integration
 
 from .const import DOMAIN
-
-# The domain of Home Assistant's MCP server, whose entry carries the session.
-MCP_SERVER = "mcp_server"
 from .definitions import WriteRefused
 from .entry_ids import EntryNotFound, described, find_entry, recorded
 from .items import change_code, write_code
 from .records import RECORD_FOLDER, record, record_name, write_record
 
+# The domain of Home Assistant's MCP server, whose entry carries the session.
+MCP_SERVER = "mcp_server"
 # The kind of item in a record file and in its name.
 RECORD_KIND = "config_entry"
 
@@ -93,6 +92,13 @@ async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
         raise WriteRefused(
             "This tool does not delete an entry of mcp_server, because the connection "
             "of this session runs through it. Delete that entry in the UI."
+        )
+    if entry.source == "system":
+        # Core makes such an entry at each start, such as the backup entry
+        # (components/backup/__init__.py), and offers no setup form for it (finding C4).
+        raise WriteRefused(
+            "Home Assistant makes this entry itself at each start, with the source "
+            "system, so a delete would last only until the next restart."
         )
     try:
         kind: str | None = (

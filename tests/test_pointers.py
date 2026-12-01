@@ -148,6 +148,15 @@ class ChangesTest(unittest.TestCase):
                 self.assertEqual(new["views"][0]["cards"][2], {"type": "x"})
                 self.assertEqual(len(new["views"][0]["cards"]), 3)
 
+    def test_kind_that_is_no_text_is_refused(self) -> None:
+        # Finding C6: a list as the kind raised TypeError, because a list has no hash.
+        for kind in (["add"], {"a": 1}):
+            with (
+                self.subTest(kind=kind),
+                self.assertRaisesRegex(pointers.PointerError, "has the kind"),
+            ):
+                _changed(DASHBOARD, {"op": kind, "path": "/title", "value": 1})
+
     def test_add_two_places_after_the_last_element_is_refused(self) -> None:
         with self.assertRaisesRegex(pointers.PointerError, "Operation 1: .*holds 2"):
             _changed(DASHBOARD, {"op": "add", "path": "/views/0/cards/3", "value": 1})

@@ -110,6 +110,40 @@ class WriteAutomationTest(unittest.TestCase):
         self.assertIn("/config_tools/records/", done.data["record"])
         self.assertTrue(done.data["record"].endswith(".json"))
 
+    def test_older_keys_take_their_current_names_in_the_file(self) -> None:
+        # Finding B8: the description says that the validation renames older keys in
+        # the file. Core's schema renames them in place, which this test proves.
+        older = {
+            "alias": "Config Tools test write older keys",
+            "trigger": [{"platform": "time", "at": "03:23:00"}],
+            "condition": [],
+            "action": [
+                {
+                    "service": "logbook.log",
+                    "data": {"name": "Config Tools", "message": "test"},
+                }
+            ],
+            "mode": "single",
+        }
+        dry = self.save(config=older)
+        key = dry.data["id"]
+        self.made.append(key)
+        done = self.save(
+            config=older, automation=key, change_code=dry.data["change_code"]
+        )
+        self.assertFalse(done.error, done.data)
+        status, in_file = self.in_editor(key)
+        self.assertEqual(status, 200)
+        names = ("trigger", "triggers", "condition", "conditions", "action", "actions")
+        self.assertEqual(
+            (
+                sorted(name for name in in_file if name in names),
+                in_file["actions"][0].get("action"),
+                "service" in in_file["actions"][0],
+            ),
+            (["actions", "conditions", "triggers"], "logbook.log", False),
+        )
+
     def test_saved_item_is_what_the_editor_endpoint_writes(self) -> None:
         other = KEY + "_by_the_tool"
         self.made.append(other)

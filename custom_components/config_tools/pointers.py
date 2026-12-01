@@ -123,7 +123,8 @@ def _checked(operation: Any, number: int) -> tuple[str, str, Any]:
     if not isinstance(operation, Mapping):
         raise PointerError(f"Operation {number} is no object.")
     kind = operation.get("op")
-    if kind not in OPERATIONS:
+    # A kind that is no text, such as a list, has no hash (finding C6).
+    if not isinstance(kind, str) or kind not in OPERATIONS:
         raise PointerError(
             f"Operation {number} has the kind {kind!r}. The kinds are "
             f"{', '.join(OPERATIONS)}."

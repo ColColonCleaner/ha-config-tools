@@ -116,21 +116,46 @@ class ConfigEntryTest(unittest.TestCase):
         self.assertIn("its own integration", reply.data["error"])
         self.assertEqual(len(self.instance.entries(DOMAIN)), 1)
 
+    def listed(self) -> list[dict[str, Any]]:
+        status, entries = self.instance.request(
+            "GET", "/api/config/config_entries/entry"
+        )
+        self.assertEqual(status, 200, entries)
+        return list(entries)
+
+    def test_entry_with_the_source_system_is_refused(self) -> None:
+        # Finding C4: core makes such an entry again at each start. Home Assistant
+        # OS holds two, the entries of backup and hassio.
+        (system, *_) = [e for e in self.listed() if e["source"] == "system"]
+        reply = self.call(entry_id=system["entry_id"])
+        self.assertTrue(reply.error)
+        self.assertIn("source system", reply.data["error"])
+
     def test_setup_of_an_integration_gets_a_warning_in_the_dry_run(self) -> None:
-        # Each instance holds entries that are no helpers, such as its backup entry.
-        setups = [
-            entry
-            for entry in self.instance.request(
-                "GET", "/api/config/config_entries/entry"
-            )[1]
-            if entry["domain"] not in ("template", DOMAIN)
-        ]
-        reply = self.call(entry_id=setups[0]["entry_id"])
+        # Each instance holds entries that are no helpers. The tool refuses an entry
+        # with the source system and the mcp_server entry, so the test takes another
+        # one (finding C10).
+        # The UI's entry list gives no integration type, so the test takes the first
+        # dry run whose entry is no helper. A refusal also ends the search, and its
+        # assertion below shows it.
+        candidates = (
+            self.call(entry_id=entry["entry_id"])
+            for entry in self.listed()
+            if entry["domain"] not in ("template", DOMAIN, "mcp_server")
+            and entry["source"] != "system"
+        )
+        reply = next(
+            (
+                reply
+                for reply in candidates
+                if reply.data.get("entry", {}).get("integration_type") != "helper"
+            ),
+            None,
+        )
+        assert reply is not None, "The instance holds no setup of an integration."
         self.assertFalse(reply.error, reply.data)
-        self.assertEqual(reply.data["entry"]["domain"], setups[0]["domain"])
-        if reply.data["entry"]["integration_type"] != "helper":
-            self.assertEqual(len(reply.data["warnings"]), 1)
-            self.assertIn("no helper", reply.data["warnings"][0])
+        self.assertEqual(len(reply.data["warnings"]), 1)
+        self.assertIn("no helper", reply.data["warnings"][0])
 
 
 if __name__ == "__main__":

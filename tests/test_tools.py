@@ -361,6 +361,52 @@ class KindToolsTest(unittest.TestCase):
         self.assertNotIn(f"id: {key}", text)
         self.assertIn("name: Movie night", text)
 
+    def test_scene_config_in_the_platform_form_is_refused(self) -> None:
+        # Finding B9: core wraps a scene config only when it holds no platform, and
+        # imports a module by that name, so the editor's form holds neither key.
+        for config in (
+            {"platform": "homeassistant", "states": []},
+            {"name": "X", "entities": {}, "states": []},
+        ):
+            with self.subTest(config=config):
+                result = self.call(tools.SaveSceneTool, config=config)
+                self.assertTrue(result.error)
+                self.assertIn("platform or states", result.data["error"])
+
+    def test_save_that_home_assistant_does_not_load_is_an_error(self) -> None:
+        # Finding B4: when configuration.yaml includes no UI file, the reload passes
+        # and loads no entity, and the tool answered done with no warning.
+        self.hass.loads_ui_files = False
+        config = {"name": "Cinema", "entities": {"light.sofa": "off"}}
+        dry = self.call(tools.SaveSceneTool, config=config)
+        done = self.call(
+            tools.SaveSceneTool,
+            scene=dry.data["id"],
+            config=config,
+            change_code=dry.data["change_code"],
+        )
+        self.assertTrue(done.error)
+        self.assertIsNone(done.data["entity_id"])
+        self.assertIn("loaded no entity", done.data["error"])
+
+    def test_dry_run_names_each_key_that_the_save_drops(self) -> None:
+        # Finding B3: core's scene__get_config returns no metadata, so a save of what
+        # it read drops the key, and the dry run must say so.
+        (self.folder / "scenes.yaml").write_text(
+            "- id: movie\n  name: Movie night\n  entities: {}\n"
+            "  metadata:\n    light.sofa:\n      entity_only: true\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        config = {"name": "Movie night", "entities": {}}
+        dry = self.call(tools.SaveSceneTool, scene="movie", config=config)
+        self.assertEqual(dry.data["dropped_keys"], ["metadata"])
+        self.assertIn("metadata", dry.data["next"])
+        same = self.call(
+            tools.SaveSceneTool, scene="movie", config={**config, "metadata": {}}
+        )
+        self.assertEqual(same.data["dropped_keys"], [])
+
     def test_unknown_item_names_its_kind_in_the_error(self) -> None:
         for tool, kind in (
             (tools.DeleteScriptTool, "script"),
@@ -414,6 +460,32 @@ class PlatformTest(unittest.TestCase):
     def test_no_loaded_entry_gives_nothing(self) -> None:
         hass = Hass(self.folder, loaded_entries=0)
         self.assertIsNone(llm.async_get_tools(hass, object(), "homeassistant"))
+
+
+class SetupTest(unittest.TestCase):
+    """B12: the setup imports llm.py, so a broken import fails the entry visibly."""
+
+    def test_setup_imports_the_tool_modules_through_the_executor(self) -> None:
+        package = load("__init__")
+        imported: list[tuple[Any, ...]] = []
+
+        async def import_job(function: Any, *arguments: Any) -> Any:
+            imported.append(arguments)
+            return function(*arguments)
+
+        hass = SimpleNamespace(async_add_import_executor_job=import_job)
+        self.assertTrue(asyncio.run(package.async_setup_entry(hass, None)))
+        self.assertEqual(imported, [(f"{llm.__package__}.llm",)])
+
+    def test_broken_import_fails_the_setup(self) -> None:
+        package = load("__init__")
+
+        async def broken(function: Any, *arguments: Any) -> Any:
+            raise ImportError("a core name moved")
+
+        hass = SimpleNamespace(async_add_import_executor_job=broken)
+        with self.assertRaises(ImportError):
+            asyncio.run(package.async_setup_entry(hass, None))
 
 
 if __name__ == "__main__":
