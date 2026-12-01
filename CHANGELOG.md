@@ -2,9 +2,21 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-01
+
+Version 0.2.0 has the same 20 tools on the tool set **Home Assistant** as 0.1.0. Home Assistant 2026.12.0b3 is the version that the tests ran against. Three changes are in the converter:
+
 - **The plan names each automation that the reload or the conversion can start.** `config_tools__plan_conversion` returns `automations_that_can_start`: for each automation that is on, the trigger, the entity, the cause and the step at which it fires. The rules follow the triggers in Home Assistant 2026.12.0b3: a State trigger, a numeric_state trigger, a purpose-specific trigger, which starts at no step, and a template or device trigger, which reads `unknown`.
 - **The plan names each source with no entity.** Each entity's row holds `sources_without_entity`: each entity that its helpers read and that shows no state, or only a restored state.
 - **A record keeps the registry ID.** The registry entry in each record holds its ID, and the conversion stops when the move changes it.
+
+The 20 tools, as in 0.1.0:
+
+- For the UI editors: `config_tools__save_automation`, `config_tools__delete_automation`, `config_tools__save_script`, `config_tools__delete_script`, `config_tools__save_scene` and `config_tools__delete_scene`.
+- For the dashboards: `config_tools__list_dashboards`, `config_tools__get_dashboard`, `config_tools__save_dashboard` and `config_tools__list_dashboard_resources`.
+- The converter: `config_tools__list_yaml_entities`, `config_tools__plan_conversion`, `config_tools__prove_conversion` and `config_tools__convert_entities`.
+- For config entries, exposure and categories: `config_tools__delete_config_entry`, `config_tools__set_exposure` and `config_tools__set_category`.
+- For the helpers that have no config entry: `config_tools__list_helpers`, `config_tools__save_helper` and `config_tools__delete_helper`.
 
 ## 0.1.0 - 2026-12-01
 
