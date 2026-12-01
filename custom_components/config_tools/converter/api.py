@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+import json
 from pathlib import Path
 from typing import Any
 import uuid
@@ -41,6 +42,7 @@ ENTITY_WAIT = 0.1
 def _entry(entry: er.RegistryEntry) -> dict[str, Any]:
     """Return a registry entry in the form that the plan and the record take."""
     return {
+        "id": entry.id,
         "entity_id": entry.entity_id,
         "platform": entry.platform,
         "unique_id": entry.unique_id,
@@ -97,6 +99,42 @@ class Api:
         if state is None:
             return None
         return {"state": state.state, "attributes": dict(state.attributes)}
+
+    def automations(self) -> list[dict[str, Any]]:
+        # Core's own command `automation/config` reads `raw_config` from the
+        # component's entity (components/automation/__init__.py, lines 219 to 233).
+        from homeassistant.components.automation.const import DATA_COMPONENT
+
+        component = self.hass.data.get(DATA_COMPONENT)
+        if component is None:
+            return []
+        return [
+            {
+                "entity_id": entity.entity_id,
+                "alias": entity.name,
+                "on": entity.is_on,
+                "config": dict(entity.raw_config or {}),
+            }
+            for entity in component.entities
+        ]
+
+    def entry_texts(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "title": entry.title,
+                "text": json.dumps(
+                    {"data": dict(entry.data), "options": dict(entry.options)},
+                    default=str,
+                ),
+                "entities": [
+                    registered.entity_id
+                    for registered in er.async_entries_for_config_entry(
+                        self._registry, entry.entry_id
+                    )
+                ],
+            }
+            for entry in self.hass.config_entries.async_entries()
+        ]
 
     async def statistics_meta(self, entity_id: str) -> dict[str, Any] | None:
         if "recorder" not in self.hass.config.components:

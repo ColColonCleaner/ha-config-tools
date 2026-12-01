@@ -151,7 +151,11 @@ class PlanConversionTool(CheckedTool):
         "dry run: it makes no helper and changes no entity. It checks each helper's "
         "form with the YAML definition's values, and it keeps the plan in "
         "a file of its own. It returns a batch code, and for each entity the helpers "
-        "to make, or the reason why the converter refuses it. A YAML option with no "
+        "to make, or the reason why the converter refuses it. It names each entity "
+        "that a helper reads and that has no entity, in sources_without_entity. It "
+        "names each automation that the YAML domain's reload or the conversion can "
+        "start, with the step at which it fires, in automations_that_can_start. "
+        "A YAML option with no "
         "field in the form, such as an icon template, refuses the entity until the "
         "call accepts that loss for it. A template entity with a trigger has no "
         "helper form. To convert one, first make a helper that stores its value and "
@@ -201,8 +205,10 @@ class PlanConversionTool(CheckedTool):
             return _refused(error)
         data = engine.summary(document)
         data["next"] = (
-            f"{SHOW_PLAN_TEXT} This plan changed nothing. To make the helpers, first "
-            "take each YAML "
+            f"{SHOW_PLAN_TEXT} This plan changed nothing. Show each row of "
+            "automations_that_can_start to the user before the reload, because the "
+            "reload and the conversion can start those automations. To make the "
+            "helpers, first take each YAML "
             "definition in the batch out of its YAML file and reload its YAML domain. "
             f"Then call {TOOL_PREFIX}convert_entities with the same entity_ids and "
             f"the batch {document['batch']!r}."

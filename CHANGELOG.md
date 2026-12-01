@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The plan names each automation that the reload or the conversion can start.** `config_tools__plan_conversion` returns `automations_that_can_start`: for each automation that is on, the trigger, the entity, the cause and the step at which it fires. The rules follow the triggers in Home Assistant 2026.12.0b3: a State trigger, a numeric_state trigger, a purpose-specific trigger, which starts at no step, and a template or device trigger, which reads `unknown`.
+- **The plan names each source with no entity.** Each entity's row holds `sources_without_entity`: each entity that its helpers read and that shows no state, or only a restored state.
+- **A record keeps the registry ID.** The registry entry in each record holds its ID, and the conversion stops when the move changes it.
+
 ## 0.1.0 - 2026-12-01
 
 The first version has 20 tools on the tool set **Home Assistant**, which Home Assistant's MCP server serves. Six are for the automations, the scripts and the scenes that the UI editors hold. Four are for the dashboards. Four are the converter, which makes a UI helper from a YAML entity. One deletes a config entry. One sets the exposure of entities to an assistant, and one sets the category of an item. Three are for the helpers that have no config entry. Home Assistant 2026.12.0b3 is the version that the tests ran against.

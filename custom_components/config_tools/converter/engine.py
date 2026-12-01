@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 from typing import Any, NoReturn, Protocol
 
-from . import mapping, plan, storage
+from . import mapping, plan, starts, storage
 
 # The old registry entry stays until the helper exists, so a helper whose flow stops
 # leaves the entity as it was (T0305 finding H3). `move` then gives the old registry
@@ -75,6 +75,16 @@ class Api(Protocol):
 
     def state(self, entity_id: str) -> dict[str, Any] | None:
         """Return `{"state": ..., "attributes": {...}}` of an entity, or None."""
+
+    def automations(self) -> list[dict[str, Any]]:
+        """Return each automation as `{"entity_id", "alias", "on", "config"}`."""
+
+    def entry_texts(self) -> list[dict[str, Any]]:
+        """Return each config entry as `{"title", "text", "entities"}`.
+
+        `text` is the entry's data and options as JSON. It can hold a secret, so no
+        output holds any part of it.
+        """
 
     async def statistics_meta(self, entity_id: str) -> dict[str, Any] | None:
         """Return the entity ID's statistics metadata, or None."""
@@ -238,6 +248,7 @@ async def dry_run(
         item["state"] = api.state(entity_id)
         item["registry"] = api.registry_entry(entity_id)
         item["statistics"] = await api.statistics_meta(entity_id)
+        item["sources_without_entity"] = _sources_without_entity(api, item, entity_ids)
         if item["status"] != "ready":
             continue
         faults: list[str] = []
@@ -267,6 +278,7 @@ async def dry_run(
         "version": api.version,
         "entity_ids": list(entity_ids),
         "items": plain_items,
+        "automations_that_can_start": _starts(api, found, entity_ids),
     }
     await api.io(
         storage.write_json, storage.proposal_path(api.config_dir, batch), document
@@ -298,13 +310,71 @@ def summary(document: Mapping[str, Any]) -> dict[str, Any]:
                 "notes": [note for p in proposals for note in p.get("notes", [])],
                 "entity_id_from_name": item.get("new_id"),
                 "needs_rename": item.get("rename"),
+                "sources_without_entity": item.get("sources_without_entity", []),
             }
         )
     return {
         "batch": document["batch"],
         "home_assistant": document["version"],
         "entities": rows,
+        "automations_that_can_start": document.get("automations_that_can_start", []),
     }
+
+
+def _sources_without_entity(
+    api: Api, item: Mapping[str, Any], entity_ids: Sequence[str]
+) -> list[str]:
+    """Return each entity that an item's helpers read and that has no entity.
+
+    A form names a source in a template or as a value, and a filter cascade reads the
+    source of its first stage. A source has no entity when it shows no state, or only a
+    state that a start restored with no integration behind it. The batch's own
+    entities do not count.
+    """
+    proposals = item.get("proposals") or []
+    named = starts.source_entity_ids([proposal.get("steps") for proposal in proposals])
+    if proposals and (source := (proposals[0].get("stage") or {}).get("source")):
+        named.add(source)
+    named -= set(entity_ids)
+    return sorted(name for name in named if _no_entity(api.state(name)))
+
+
+def _starts(
+    api: Api, found: Sequence[dict[str, Any]], entity_ids: Sequence[str]
+) -> list[dict[str, Any]]:
+    """Return each automation trigger that the batch's bounce can start.
+
+    The convert bounces each entity in the batch. The reload that removes their YAML
+    definitions bounces each other YAML entity that has the same kind. A helper whose
+    config entry names a bounced entity can follow it, one level deep.
+    """
+    batch = set(entity_ids)
+    rows = plan.listing(found, api.registry_entries())
+    kinds = {row["kind"] for row in rows if row["entity_id"] in batch}
+    causes: dict[str, str] = {}
+    for row in rows:
+        entity_id = row["entity_id"]
+        if entity_id in batch:
+            causes[entity_id] = "convert"
+        elif entity_id and row["kind"] in kinds:
+            causes[entity_id] = f"reload: {row['kind']}"
+    for helper in starts.helpers_reading(api.entry_texts(), list(causes)):
+        for entity_id in helper["entities"]:
+            causes.setdefault(
+                entity_id,
+                f"helper {helper['title']} reads {', '.join(helper['reads'])}",
+            )
+    bounced: dict[str, dict[str, Any]] = {}
+    for entity_id, cause in causes.items():
+        state = api.state(entity_id) or {}
+        entry = api.registry_entry(entity_id) or {}
+        bounced[entity_id] = {
+            "value": state.get("state"),
+            "attributes": state.get("attributes") or {},
+            "registry_id": entry.get("id"),
+            "cause": cause,
+        }
+    return starts.starts(api.automations(), bounced)
 
 
 async def _document(
@@ -643,6 +713,14 @@ class _Run:
             ),
             f"the helper does not show {self.entity_id} after its reload",
         )
+        # The move keeps the registry entry, so each reference by its registry ID,
+        # such as a device trigger, keeps working.
+        before_id = (self.record.get("registry") or {}).get("id")
+        if (
+            before_id
+            and (api.registry_entry(self.entity_id) or {}).get("id") != before_id
+        ):
+            await self.fail("move", "the move changed the entity's registry ID")
         made["entity_id"] = self.entity_id
 
     async def _wait(self, done: Callable[[], bool], message: str) -> None:

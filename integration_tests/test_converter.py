@@ -207,6 +207,41 @@ class FixtureTest(ConverterCase):
         self.assertIn("volume_flow_rate", " ".join(rows[FLOW]["notes"]))
         self.assertEqual(self.helpers(), before)
 
+    def test_plan_names_an_automation_that_the_bounce_can_start(self) -> None:
+        key = "config_tools_test_bounce"
+        self.addCleanup(self.instance.delete_automation_if_present, key)
+        guard = ["unavailable", "unknown"]
+        config = {
+            "alias": "Config Tools test bounce",
+            "description": "An integration test of ha-config-tools made this automation.",
+            "mode": "single",
+            "triggers": [
+                {"trigger": "state", "entity_id": CONSTANT},
+                {
+                    "trigger": "state",
+                    "entity_id": CONSTANT,
+                    "not_from": guard,
+                    "not_to": guard,
+                },
+            ],
+            "conditions": [],
+            "actions": [{"delay": {"seconds": 1}}],
+        }
+        status, body = self.instance.request(
+            "POST", self.instance.editor("automation", key), config
+        )
+        self.assertEqual((status, body), (200, {"result": "ok"}))
+        automation = self.instance.automation_entity(key)
+        reply = self.plan(CONSTANT)
+        self.assertFalse(reply.error, reply.data)
+        rows = [
+            (row["entity"], row["cause"], row["trigger"], row["fires_at"])
+            for row in reply.data["automations_that_can_start"]
+            if row["automation"] == automation
+        ]
+        self.assertEqual(rows, [(CONSTANT, "convert", "state", ["away", "back"])])
+        self.assertEqual(reply.data["entities"][0]["sources_without_entity"], [])
+
     def test_list_holds_each_entity_of_the_fixture_with_its_place(self) -> None:
         reply = self.instance.call_tool(LIST, {})
         self.assertFalse(reply.error, reply.data)

@@ -150,9 +150,15 @@ class Fake:
         self.made_names: dict[str, str] = {}
         # True makes each move of a registry entry fail.
         self.refuse_move = False
+        # True gives a moved registry entry a new registry ID.
+        self.move_new_id = False
+        # The automations and the config entry texts that the dry run reads.
+        self.automation_list: list[dict[str, Any]] = []
+        self.entry_text_list: list[dict[str, Any]] = []
         for entity_id, platform, unique_id, more in REGISTERED:
             self.entries[entity_id] = {
                 **copy.deepcopy(BLAND),
+                "id": f"id-{entity_id}",
                 "entity_id": entity_id,
                 "platform": platform,
                 "unique_id": unique_id,
@@ -194,6 +200,12 @@ class Fake:
     def state(self, entity_id: str) -> dict[str, Any] | None:
         return copy.deepcopy(self.states.get(entity_id))
 
+    def automations(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self.automation_list)
+
+    def entry_texts(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(self.entry_text_list)
+
     async def statistics_meta(self, entity_id: str) -> dict[str, Any] | None:
         return {"unit": "%"} if entity_id == "sensor.zero_num" else None
 
@@ -216,6 +228,7 @@ class Fake:
             entity_id += "_2"
         self.entries[entity_id] = {
             **copy.deepcopy(BLAND),
+            "id": f"id-{entry_id}",
             "entity_id": entity_id,
             "platform": handler,
             "unique_id": entry_id,
@@ -291,6 +304,8 @@ class Fake:
         self.entries[entity_id].update(
             platform=platform, unique_id=unique_id, config_entry_id=entry_id
         )
+        if self.move_new_id:
+            self.entries[entity_id]["id"] = f"new-{entity_id}"
         self.helpers[entry_id] = entity_id
         self.log.append(("move", entity_id, entry_id))
 
@@ -456,6 +471,7 @@ class DryRunTest(EngineCase):
                 "needs_rename",
                 "notes",
                 "reason",
+                "sources_without_entity",
                 "status",
             ],
         )
@@ -493,6 +509,156 @@ class DryRunTest(EngineCase):
         self.assertEqual(accepted["items"][0]["status"], "ready")
         self.assertEqual(
             engine.summary(accepted)["entities"][0]["lost"], ["icon template"]
+        )
+
+
+class StartsAndSourcesTest(EngineCase):
+    """The dry run names what a bounce can start and each source with no entity."""
+
+    IDS = ("sensor.zero_num", "sensor.temp_node_smooth")
+
+    @staticmethod
+    def automation(
+        name: str, trigger: dict[str, Any], on: bool = True
+    ) -> dict[str, Any]:
+        return {
+            "entity_id": f"automation.{name}",
+            "alias": name.title(),
+            "on": on,
+            "config": {"triggers": [trigger]},
+        }
+
+    def test_each_automation_that_the_bounce_can_start_is_named_with_its_cause(
+        self,
+    ) -> None:
+        api = self.api
+        api.states["sensor.gap"] = {"state": "3", "attributes": {}}
+        api.entry_text_list = [
+            {
+                "title": "Gap",
+                "text": '{"options": {"state": "sensor.zero_num", "key": "hidden-value"}}',
+                "entities": ["sensor.gap"],
+            },
+            {
+                "title": "Other",
+                "text": '{"options": {"state": "sensor.zero_numbers"}}',
+                "entities": ["sensor.other"],
+            },
+        ]
+        api.automation_list = [
+            self.automation(
+                "any", {"trigger": "state", "entity_id": "sensor.zero_num"}
+            ),
+            self.automation(
+                "off", {"trigger": "state", "entity_id": "sensor.zero_num"}, False
+            ),
+            self.automation(
+                "purpose", {"trigger": "sensor.changed", "entity_id": "sensor.zero_num"}
+            ),
+            self.automation(
+                "guarded",
+                {
+                    "trigger": "state",
+                    "entity_id": "sensor.zero_num",
+                    "not_from": ["unavailable", "unknown"],
+                    "not_to": ["unavailable", "unknown"],
+                },
+            ),
+            self.automation(
+                "low",
+                {
+                    "trigger": "numeric_state",
+                    "entity_id": "sensor.water_units_per_minute",
+                    "below": 5,
+                },
+            ),
+            self.automation(
+                "high",
+                {
+                    "trigger": "numeric_state",
+                    "entity_id": "sensor.water_units_per_minute",
+                    "above": 5,
+                },
+            ),
+            self.automation(
+                "helper", {"platform": "state", "entity_id": "sensor.gap", "to": "3"}
+            ),
+            self.automation(
+                "device",
+                {
+                    "trigger": "device",
+                    "entity_id": "id-sensor.zero_num",
+                    "type": "value",
+                },
+            ),
+            self.automation(
+                "node",
+                {
+                    "trigger": "template",
+                    "value_template": "{{ states('sensor.temp_node') | float > 1 }}",
+                },
+            ),
+        ]
+        document = asyncio.run(engine.dry_run(api, list(self.IDS)))
+        rows = [
+            (row["automation"], row["entity"], row["cause"], row["fires_at"])
+            for row in document["automations_that_can_start"]
+        ]
+        self.assertEqual(
+            rows,
+            [
+                ("automation.any", "sensor.zero_num", "convert", ["away", "back"]),
+                (
+                    "automation.low",
+                    "sensor.water_units_per_minute",
+                    "reload: template",
+                    ["back"],
+                ),
+                (
+                    "automation.helper",
+                    "sensor.gap",
+                    "helper Gap reads sensor.zero_num",
+                    ["back"],
+                ),
+                ("automation.device", "sensor.zero_num", "convert", ["unknown"]),
+                ("automation.node", "sensor.temp_node", "reload: filter", ["unknown"]),
+            ],
+        )
+        summary = engine.summary(document)
+        self.assertEqual(
+            summary["automations_that_can_start"],
+            document["automations_that_can_start"],
+        )
+        # A config entry's stored text can hold a secret, so no output holds any of it.
+        self.assertNotIn("hidden-value", str(document))
+
+    def test_each_source_with_no_entity_is_named(self) -> None:
+        api = self.api
+        api.found[0]["definition"]["state"] = (
+            "{{ states('sensor.gone') | float(0) + states('sensor.water_units_per_hour') | float(0) }}"
+        )
+        api.states["sensor.gone"] = copy.deepcopy(RESTORED)
+        document = asyncio.run(engine.dry_run(api, list(self.IDS)))
+        zero, smooth = document["items"]
+        self.assertEqual(zero["sources_without_entity"], ["sensor.gone"])
+        # The first stage of a cascade reads the chain's source, which shows no state here.
+        self.assertEqual(smooth["sources_without_entity"], ["sensor.temp_raw_node"])
+        row = engine.summary(document)["entities"][0]
+        self.assertEqual(row["sources_without_entity"], ["sensor.gone"])
+
+    def test_the_record_keeps_the_registry_id_and_a_move_that_changes_it_stops(
+        self,
+    ) -> None:
+        api, ids = self.api, ["sensor.zero_num"]
+        batch = self.dry(*ids)
+        path = storage.record_path(api.config_dir, batch, "sensor.zero_num")
+        api.unload(*ids)
+        api.move_new_id = True
+        text = self.stop(engine.convert(api, ids, batch))
+        self.assertIn("Step move", text)
+        self.assertIn("registry ID", text)
+        self.assertEqual(
+            storage.read_json(path)["registry"]["id"], "id-sensor.zero_num"
         )
 
 
