@@ -15,6 +15,8 @@ from client import Instance, ToolReply, from_environment
 TOOL = "config_tools__set_exposure"
 TITLE = "Config Tools Test Exposure"
 ENTITY = "sensor.config_tools_test_exposure"
+# A state that no integration holds, so the entity has no registry entry.
+NO_ENTRY = "sensor.config_tools_test_no_registry_entry"
 ASSIST = "conversation"
 RECORDS = "/config_tools/records/"
 
@@ -86,6 +88,27 @@ class ExposureTest(unittest.TestCase):
                 )
                 self.assertIn(RECORDS, reply.data["record"].replace("\\", "/"))
                 self.assertIs(self.exposed(), expose)
+
+    def test_entity_with_no_registry_entry_takes_and_loses_its_exposure(self) -> None:
+        # Finding C10: core keeps the exposure of an entity with no registry entry in
+        # its own store (exposed_entities.py), and only the stand-in covered that path.
+        self.instance.set_state(NO_ENTRY, "1")
+        self.addCleanup(self.instance.delete_state, NO_ENTRY)
+        for expose in (True, False):
+            with self.subTest(expose=expose):
+                arguments = {
+                    "assistant": ASSIST,
+                    "entity_ids": [NO_ENTRY],
+                    "expose": expose,
+                }
+                dry = self.instance.call_tool(TOOL, arguments)
+                self.assertFalse(dry.error, dry.data)
+                reply = self.instance.call_tool(
+                    TOOL, {**arguments, "change_code": dry.data["change_code"]}
+                )
+                self.assertFalse(reply.error, reply.data)
+                held = self.instance.exposed_entities().get(NO_ENTRY, {}).get(ASSIST)
+                self.assertIs(bool(held), expose)
 
     def test_exposure_that_changed_after_the_dry_run_stops_the_change(self) -> None:
         code = self.call(False).data["change_code"]
