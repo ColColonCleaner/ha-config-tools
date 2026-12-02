@@ -9,11 +9,14 @@ fails raises `ApiError`.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+import logging
 from pathlib import Path
 import re
 from typing import Any, NoReturn, Protocol
 
 from . import mapping, plan, starts, storage
+
+_LOGGER = logging.getLogger(__name__)
 
 # The old registry entry stays until the helper exists, so a helper whose flow stops
 # leaves the entity as it was (T0305 finding H3). `move` then gives the old registry
@@ -284,6 +287,12 @@ async def dry_run(
         storage.write_json, storage.proposal_path(api.config_dir, batch), document
     )
     api.memory[("dry", frozenset(entity_ids))] = batch
+    _LOGGER.debug(
+        "Dry run %s: %s, %d automation trigger(s) that the bounce can start",
+        batch,
+        ", ".join(f"{item['entity_id']} {item['status']}" for item in plain_items),
+        len(document["automations_that_can_start"]),
+    )
     return document
 
 
@@ -446,6 +455,7 @@ class _Run:
         await self.api.io(storage.write_json, self.path, self._record)
 
     async def fail(self, step: str, check: str) -> NoReturn:
+        _LOGGER.debug("Convert %s: step %s stops: %s", self.entity_id, step, check)
         if self._record is not None:
             self._record["failed"] = {"step": step, "check": check}
             try:
@@ -481,6 +491,7 @@ class _Run:
             if self.record["steps"].get(step) == "ok":
                 continue
             action: Callable[[], Awaitable[None]] = getattr(self, step)
+            _LOGGER.debug("Convert %s: step %s starts", self.entity_id, step)
             try:
                 await action()
             except Stop:
@@ -494,6 +505,7 @@ class _Run:
             self.record["steps"][step] = "ok"
             self.record.pop("failed", None)
             await self.save()
+            _LOGGER.debug("Convert %s: step %s ok", self.entity_id, step)
         return {
             "entity_id": self.entity_id,
             "steps": dict(self.record["steps"]),

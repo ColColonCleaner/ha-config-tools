@@ -9,6 +9,9 @@ kind, its title, its description and its argument descriptions.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+import logging
+import time
 from typing import Any, ClassVar
 
 import probatio
@@ -34,6 +37,58 @@ from .definitions import (
 )
 from .items import as_json
 from .records import RecordError
+
+_LOGGER = logging.getLogger(__name__)
+# The arguments whose values a debug record shows, because each one names an item or a
+# choice. Another argument, such as a config or a template, shows only its type and its
+# size, because it can hold a secret. A change code shows only that the call holds one.
+SHOWN_ARGUMENTS = frozenset(
+    {
+        "assistant",
+        "automation",
+        "batch",
+        "category",
+        "dashboard",
+        "entity_id",
+        "entity_ids",
+        "entry_id",
+        "expose",
+        "helper_id",
+        "kind",
+        "path",
+        "scene",
+        "scope",
+        "script",
+    }
+)
+# The result keys that a debug record shows, when the result holds them.
+SHOWN_RESULT_KEYS = ("dry_run", "done", "running", "batch", "record")
+
+
+def argument_summary(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the arguments as a debug record shows them, with no value that hides."""
+    shown: dict[str, Any] = {}
+    for key, value in sorted(arguments.items()):
+        if key == "change_code":
+            shown[key] = "given"
+        elif key in SHOWN_ARGUMENTS:
+            shown[key] = value
+        elif isinstance(value, (dict, list, str)):
+            shown[key] = f"<{type(value).__name__} of {len(value)}>"
+        else:
+            shown[key] = f"<{type(value).__name__}>"
+    return shown
+
+
+def result_summary(result: ToolResult) -> str:
+    """Return a result as a debug record shows it: the outcome and the keys that name it."""
+    data = result.data if isinstance(result.data, dict) else {}
+    parts = ["error" if result.error else "ok"]
+    parts += [f"{key}={data[key]}" for key in SHOWN_RESULT_KEYS if key in data]
+    if result.error and "error" in data:
+        parts.append(f"reason: {data['error']}")
+    return ", ".join(parts)
+
 
 # A tool that only reads what Home Assistant holds.
 READS = ToolAnnotations(
@@ -184,15 +239,38 @@ class CheckedTool(llm.Tool):
     async def async_call(
         self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
     ) -> ToolResult:
-        """Check the arguments with the schema, then run the tool on the result."""
+        """Check the arguments with the schema, then run the tool on the result.
+
+        Each call writes debug records: the call with `argument_summary`, and its
+        result with `result_summary` and the time that it took.
+        """
+        started = time.monotonic()
         try:
             arguments: dict[str, Any] = self.parameters(tool_input.tool_args)
         except probatio.Invalid as error:
+            _LOGGER.debug("Tool %s refused its arguments: %s", self.name, error)
             return ToolResult(
                 data={"error": f"The arguments do not fit this tool: {error}"},
                 error=True,
             )
-        return await self.async_run(hass, arguments, llm_context)
+        _LOGGER.debug("Tool %s called with %s", self.name, argument_summary(arguments))
+        try:
+            result = await self.async_run(hass, arguments, llm_context)
+        except Exception:
+            _LOGGER.debug(
+                "Tool %s raised after %.2f s",
+                self.name,
+                time.monotonic() - started,
+                exc_info=True,
+            )
+            raise
+        _LOGGER.debug(
+            "Tool %s returned after %.2f s: %s",
+            self.name,
+            time.monotonic() - started,
+            result_summary(result),
+        )
+        return result
 
     async def async_run(
         self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext

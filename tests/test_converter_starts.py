@@ -73,7 +73,19 @@ class StateStepsTest(unittest.TestCase):
     """A State trigger against the two steps of a bounce."""
 
     CASES: tuple[tuple[str, dict[str, Any], Any, list[str]], ...] = (
-        ("no from and no to fires at each change", {}, "on", ["away", "back"]),
+        (
+            "no from and no to fires at each change",
+            {},
+            "on",
+            ["away", "pending", "back"],
+        ),
+        (
+            "not_from unavailable alone still fires on the way back through unknown",
+            {"not_from": ["unavailable"]},
+            "on",
+            ["away", "back"],
+        ),
+        ("to unknown fires at the pending step", {"to": "unknown"}, "on", ["pending"]),
         ("to on fires on the way back", {"to": "on"}, "on", ["back"]),
         ("to off does not fire for an entity that is on", {"to": "off"}, "on", []),
         ("from on fires on the way away", {"from": "on"}, "on", ["away"]),
@@ -246,8 +258,8 @@ class StartsTest(unittest.TestCase):
         self.assertEqual(
             self.rows(self.automation(triggers)),
             [
-                ("automation.x", "sensor.a", "device", ["unknown"]),
-                ("automation.x", "lock.door", "event", ["unknown"]),
+                ("automation.x", "sensor.a", "device", ["check"]),
+                ("automation.x", "lock.door", "event", ["check"]),
             ],
         )
 

@@ -607,7 +607,12 @@ class StartsAndSourcesTest(EngineCase):
         self.assertEqual(
             rows,
             [
-                ("automation.any", "sensor.zero_num", "convert", ["away", "back"]),
+                (
+                    "automation.any",
+                    "sensor.zero_num",
+                    "convert",
+                    ["away", "pending", "back"],
+                ),
                 (
                     "automation.low",
                     "sensor.water_units_per_minute",
@@ -620,8 +625,8 @@ class StartsAndSourcesTest(EngineCase):
                     "helper Gap reads sensor.zero_num",
                     ["back"],
                 ),
-                ("automation.device", "sensor.zero_num", "convert", ["unknown"]),
-                ("automation.node", "sensor.temp_node", "reload: filter", ["unknown"]),
+                ("automation.device", "sensor.zero_num", "convert", ["check"]),
+                ("automation.node", "sensor.temp_node", "reload: filter", ["check"]),
             ],
         )
         summary = engine.summary(document)
@@ -645,6 +650,32 @@ class StartsAndSourcesTest(EngineCase):
         self.assertEqual(smooth["sources_without_entity"], ["sensor.temp_raw_node"])
         row = engine.summary(document)["entities"][0]
         self.assertEqual(row["sources_without_entity"], ["sensor.gone"])
+
+    def test_a_dry_run_and_each_step_write_debug_records(self) -> None:
+        api, ids = self.api, ["sensor.zero_num"]
+        with self.assertLogs(engine._LOGGER, level="DEBUG") as logs:
+            batch = self.dry(*ids)
+            api.unload(*ids)
+            asyncio.run(engine.convert(api, ids, batch))
+        text = "\n".join(logs.output)
+        self.assertIn(
+            f"Dry run {batch}: sensor.zero_num ready, 0 automation trigger(s)", text
+        )
+        for step in engine.STEPS[2:]:
+            self.assertIn(f"Convert sensor.zero_num: step {step} starts", text)
+            self.assertIn(f"Convert sensor.zero_num: step {step} ok", text)
+
+    def test_a_stop_writes_a_debug_record(self) -> None:
+        api, ids = self.api, ["sensor.zero_num"]
+        batch = self.dry(*ids)
+        api.unload(*ids)
+        api.refuse_move = True
+        with self.assertLogs(engine._LOGGER, level="DEBUG") as logs:
+            self.stop(engine.convert(api, ids, batch))
+        self.assertIn(
+            "Convert sensor.zero_num: step move stops: Home Assistant refused the call",
+            "\n".join(logs.output),
+        )
 
     def test_the_record_keeps_the_registry_id_and_a_move_that_changes_it_stops(
         self,

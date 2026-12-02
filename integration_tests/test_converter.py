@@ -239,7 +239,9 @@ class FixtureTest(ConverterCase):
             for row in reply.data["automations_that_can_start"]
             if row["automation"] == automation
         ]
-        self.assertEqual(rows, [(CONSTANT, "convert", "state", ["away", "back"])])
+        self.assertEqual(
+            rows, [(CONSTANT, "convert", "state", ["away", "pending", "back"])]
+        )
         self.assertEqual(reply.data["entities"][0]["sources_without_entity"], [])
 
     def test_list_holds_each_entity_of_the_fixture_with_its_place(self) -> None:

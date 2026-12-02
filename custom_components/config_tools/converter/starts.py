@@ -1,11 +1,12 @@
 """Which automations a bounce of an entity can start, with no import from Home Assistant.
 
-A conversion takes an entity through two state changes. The first, `away`, goes from
+A conversion takes an entity through a bounce. The first change, `away`, goes from
 the entity's value to `unavailable`, when its YAML definition leaves at a reload. The
-second, `back`, goes from `unavailable` to the value, when the helper takes the entity.
-A reload of a YAML platform does the same to each YAML entity of that platform that
-stays, and a helper that reads a bounced entity can follow it. The rules follow the
-source of Home Assistant core 2026.12.0b3:
+helper then takes the entity, and the entity can show `unknown` first, which is the
+change `pending`. The last change, `back`, goes to the value. A reload of a YAML
+platform does the same to each YAML entity of that platform that stays, and a helper
+that reads a bounced entity can follow it. The rules follow the source of Home
+Assistant core 2026.12.0b3:
 
 - A State trigger compares the old and the new value, or attribute value, with `from`,
   `to`, `not_from` and `not_to`. A trigger that sets none of these keys fires on each
@@ -18,7 +19,7 @@ source of Home Assistant core 2026.12.0b3:
   lines 132 to 138 and 354 to 376).
 - A template trigger that names the entity, a device trigger that names its registry
   ID, and another trigger that names the entity can fire. The rules cannot tell when,
-  so such a row reads `unknown`, and a person checks it.
+  so such a row reads `check`, and a person checks it.
 """
 
 from __future__ import annotations
@@ -29,7 +30,10 @@ import re
 from typing import Any
 
 UNAVAILABLE = "unavailable"
-NO_VALUE = (None, "unavailable", "unknown")
+UNKNOWN = "unknown"
+NO_VALUE = (None, UNAVAILABLE, UNKNOWN)
+# The step of a row whose trigger the rules cannot judge. A person checks such a row.
+CHECK = "check"
 STATE_KEYS = ("from", "not_from", "to", "not_to")
 ENTITY_ID = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
 # A template names an entity as the first argument of a state function, or as
@@ -109,17 +113,28 @@ def _matcher(
 def state_steps(trigger: Mapping[str, Any], value: Any) -> list[str]:
     """Return the bounce steps at which a State trigger fires, for an entity's value.
 
-    With `attribute`, `value` is that attribute's value, and the `unavailable` state
-    holds no such attribute.
+    The return can pass through `unknown`. An entity with no value yet shows it, such
+    as a filter helper before its source changes, or an MQTT entity before its first
+    message. So `pending` is the change from `unavailable` to `unknown`, and `back` is
+    the change from `unavailable` or from `unknown` to the value. With `attribute`,
+    `value` is that attribute's value, and neither state holds the attribute.
     """
     attribute = trigger.get("attribute")
     gone = None if attribute is not None else UNAVAILABLE
+    pending = None if attribute is not None else UNKNOWN
     from_ok = _matcher(trigger, "from", "not_from")
     to_ok = _matcher(trigger, "to", "not_to")
     match_all = not any(key in trigger for key in STATE_KEYS)
+    changes = (
+        ("away", value, gone),
+        ("pending", gone, pending),
+        ("back", gone, value),
+        ("back", pending, value),
+    )
     steps: list[str] = []
-    for step, old, new in (("away", value, gone), ("back", gone, value)):
-        if attribute is not None and old == new:
+    for step, old, new in changes:
+        # A change to the same value writes no state, so no trigger sees it.
+        if step in steps or old == new:
             continue
         if from_ok(old) and to_ok(new) and (match_all or old != new):
             steps.append(step)
@@ -191,8 +206,8 @@ def starts(
 
     An automation is `{"entity_id", "alias", "on", "config"}`. A bounced entity maps to
     `{"value", "attributes", "registry_id", "cause"}`. A row is `{"automation", "alias",
-    "entity", "cause", "trigger", "fires_at"}`, where `fires_at` lists `away`, `back` or
-    `unknown`.
+    "entity", "cause", "trigger", "fires_at"}`, where `fires_at` lists `away`, `pending`
+    and `back`, or holds `check`.
     """
     by_registry_id = {
         info["registry_id"]: entity_id
@@ -245,14 +260,14 @@ def _fires(
                 else numeric_steps(trigger, value)
             )
             if steps is None:
-                found.append((name, ["unknown"]))
+                found.append((name, [CHECK]))
             elif steps:
                 found.append((name, steps))
         return found
     if kind == "device":
         registry_id = trigger.get("entity_id")
         if isinstance(registry_id, str) and registry_id in by_registry_id:
-            return [(by_registry_id[registry_id], ["unknown"])]
+            return [(by_registry_id[registry_id], [CHECK])]
         return []
     text = json.dumps(trigger, default=str, sort_keys=True)
-    return [(name, ["unknown"]) for name in named_in(text, bounced)]
+    return [(name, [CHECK]) for name in named_in(text, bounced)]

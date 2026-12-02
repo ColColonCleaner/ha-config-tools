@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-## 0.2.0 - 2026-12-01
+## 0.2.0 - 2026-12-02
 
-Version 0.2.0 has the same 20 tools on the tool set **Home Assistant** as 0.1.0. Home Assistant 2026.12.0b3 is the version that the tests ran against. Three changes are in the converter:
+Version 0.2.0 has the same 20 tools on the tool set **Home Assistant** as 0.1.0. Home Assistant 2026.12.0b3 is the version that the tests ran against. Each tool now writes debug records, and three changes are in the converter:
 
-- **The plan names each automation that the reload or the conversion can start.** `config_tools__plan_conversion` returns `automations_that_can_start`: for each automation that is on, the trigger, the entity, the cause and the step at which it fires. The rules follow the triggers in Home Assistant 2026.12.0b3: a State trigger, a numeric_state trigger, a purpose-specific trigger, which starts at no step, and a template or device trigger, which reads `unknown`.
+- **Debug records.** With debug logging on for the integration, each tool call writes a record with its arguments and a record with its outcome and its time. An argument that names no item, such as a configuration, shows only its type and size. The converter writes a record for each dry run and for each step of a conversion.
+
+- **The plan names each automation that the reload or the conversion can start.** `config_tools__plan_conversion` returns `automations_that_can_start`: for each automation that is on, the trigger, the entity, the cause and the steps at which it fires. The steps are `away` to `unavailable`, `pending` from `unavailable` to `unknown`, and `back` to the value. The rules follow the triggers in Home Assistant 2026.12.0b3: a State trigger, a numeric_state trigger, a purpose-specific trigger, which starts at no step, and a template or device trigger, which reads `check`.
 - **The plan names each source with no entity.** Each entity's row holds `sources_without_entity`: each entity that its helpers read and that shows no state, or only a restored state.
 - **A record keeps the registry ID.** The registry entry in each record holds its ID, and the conversion stops when the move changes it.
 

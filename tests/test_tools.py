@@ -11,7 +11,15 @@ from typing import Any, ClassVar
 import unittest
 from unittest import mock
 
-from support import REFUSED_KEY, Context, Hass, RegistryEntry, ToolInput, load
+from support import (
+    REFUSED_KEY,
+    Context,
+    Hass,
+    RegistryEntry,
+    ToolInput,
+    ToolResult,
+    load,
+)
 
 const = load("const")
 items = load("items")
@@ -126,6 +134,63 @@ class WriteToolCallTest(unittest.TestCase):
     def call(self, tool, **arguments):
         tool_input = ToolInput(tool.name, arguments)
         return asyncio.run(tool().async_call(self.hass, tool_input, self.llm_context))
+
+    def test_each_call_writes_debug_records_with_no_config_value(self) -> None:
+        with self.assertLogs(tools._LOGGER, level="DEBUG") as logs:
+            dry = self.call(
+                tools.SaveAutomationTool, automation="evening", config=self.CONFIG
+            )
+            self.call(
+                tools.SaveAutomationTool,
+                automation="evening",
+                config=self.CONFIG,
+                change_code=dry.data["change_code"],
+            )
+        text = "\n".join(logs.output)
+        self.assertIn(
+            "Tool config_tools__save_automation called with "
+            "{'automation': 'evening', 'config': '<dict of 4>'}",
+            text,
+        )
+        self.assertIn("'change_code': 'given'", text)
+        self.assertRegex(text, r"returned after \d+\.\d\d s: ok, dry_run=True")
+        self.assertRegex(text, r"returned after \d+\.\d\d s: ok, done=True, record=")
+        self.assertNotIn("Evening lights", text)
+        self.assertNotIn(dry.data["change_code"], text)
+
+    def test_refused_arguments_write_a_debug_record(self) -> None:
+        with self.assertLogs(tools._LOGGER, level="DEBUG") as logs:
+            result = self.call(tools.SaveAutomationTool, config=7)
+        self.assertTrue(result.error)
+        self.assertIn(
+            "Tool config_tools__save_automation refused its arguments", logs.output[0]
+        )
+
+    def test_summaries_hide_each_value_that_names_no_item(self) -> None:
+        self.assertEqual(
+            tools.argument_summary(
+                {
+                    "entity_ids": ["sensor.a"],
+                    "state_templates": {"sensor.a": "{{ 1 }}"},
+                    "operations": [1, 2],
+                    "expose": True,
+                    "limit": 3,
+                    "change_code": "abc",
+                }
+            ),
+            {
+                "change_code": "given",
+                "entity_ids": ["sensor.a"],
+                "expose": True,
+                "limit": "<int>",
+                "operations": "<list of 2>",
+                "state_templates": "<dict of 1>",
+            },
+        )
+        refused = ToolResult(data={"error": "no such item", "batch": "x"}, error=True)
+        self.assertEqual(
+            tools.result_summary(refused), "error, batch=x, reason: no such item"
+        )
 
     def test_save_with_no_change_code_is_a_dry_run_that_changes_nothing(self) -> None:
         result = self.call(
