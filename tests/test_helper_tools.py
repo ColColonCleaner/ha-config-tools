@@ -22,6 +22,7 @@ const = load("const")
 helper_tools = load("helper_tools")
 records = load("records")
 definitions = load("definitions")
+mapping = load("converter.mapping")
 
 
 class HelperCase(unittest.TestCase):
@@ -113,7 +114,7 @@ class CommandTest(HelperCase):
                 self.assertIn(
                     "does not fit Home Assistant 0.0.0", str(caught.exception)
                 )
-                self.assertIn("2026.12.0b3", str(caught.exception))
+                self.assertIn(mapping.TESTED_VERSION, str(caught.exception))
 
     def test_connection_class_of_another_form_is_a_refusal_with_the_version(
         self,

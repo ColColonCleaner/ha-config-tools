@@ -30,7 +30,7 @@ import re
 from typing import Any
 
 # The Home Assistant version whose forms the converter's tests ran against.
-TESTED_VERSION = "2026.12.0b3"
+TESTED_VERSION = "2026.12.0"
 
 # The converter's loader turns a tag such as `!secret x` into the text
 # `<!secret x>`.

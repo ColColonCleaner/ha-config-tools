@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-03
+
+The converter takes Home Assistant 2026.12.0, and the tests ran against that version. Version 0.3.0 took only the beta that came before it, so a proof and a conversion stopped on the release. The Marketplace offers this version to Home Assistant 2026.12.0 and later.
+
+The 25 tools on the tool set **Home Assistant** are the same as before: `config_tools__convert_entities`, `config_tools__create_dashboard`, `config_tools__delete_automation`, `config_tools__delete_blueprint`, `config_tools__delete_config_entry`, `config_tools__delete_dashboard`, `config_tools__delete_helper`, `config_tools__delete_scene`, `config_tools__delete_script`, `config_tools__get_dashboard`, `config_tools__list_dashboard_resources`, `config_tools__list_dashboards`, `config_tools__list_helpers`, `config_tools__list_yaml_entities`, `config_tools__plan_conversion`, `config_tools__prove_conversion`, `config_tools__save_automation`, `config_tools__save_blueprint`, `config_tools__save_dashboard`, `config_tools__save_helper`, `config_tools__save_scene`, `config_tools__save_script`, `config_tools__set_category`, `config_tools__set_exposure` and `config_tools__update_dashboard`.
+
 ## 0.3.0 - 2026-12-03
 
 Five new tools on the tool set **Home Assistant**, 25 in all: three for a dashboard's settings, and two for the blueprint files. Home Assistant 2026.12.0b3 is the version that the tests ran against.

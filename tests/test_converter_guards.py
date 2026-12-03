@@ -127,7 +127,8 @@ class VersionGateTest(EngineCase):
     """L13: the dry run uses private functions of core, so it runs on the tested version."""
 
     def test_dry_run_on_another_version_is_refused(self) -> None:
-        self.api.version = "2026.12.0"
+        # A version that no release has, so the test holds for each tested version.
+        self.api.version = "0.0.0"
         text = self.stop(engine.dry_run(self.api, IDS))
         self.assertIn("is tested with Home Assistant", text)
 
