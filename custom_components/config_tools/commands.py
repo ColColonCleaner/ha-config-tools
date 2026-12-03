@@ -26,12 +26,21 @@ from homeassistant.core import HomeAssistant
 
 from .core_internals import INTERNAL_FAULTS, internal_refusal
 from .definitions import WriteRefused
+from .records import remove_record
 
 _LOGGER = logging.getLogger(__name__)
 # How long a call waits for the result of its command, in seconds.
 TIMEOUT = 30
 # The ID for a connection's one message.
 MESSAGE_ID = 1
+# The error codes that Home Assistant sends before a command changes anything: the
+# schema check, the rights check of require_admin, an unknown ID and an unknown command
+# (helpers/collection.py, components/websocket_api/decorators.py). After another
+# error, such as the tool's own timeout, core's handler can still make the change
+# (finding C3).
+NO_CHANGE_CODES = frozenset(
+    {"invalid_format", "unauthorized", "not_found", "unknown_command"}
+)
 
 
 class CommandError(Exception):
@@ -119,3 +128,41 @@ async def async_command(
         fault = answer.get("error") or {}
         raise CommandError(str(fault.get("code")), str(fault.get("message")))
     return answer.get("result")
+
+
+async def async_send(
+    hass: HomeAssistant, user_id: str | None, message: dict[str, Any]
+) -> Any:
+    """Send one command, and turn an error answer into a refusal with its text."""
+    try:
+        return await async_command(hass, user_id, message)
+    except CommandError as error:
+        raise WriteRefused(
+            f"Home Assistant refused the command {message['type']}: {error}"
+        ) from error
+
+
+async def async_change(
+    hass: HomeAssistant,
+    user_id: str | None,
+    message: dict[str, Any],
+    record_path: str,
+    still: str,
+) -> Any:
+    """Send a command that changes something, after its record.
+
+    An error that proves no change removes the record. After another error the change
+    can still happen, so the record stays, and the refusal says so with `still`: the
+    sentence that tells the caller how to see the item's state.
+    """
+    try:
+        return await async_send(hass, user_id, message)
+    except WriteRefused as error:
+        cause = error.__cause__
+        if isinstance(cause, CommandError) and cause.code in NO_CHANGE_CODES:
+            await hass.async_add_executor_job(remove_record, record_path)
+            raise
+        raise WriteRefused(
+            f"The command {message['type']} ended with no clear result: {error} "
+            f"{still} The record stays at {record_path}."
+        ) from error

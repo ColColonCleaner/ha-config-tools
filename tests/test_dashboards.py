@@ -90,16 +90,19 @@ class DashboardCase(unittest.TestCase):
 
 
 class FrameTest(unittest.TestCase):
-    """What each tool declares, for all four."""
+    """What each tool declares, for all seven."""
 
-    def test_four_tools_have_the_prefix_and_name_the_integration(self) -> None:
+    def test_seven_tools_have_the_prefix_and_name_the_integration(self) -> None:
         tools = dashboard_tools.dashboard_tools()
         self.assertEqual(
             [tool.name for tool in tools],
             [
                 "config_tools__list_dashboards",
                 "config_tools__get_dashboard",
+                "config_tools__create_dashboard",
+                "config_tools__update_dashboard",
                 "config_tools__save_dashboard",
+                "config_tools__delete_dashboard",
                 "config_tools__list_dashboard_resources",
             ],
         )
@@ -107,9 +110,15 @@ class FrameTest(unittest.TestCase):
             self.assertEqual(tool.integration, const.DOMAIN, tool.name)
             self.assertTrue(tool.title and tool.description, tool.name)
 
-    def test_only_the_save_tool_says_that_it_changes_something(self) -> None:
+    def test_only_the_four_write_tools_say_that_they_change_something(self) -> None:
+        writes = {
+            "config_tools__create_dashboard",
+            "config_tools__update_dashboard",
+            "config_tools__save_dashboard",
+            "config_tools__delete_dashboard",
+        }
         for tool in dashboard_tools.dashboard_tools():
-            reads = tool.name != "config_tools__save_dashboard"
+            reads = tool.name not in writes
             self.assertIs(tool.annotations.read_only, reads, tool.name)
             self.assertIs(tool.annotations.destructive, not reads, tool.name)
             self.assertIs(tool.annotations.open_world, False, tool.name)
@@ -186,7 +195,7 @@ class ListTest(DashboardCase):
     def test_instance_with_no_dashboard_data_gives_an_error_of_the_tool(self) -> None:
         del self.hass.data["lovelace"]
         for tool in dashboard_tools.dashboard_tools():
-            arguments = {"dashboard": "lovelace", "operations": ADD_CARD}
+            arguments = {"dashboard": "lovelace", "operations": ADD_CARD, "title": "T"}
             wanted = {key.key for key in tool.parameters.schema}
             result = self.call(
                 type(tool), **{k: v for k, v in arguments.items() if k in wanted}

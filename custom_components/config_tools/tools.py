@@ -49,6 +49,7 @@ SHOWN_ARGUMENTS = frozenset(
         "batch",
         "category",
         "dashboard",
+        "domain",
         "entity_id",
         "entity_ids",
         "entry_id",

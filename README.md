@@ -15,6 +15,9 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__list_dashboards` | Returns each dashboard with its URL path, its title, its mode and its number of views. It only reads. |
 | `config_tools__get_dashboard` | Returns an outline of one dashboard, or the part that a path names, as an object and as YAML text, with a change code. It only reads. |
 | `config_tools__save_dashboard` | Changes parts of one dashboard that the UI can edit, such as one card or one view. |
+| `config_tools__create_dashboard` | Makes a new dashboard that the UI can edit, with its settings and no configuration. |
+| `config_tools__update_dashboard` | Changes the settings of one dashboard that the UI can edit: its title, its icon, and its two choices for the sidebar and for an administrator. |
+| `config_tools__delete_dashboard` | Deletes one dashboard that the UI can edit, with its configuration. |
 | `config_tools__list_dashboard_resources` | Returns the resources that the dashboards load, such as the module of a custom card. It only reads. |
 | `config_tools__list_yaml_entities` | Returns each entity that a YAML file defines and that the converter knows, with its entity ID, its kind, and the file and the line of its definition. It only reads. |
 | `config_tools__plan_conversion` | Plans how YAML entities become UI helpers. It returns the helpers to make for each entity, or the reason why the converter refuses the entity, and a batch code. It makes no helper. |
@@ -26,8 +29,12 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__list_helpers` | Returns each helper of one kind that has no config entry: a counter, a timer, a schedule, or an input helper, which has six kinds. It only reads. |
 | `config_tools__save_helper` | Makes such a helper, or changes one that exists. |
 | `config_tools__delete_helper` | Deletes such a helper, with its entity. |
+| `config_tools__save_blueprint` | Saves one blueprint file from YAML text: a new one, or a change to one that exists. |
+| `config_tools__delete_blueprint` | Deletes one blueprint file that no entity uses. |
 
 The tools for automations, scripts and scenes find only an item that a UI editor holds. An item in another YAML file, such as a package, is not in the editor's file.
+
+Home Assistant's own tools `blueprint__list_blueprints` and `blueprint__get_blueprint` list the blueprints and read one, so this integration has no tool that reads a blueprint.
 
 ### How a tool names a part of a dashboard
 
@@ -43,6 +50,26 @@ A path is a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html
 
 The tool builds the new whole configuration and saves it, because Home Assistant saves a dashboard only whole. Home Assistant does not validate the configuration of a dashboard, so a wrong card shows its error in the browser. The tool does not change a dashboard of a YAML file. For a dashboard that Home Assistant generates, one `add` with the empty path sets the whole configuration, as **Take control** does in the UI.
 
+### A dashboard's settings
+
+A dashboard's settings are the values that the UI's dialog for a dashboard edits: its URL path, its title, its icon, whether only an administrator can open it, and whether the sidebar shows it. They are apart from its configuration, which holds its views and cards. The three tools for the settings send the UI's own commands as the calling user, with that user's rights. They do not change a dashboard of a YAML file.
+
+- `config_tools__create_dashboard` makes a dashboard with its settings and no configuration, so Home Assistant generates its view until `config_tools__save_dashboard` sets the configuration. The tool follows the UI dialog's rules: a URL path holds letters, digits, `_` and `-`, with a hyphen between two other characters, such as `house-plan`, and a title has a character other than a space. The tool also refuses a hyphen at either end of a URL path. A choice that the call does not give takes Home Assistant's default: the sidebar shows the dashboard, and each user can open it.
+- `config_tools__update_dashboard` changes the settings that you give, and each other setting stays. An empty icon removes the icon. Home Assistant does not change a URL path after the creation, so the tool takes none.
+- `config_tools__delete_dashboard` deletes a dashboard with its configuration, as the UI's menu item **Delete** does. It refuses the default dashboard, which Home Assistant holds itself. Home Assistant makes some dashboards with no hyphen in the URL path itself, such as `map` at onboarding. The creation tool cannot make such a dashboard again, so the delete's dry run warns for it.
+
+### Blueprints
+
+A blueprint is a YAML file for automations, scripts or template entities. Home Assistant keeps each domain's blueprints in the configuration folder, under `blueprints/automation`, `blueprints/script` and `blueprints/template`, and names each blueprint by its path there, such as `homeassistant/motion_light.yaml`.
+
+`config_tools__save_blueprint` takes the whole blueprint as YAML text, because its `!input` tags have no form in JSON. The tool refuses each other YAML tag, such as `!include`, `!include_dir_named`, `!env_var` or `!secret`, before Home Assistant parses the text, because Home Assistant's loader runs such a tag while it parses: it would read a file, a folder or an environment variable. Home Assistant validates the text with its blueprint schema, as its own save does, and with the schema that the domain loads its blueprints with. The file gets the YAML that Home Assistant's own save writes: the same content with no comment. The dry run shows the file's text now and the new text, and each automation, script or template entity that uses the blueprint. When the file holds the new text already, the save changes nothing: it writes no record and reloads nothing.
+
+After a save over a file that exists, Home Assistant reloads the blueprint's domain, as after its own save, so each entity that uses the blueprint runs the new version. The tool waits for that reload. Its result gives each entity that uses the blueprint with its state, or the reload's error. When an entity that ran before the save is unavailable after the reload, such as an automation with no value for a new input, the result is an error that names it. A save of a new file reloads nothing, unless an entity names its path already.
+
+`config_tools__delete_blueprint` refuses a blueprint that an entity uses, as Home Assistant does, and its result names each such entity. Change or delete each one first.
+
+Both tools take a path as Home Assistant lists it. A path with another suffix gets `.yaml` after it, as Home Assistant's own save does, so `x.txt` names the file `x.txt.yaml`. The tools refuse a path with a control character, a path from the root or from a drive, a path with `..` or `~`, a path that is a symbolic link, and a path whose real path leaves the domain's blueprint folder.
+
 ### How a tool changes something
 
 A tool that changes something works in two calls, so that you see a change before it happens:
@@ -51,6 +78,8 @@ A tool that changes something works in two calls, so that you see a change befor
 2. **The change.** A second call with that change code makes the change. The tool refuses the call when the item changed after the dry run, or when the call names another content than the dry run.
 
 Before a change, the tool writes a record file with the item's configuration before and after, in the configuration folder under `config_tools/records`. For a dashboard, the record holds its whole configuration. To put an item back, save the configuration that its record holds.
+
+For a dashboard's settings, the record holds the settings before and after. The record of a dashboard's removal holds its settings and its whole configuration. For a URL path with a hyphen, `config_tools__create_dashboard` and `config_tools__save_dashboard` can make the dashboard again from it. For a blueprint, the record holds the file's text before and after, and a save with the old text puts the file back.
 
 `config_tools__delete_config_entry` works in the same two calls. Its dry run returns the entry with its entities and its devices, and no value of its configuration. Its record keeps the entry's options. For a helper, the options hold all of its settings, so the record lets you make the helper again. The record keeps no setup data of an integration, such as a login. Only a new setup makes such an entry again, and the dry run says so. You name an entry by its entry ID or by its short form, such as `template:X001`. The tool `config__get_config_entries` of Home Assistant returns the short form.
 
@@ -107,7 +136,7 @@ Turn on debug logging for the integration under **Settings → Devices & service
 ## What it needs
 
 - Home Assistant 2026.12.0b3, the version that the tests ran against. Its own tools `automation__get_config`, `script__get_config` and `scene__get_config` read an automation, a script and a scene, so this integration has no tool that reads them.
-- On a later version, most tools work through public interfaces. The helper tools, the exposure tool and the dashboard resource tool also use parts of core that have no public interface. When such a part changed, the tool refuses the call and names the running version.
+- On a later version, most tools work through public interfaces. The helper tools, the three tools for a dashboard's settings, the blueprint tools, the exposure tool and the dashboard resource tool also use parts of core that have no public interface. When such a part changed, the tool refuses the call and names the running version.
 - For the converter: Home Assistant 2026.12.0b3. A proof and a conversion stop on another version, because the converter uses the helper forms and private functions of Home Assistant, and its tests ran against that version.
 - An administrator. The tool set **Home Assistant** is for administrators only.
 - For an MCP client: **Model Context Protocol** turned on under **Settings → System → AI**. The client then uses the URL that this card shows for the set **Home Assistant**, which ends in `/api/mcp/homeassistant`.

@@ -12,7 +12,6 @@ test reloads the YAML domains, as the UI's YAML page does.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 import threading
 import time
@@ -203,7 +202,9 @@ class ConversionTest(unittest.TestCase):
     def test_conversion_of_a_batch_keeps_each_entity_id_and_its_settings(self) -> None:
         self.clean()
         self.addCleanup(self.clean)
-        started = datetime.now(UTC).isoformat()
+        # The history query takes the instance's clock, because the test machine's
+        # clock can differ from it.
+        started = self.instance.now()
         # The constant sensor holds 21.5 °C, which an instance with US customary
         # units shows in °F.
         shown = self.instance.shown_temperature(21.5)

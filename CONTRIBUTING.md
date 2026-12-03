@@ -46,7 +46,7 @@ The integration tests are the files in the folder `integration_tests`. They run 
 
 The dashboard tools' tests make and read their dashboard over Home Assistant's WebSocket API, because a dashboard has no other interface. So the integration tests need the package `websockets`, and they run with version 17.4.
 
-**Never use an instance that a home depends on.** The tests make and delete automations, scripts, scenes, a dashboard, helpers and a YAML package there, and the validation restarts it.
+**Never use an instance that a home depends on.** The tests make and delete automations, scripts, scenes, dashboards, helpers, blueprints and a YAML package there, and the validation restarts it.
 
 The test instance needs these four things:
 
@@ -97,7 +97,7 @@ python -m unittest discover -s integration_tests
 
 ## How the code is split
 
-A module that needs no Home Assistant imports nothing from it, such as `items.py` and `pointers.py`. Its tests call it directly. A module that calls Home Assistant holds as little logic as possible, such as `definitions.py` and `tools.py`. Its tests run it against the stand-ins of `tests/support.py`.
+A module that needs no Home Assistant imports nothing from it, such as `items.py`, `pointers.py`, `dashboard_settings.py`, `blueprint_paths.py` and `blueprint_text.py`. Its tests call it directly. A module that calls Home Assistant holds as little logic as possible, such as `definitions.py` and `tools.py`. Its tests run it against the stand-ins of `tests/support.py`.
 
 The package `converter` follows the same split. Its modules `mapping.py`, `loader.py`, `plan.py`, `storage.py` and `engine.py` import nothing from Home Assistant. The engine reaches Home Assistant only through an object in the form `engine.Api`, and `api.py` holds the real one, with one thin method for each call. So the engine's tests run its steps against a stand-in.
 
@@ -107,7 +107,7 @@ The integration calls the functions of Home Assistant core, and it copies no tex
 
 The converter sends the values of a YAML definition to the helper forms of Home Assistant, and `converter/api.py` calls private functions in the entity registry and in the template form. A release of Home Assistant can change each of them. So a proof and a conversion stop on a version other than `TESTED_VERSION` in `converter/mapping.py`.
 
-The helper tools also use a part of Home Assistant that its developer documents do not describe for an integration. `commands.py` sends a WebSocket API command from inside Home Assistant, through the WebSocket API's class `ActiveConnection`. The exposure tool reads core's store object for the exposure, and the dashboard resource tool reads the resource collection's store. These tools do not stop on another version. When one of these parts changed, `core_internals.py` turns the fault into the tool's refusal, which names the running version. The integration tests make, change and delete one helper for each kind, nine in all, so they find a change of this part before a release.
+The helper tools also use a part of Home Assistant that its developer documents do not describe for an integration. `commands.py` sends a WebSocket API command from inside Home Assistant, through the WebSocket API's class `ActiveConnection`. The three tools for a dashboard's settings send the UI's dashboard commands the same way. The blueprint tools read core's blueprint object for a domain from the data that its integration `blueprint` holds, as Home Assistant's own blueprint tools do. The exposure tool reads core's store object for the exposure, and the dashboard resource tool reads the resource collection's store. These tools do not stop on another version. When one of these parts changed, `core_internals.py` turns the fault into the tool's refusal, which names the running version. The integration tests make, change and delete one helper for each kind, nine in all, one dashboard and one blueprint, so they find a change of these parts before a release.
 
 To move the integration to a new version of Home Assistant:
 
@@ -127,6 +127,7 @@ This repository uses one approved term for each concept in its documentation and
 | The short code of an item's content, which a tool that writes compares before its write | **change code** | hash, token, version |
 | An entity that a configuration YAML file defines, so the UI cannot edit it | **YAML entity** | legacy entity, manual entity |
 | An entity that the UI makes and edits, under **Helpers** | **helper** | UI entity |
+| What the UI's dialog for a dashboard edits: its URL path, title, icon, and its two choices for the sidebar and for an administrator | a dashboard's **settings** | details, properties |
 | A call that changes nothing, and that returns what a second call will do, with the code for that call | **dry run** | preview, simulation |
 | What the converter's dry run returns for a batch of YAML entities: the helpers to make for each entity, or the reason of a refusal | **plan** | preview |
 | The values of one helper's form in a plan | **proposal** | plan |

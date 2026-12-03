@@ -555,6 +555,454 @@ class Resources:
         return self.items if self.loaded else []
 
 
+# The key in `hass.data` that holds the frontend's panels by their URL paths.
+PANELS_KEY = "frontend_panels"
+DASHBOARD_COMMANDS = "lovelace/dashboards"
+
+
+def _panel_exists(hass: Any, url_path: str) -> bool:
+    """Stand-in for frontend.async_panel_exists."""
+    return url_path in hass.data.get(PANELS_KEY, {})
+
+
+def _icon(value: Any, path: list[Any]) -> str:
+    """Stand-in for cv.icon: a prefix, a colon and a name, with no space."""
+    text = str(value).strip()
+    if ":" in text and not re.search(r"\s", text):
+        return text
+    raise Invalid(f'Icons should be specified in the form "prefix:name"{_where(path)}')
+
+
+def _fields(
+    message: dict[str, Any],
+    required: dict[str, type],
+    optional: dict[str, Any],
+    defaults: dict[str, Any],
+) -> dict[str, Any]:
+    """Validate a command's fields as core's schema does, with its defaults."""
+    for key in message:
+        if key not in ("id", "type") and key not in required and key not in optional:
+            raise Invalid(f"extra keys not allowed @ data['{key}']")
+    for key, kind in required.items():
+        if key not in message:
+            raise Invalid(f"required key not provided @ data['{key}']")
+        if not isinstance(message[key], kind):
+            raise Invalid(f"expected {kind.__name__} @ data['{key}']")
+    checked = {**defaults, **message}
+    for key, check in optional.items():
+        if key in message:
+            checked[key] = check(message[key], [key])
+    return checked
+
+
+def _boolean(value: Any, path: list[Any]) -> bool:
+    if not isinstance(value, bool):
+        raise Invalid(f"expected bool{_where(path)}")
+    return value
+
+
+def _storage(value: Any, path: list[Any]) -> str:
+    if value != "storage":
+        raise Invalid(f"value must be storage{_where(path)}")
+    return str(value)
+
+
+class DashboardEntries:
+    """Stand-in for the dashboard collection, with the UI's four commands.
+
+    The schemas follow core's create and update fields, with their defaults
+    (components/lovelace/const.py). A create makes a dashboard with no stored
+    configuration, under an ID from its URL path, and a panel at that URL path. A delete
+    removes the entry, the panel and the stored configuration, as core's listener does
+    (components/lovelace/__init__.py).
+    """
+
+    def __init__(self, hass: Any) -> None:
+        self.hass = hass
+        # The command that gets no answer, for a timeout test. Its change still happens.
+        self.silent: str | None = None
+        # An error that core raises in the create, after the schema.
+        self.create_fault: str | None = None
+        hass.data.setdefault(PANELS_KEY, {})
+        for name in hass.data["lovelace"].dashboards:
+            if name is not None:
+                hass.data[PANELS_KEY][name] = True
+        commands = hass.data.setdefault(WEBSOCKET_KEY, {})
+        for action in ("list", "create", "update", "delete"):
+            commands[f"{DASHBOARD_COMMANDS}/{action}"] = (
+                getattr(self, f"_{action}"),
+                getattr(self, f"_{action}_schema"),
+            )
+
+    @property
+    def dashboards(self) -> dict[Any, Any]:
+        dashboards: dict[Any, Any] = self.hass.data["lovelace"].dashboards
+        return dashboards
+
+    def _list_schema(self, message: dict[str, Any]) -> dict[str, Any]:
+        return _fields(message, {}, {}, {})
+
+    def _create_schema(self, message: dict[str, Any]) -> dict[str, Any]:
+        return _fields(
+            message,
+            {"url_path": str, "title": str},
+            {
+                "icon": _icon,
+                "show_in_sidebar": _boolean,
+                "require_admin": _boolean,
+                "mode": _storage,
+                "allow_single_word": _boolean,
+            },
+            {"show_in_sidebar": True, "require_admin": False, "mode": "storage"},
+        )
+
+    def _update_schema(self, message: dict[str, Any]) -> dict[str, Any]:
+        return _fields(
+            message,
+            {"dashboard_id": str},
+            {
+                "icon": lambda value, path: (
+                    None if value is None else _icon(value, path)
+                ),
+                "title": lambda value, path: str(value),
+                "show_in_sidebar": _boolean,
+                "require_admin": _boolean,
+            },
+            {},
+        )
+
+    def _delete_schema(self, message: dict[str, Any]) -> dict[str, Any]:
+        return _fields(message, {"dashboard_id": str}, {}, {})
+
+    def _answer(
+        self, action: str, connection: Any, message_id: int, result: Any
+    ) -> None:
+        if self.silent != action:
+            connection.send_result(message_id, result)
+
+    def _admin(self, connection: Any, message: dict[str, Any]) -> bool:
+        if connection.user.is_admin:
+            return True
+        connection.send_error(message["id"], "unauthorized", "Unauthorized")
+        return False
+
+    def _entry(self, dashboard_id: str) -> tuple[Any, Any] | None:
+        for name, dashboard in self.dashboards.items():
+            if dashboard.config and dashboard.config.get("id") == dashboard_id:
+                return name, dashboard
+        return None
+
+    def _list(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
+        listed = [d.config for d in self.dashboards.values() if d.config]
+        self._answer("list", connection, message["id"], listed)
+
+    def _create(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
+        if not self._admin(connection, message):
+            return
+        data = {k: v for k, v in message.items() if k not in ("id", "type")}
+        if not data.pop("allow_single_word", False) and "-" not in data["url_path"]:
+            connection.send_error(
+                message["id"],
+                "invalid_format",
+                "Url path needs to contain a hyphen (-)",
+            )
+            return
+        if self.create_fault is not None or _panel_exists(hass, data["url_path"]):
+            connection.send_error(
+                message["id"],
+                "home_assistant_error",
+                self.create_fault or "This url is already in use",
+            )
+            return
+        item = {"id": data["url_path"].replace("-", "_"), **data}
+        self.dashboards[data["url_path"]] = Dashboard(None, dict(item))
+        hass.data[PANELS_KEY][data["url_path"]] = True
+        self._answer("create", connection, message["id"], item)
+
+    def _update(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
+        if not self._admin(connection, message):
+            return
+        found = self._entry(message["dashboard_id"])
+        if found is None:
+            connection.send_error(
+                message["id"],
+                "not_found",
+                f"Unable to find dashboard_id {message['dashboard_id']}",
+            )
+            return
+        _name, dashboard = found
+        changes = {
+            k: v for k, v in message.items() if k not in ("id", "type", "dashboard_id")
+        }
+        updated = {**dashboard.config, **changes}
+        if "icon" in updated and updated["icon"] is None:
+            del updated["icon"]
+        dashboard.config = updated
+        self._answer("update", connection, message["id"], updated)
+
+    def _delete(self, hass: Any, connection: Any, message: dict[str, Any]) -> None:
+        if not self._admin(connection, message):
+            return
+        found = self._entry(message["dashboard_id"])
+        if found is None:
+            connection.send_error(
+                message["id"],
+                "not_found",
+                f"Unable to find dashboard_id {message['dashboard_id']}",
+            )
+            return
+        name, dashboard = found
+        del self.dashboards[name]
+        hass.data[PANELS_KEY].pop(name, None)
+        dashboard.stored = None
+        dashboard.calls.append("delete")
+        self._answer("delete", connection, message["id"], None)
+
+
+class Input:
+    """Stand-in for util.yaml.Input: the value of an `!input` tag."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Input) and other.name == self.name
+
+    def __hash__(self) -> int:
+        return hash(self.name)
+
+
+class _InputLoader(yaml.SafeLoader):
+    """A loader that reads an `!input` tag, as core's loader does."""
+
+
+_InputLoader.add_constructor(
+    "!input", lambda loader, node: Input(str(loader.construct_scalar(node)))
+)
+
+
+class _InputDumper(yaml.SafeDumper):
+    """A dumper that writes an Input as an `!input` tag, as core's dumper does.
+
+    Core's dumper is libyaml's CSafeDumper where PyYAML has it (annotatedyaml 1.0.2,
+    src/annotatedyaml/dumper.py lines 13 to 18). libyaml writes a tagged scalar in the
+    plain style when its text allows it, and Home Assistant 2026.12.0b3 wrote
+    `at: !input time` on the test instance. PyYAML's own emitter quotes such a scalar,
+    so this dumper picks the plain style itself, and the result does not depend on
+    the PyYAML build.
+    """
+
+    def choose_scalar_style(self) -> str:
+        event: Any = self.event
+        if event.tag == "!input" and not event.style:
+            if self.analysis is None:
+                self.analysis = self.analyze_scalar(event.value)
+            analysis: Any = self.analysis
+            if not analysis.multiline and (
+                analysis.allow_flow_plain
+                if self.flow_level
+                else analysis.allow_block_plain
+            ):
+                return ""
+        style: str = super().choose_scalar_style()
+        return style
+
+
+_InputDumper.add_representer(
+    Input, lambda dumper, value: dumper.represent_scalar("!input", value.name)
+)
+
+
+def _parse_yaml(text: str) -> Any:
+    """Stand-in for util.yaml.parse_yaml, which turns a parse fault into a core error."""
+    try:
+        return yaml.load(text, Loader=_InputLoader)
+    except yaml.YAMLError as error:
+        raise HomeAssistantError(str(error)) from error
+
+
+def _dump(value: Any) -> str:
+    """Stand-in for util.yaml.dump, with core's options and its null rule.
+
+    Core's dumper writes a null value as nothing (annotatedyaml 1.0.2,
+    src/annotatedyaml/dumper.py lines 21 to 29).
+    """
+    text: str = yaml.dump(
+        value,
+        Dumper=_InputDumper,
+        default_flow_style=False,
+        allow_unicode=True,
+        sort_keys=False,
+    )
+    return text.replace(": null\n", ":\n")
+
+
+class BlueprintException(HomeAssistantError):
+    """Stand-in for components.blueprint.BlueprintException."""
+
+    def __init__(self, domain: str | None, message: str) -> None:
+        super().__init__(message)
+        self.domain = domain
+
+
+def _used_inputs(value: Any) -> set[str]:
+    """Return the name of each Input in a value."""
+    if isinstance(value, Input):
+        return {value.name}
+    if isinstance(value, dict):
+        return set().union(*(_used_inputs(item) for item in value.values()))
+    if isinstance(value, list):
+        return set().union(*(_used_inputs(item) for item in value))
+    return set()
+
+
+def _blueprint_schema(data: Any) -> Any:
+    """Stand-in for BLUEPRINT_SCHEMA: a blueprint key with a name and a domain."""
+    if not isinstance(data, dict):
+        raise Invalid("expected a dictionary")
+    metadata = data.get("blueprint")
+    if not isinstance(metadata, dict):
+        raise Invalid("required key not provided @ data['blueprint']")
+    for key in ("name", "domain"):
+        if not isinstance(metadata.get(key), str):
+            raise Invalid(f"required key not provided @ data['blueprint']['{key}']")
+    return {**data, "blueprint": {"input": {}, **metadata}}
+
+
+class Blueprint:
+    """Stand-in for components.blueprint.Blueprint, with core's three checks.
+
+    Its schema runs first, then the domain is compared with the expected one, and each
+    `!input` must have a definition (components/blueprint/models.py).
+    """
+
+    def __init__(
+        self,
+        data: Any,
+        *,
+        path: str | None = None,
+        expected_domain: str | None = None,
+        schema: Any,
+    ) -> None:
+        self._original_data = data
+        try:
+            self.data = schema(data)
+        except Invalid as error:
+            raise BlueprintException(
+                expected_domain, f"Invalid blueprint: {error}"
+            ) from error
+        domain = self.data["blueprint"]["domain"]
+        if expected_domain is not None and domain != expected_domain:
+            raise BlueprintException(
+                expected_domain,
+                "Invalid blueprint: Found incorrect blueprint type "
+                f"{domain}, expected {expected_domain}",
+            )
+        missing = _used_inputs(self.data) - set(self.inputs)
+        if missing:
+            raise BlueprintException(
+                domain,
+                "Invalid blueprint: Missing input definition for "
+                + ", ".join(sorted(missing)),
+            )
+
+    @property
+    def inputs(self) -> dict[str, Any]:
+        found: dict[str, Any] = {}
+        for key, value in self.data["blueprint"]["input"].items():
+            if isinstance(value, dict) and "input" in value:
+                found.update(value["input"])
+            else:
+                found[key] = value
+        return found
+
+    def yaml(self) -> str:
+        return _dump(self._original_data)
+
+    def validate(self) -> list[str] | None:
+        """Return core's warning for a blueprint that needs a newer version."""
+        wanted = self.data["blueprint"].get("homeassistant", {}).get("min_version")
+        if wanted is None:
+            return None
+        # The stand-in's Home Assistant version is 0.0.0.
+        if (0, 0, 0) < tuple(int(part) for part in str(wanted).split(".")):
+            return [f"Requires at least Home Assistant {wanted}"]
+        return None
+
+
+BLUEPRINT_KEY = "blueprint"
+
+
+def _blueprint_users(domain: str) -> Any:
+    """Return a stand-in for the function of a domain that lists a blueprint's users."""
+
+    def users(hass: Any, path: str) -> list[str]:
+        return list(hass.blueprint_users.get((domain, path), []))
+
+    return users
+
+
+def _renaming_blueprint_schema(data: Any) -> Any:
+    """Stand-in for the blueprint schema of an automation or a template entity.
+
+    Core renames an old key in place, refuses an old key beside its new name, and then
+    runs BLUEPRINT_SCHEMA (components/automation/config.py lines 77 to 82 and 107 to
+    109, components/template/config.py lines 217 to 222 and 315 to 316).
+    """
+    if isinstance(data, dict):
+        for old, new in AUTOMATION_RENAMES.items():
+            if old in data:
+                if new in data:
+                    raise Invalid(
+                        f"Cannot specify both '{old}' and '{new}'. "
+                        f"Please use '{new}' only."
+                    )
+                data[new] = data.pop(old)
+    return _blueprint_schema(data)
+
+
+class BlueprintFolder:
+    """Stand-in for components.blueprint.DomainBlueprints of one domain.
+
+    It keeps itself in `hass.data` under the blueprint integration's domain, as core's
+    object does, and it keeps the schema that its domain loads a blueprint with.
+    """
+
+    def __init__(self, hass: Any, domain: str) -> None:
+        self.hass, self.domain = hass, domain
+        self.resets = 0
+        self._blueprint_schema = (
+            _blueprint_schema if domain == "script" else _renaming_blueprint_schema
+        )
+        hass.data.setdefault(BLUEPRINT_KEY, {})[domain] = self
+
+    @property
+    def blueprint_folder(self) -> Path:
+        return Path(self.hass.config.path("blueprints", self.domain))
+
+    async def async_reset_cache(self) -> None:
+        self.resets += 1
+
+    async def async_get_blueprint(self, path: str) -> Blueprint:
+        try:
+            text = (self.blueprint_folder / path).read_text(encoding="utf-8")
+        except FileNotFoundError as error:
+            raise BlueprintException(
+                self.domain, f"Failed to load blueprint: Unable to find {path}"
+            ) from error
+        try:
+            return Blueprint(
+                _parse_yaml(text),
+                path=path,
+                expected_domain=self.domain,
+                schema=self._blueprint_schema,
+            )
+        except HomeAssistantError as error:
+            raise BlueprintException(
+                self.domain, f"Failed to load blueprint: {error}"
+            ) from error
+
+
 @dataclass(frozen=True, slots=True)
 class Context:
     """Stand-in for homeassistant.core.Context."""
@@ -779,9 +1227,24 @@ def install_stand_ins() -> None:
 
     util_yaml = _module("homeassistant.util.yaml")
     util_yaml.load_yaml = _load_yaml
-    util_yaml.dump = lambda value: yaml.safe_dump(
-        value, default_flow_style=False, allow_unicode=True, sort_keys=False
-    )
+    util_yaml.parse_yaml = _parse_yaml
+    util_yaml.dump = _dump
+
+    _module("homeassistant.components.frontend").async_panel_exists = _panel_exists
+    blueprint = _module("homeassistant.components.blueprint")
+    blueprint.DOMAIN = BLUEPRINT_KEY
+    blueprint.BLUEPRINT_SCHEMA = _blueprint_schema
+    blueprint.Blueprint = Blueprint
+    blueprint.BlueprintException = BlueprintException
+    _module(
+        "homeassistant.components.automation"
+    ).automations_with_blueprint = _blueprint_users("automation")
+    _module(
+        "homeassistant.components.script"
+    ).scripts_with_blueprint = _blueprint_users("script")
+    _module(
+        "homeassistant.components.template.helpers"
+    ).templates_with_blueprint = _blueprint_users("template")
 
 
 @dataclass(frozen=True, slots=True)
@@ -939,6 +1402,13 @@ class Hass:
         # them with the attribute `restored` (helpers/entity_registry.py).
         self.restored: set[str] = set()
         self.loads_ui_files = True
+        # The entity IDs that use each blueprint, by its domain and its path.
+        self.blueprint_users: dict[tuple[str, str], list[str]] = {}
+        # The fault that an action call raises, by its domain and its action.
+        self.action_faults: dict[tuple[str, str], Exception] = {}
+        # A function that runs at an action call, by its domain and its action, such as
+        # a reload that makes an entity unavailable.
+        self.action_effects: dict[tuple[str, str], Any] = {}
         self.states = SimpleNamespace(get=self._state)
         self.services = SimpleNamespace(async_call=self._async_call)
         # The config entries, the devices, and the type of each integration that
@@ -1002,6 +1472,12 @@ class Hass:
         context: Any = None,
     ) -> None:
         self.action_calls.append((domain, action, data, blocking, context))
+        fault = self.action_faults.get((domain, action))
+        if fault is not None:
+            raise fault
+        effect = self.action_effects.get((domain, action))
+        if effect is not None:
+            effect()
         if action != "reload":
             return
         if self.reload_gate is not None:

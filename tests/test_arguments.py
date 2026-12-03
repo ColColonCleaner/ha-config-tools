@@ -22,12 +22,13 @@ converter_tools = load("converter_tools")
 entry_tools = load("entry_tools")
 setting_tools = load("setting_tools")
 helper_tools = load("helper_tools")
+blueprint_tools = load("blueprint_tools")
 
 PREFIX = "The arguments do not fit this tool: "
 
 
 def every_tool() -> list[Any]:
-    """Return one instance for each tool, 20 in all."""
+    """Return one instance for each tool, 25 in all."""
     return [
         *tools.all_tools(),
         *dashboard_tools.dashboard_tools(),
@@ -35,6 +36,7 @@ def every_tool() -> list[Any]:
         *entry_tools.entry_tools(),
         *setting_tools.setting_tools(),
         *helper_tools.helper_tools(),
+        *blueprint_tools.blueprint_tools(),
     ]
 
 
@@ -56,8 +58,8 @@ class ArgumentTest(unittest.TestCase):
         tool_input = ToolInput(tool_name=tool.name, tool_args=arguments)
         return asyncio.run(tool.async_call(self.hass, tool_input, self.llm_context))
 
-    def test_there_are_20_tools(self) -> None:
-        self.assertEqual(len(every_tool()), 20)
+    def test_there_are_25_tools(self) -> None:
+        self.assertEqual(len(every_tool()), 25)
 
     def test_an_unknown_argument_is_an_error_result(self) -> None:
         for tool in every_tool():
@@ -95,7 +97,9 @@ class ArgumentTest(unittest.TestCase):
 
     def test_changelog_entry_of_the_manifest_version_fits_the_code(self) -> None:
         # Finding D6: the entry that a release publishes named three tools that are gone
-        # and an older core version.
+        # and an older core version. Between two releases, the section Unreleased names
+        # each new tool. scripts/release_notes.py refuses a release while that section
+        # holds text, so at a release the version's entry alone names each tool.
         package = Path(tools.__file__).resolve().parent
         root = package.parents[1]
         manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
@@ -108,6 +112,11 @@ class ArgumentTest(unittest.TestCase):
         assert found is not None, manifest["version"]
         after = changelog[found.end() :]
         entry = re.split(r"^## ", after, flags=re.MULTILINE)[0]
+        unreleased = re.search(
+            r"^## Unreleased\n(.*?)(?=^## )", changelog, re.MULTILINE | re.DOTALL
+        )
+        assert unreleased is not None
+        entry += unreleased.group(1)
         self.assertEqual(
             set(re.findall(r"config_tools__\w+", entry)),
             {tool.name for tool in every_tool()},

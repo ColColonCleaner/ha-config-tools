@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-03
+
+Five new tools on the tool set **Home Assistant**, 25 in all: three for a dashboard's settings, and two for the blueprint files. Home Assistant 2026.12.0b3 is the version that the tests ran against.
+
+- **The tool `config_tools__create_dashboard`.** It makes a new dashboard that the UI can edit, with the settings that the UI's dialog for a new dashboard takes: the URL path, the title, the icon, whether only an administrator can open the dashboard, and whether the sidebar shows it. It sends the UI's own command. A URL path holds letters, digits, `_` and `-`, with a hyphen between two other characters and no hyphen at either end. The new dashboard holds no configuration, and `config_tools__save_dashboard` then sets it.
+- **The tool `config_tools__update_dashboard`.** It changes the settings of a dashboard that the UI can edit: the title, the icon and the two choices. Home Assistant does not change a URL path after the creation, so the tool takes none.
+- **The tool `config_tools__delete_dashboard`.** It deletes a dashboard that the UI can edit, with its configuration. Its record keeps the settings and the whole configuration. It refuses a dashboard of a YAML file, the default dashboard, and a dashboard whose configuration does not load. For a URL path with no hyphen, such as `map`, which onboarding makes, its dry run warns that `config_tools__create_dashboard` cannot make the dashboard again.
+- **The tool `config_tools__save_blueprint`.** It saves one blueprint file for automations, scripts or template entities, from YAML text: a new one, or a change to one that exists. It refuses each YAML tag other than `!input`, such as `!include`, `!env_var` or `!secret`, before Home Assistant parses the text, because Home Assistant's loader runs such a tag while it parses. Home Assistant validates the text with its blueprint schema and with the schema that the domain loads its blueprints with, and the file gets the YAML that Home Assistant's own save writes. After a change, Home Assistant reloads the blueprint's domain, and the tool waits for the reload, so each entity that uses the blueprint runs the new version. The result is an error when an entity that ran before the save is unavailable after the reload. When the file holds the new text already, the save changes nothing, with no record and no reload.
+- **The tool `config_tools__delete_blueprint`.** It deletes one blueprint file. It refuses a blueprint that an entity uses, as Home Assistant does, and names each such entity. Its record keeps the file's text.
+- **The two blueprint tools refuse an unsafe path:** a path with a control character, from the root or a drive, with `..` or `~`, a path that is a symbolic link, and a path whose real path leaves the domain's blueprint folder. A path with another suffix gets `.yaml` after it, as Home Assistant's own save does. When a part of Home Assistant that the tools use changed, a tool refuses the call and names the running version, and a removal that did not happen leaves no record.
+- **The integration test of a whole conversion takes the test instance's clock.** It reads the instance's history from a start time, and that time now comes from the instance, not from the machine that runs the tests. The test failed when the instance's clock ran 46 seconds behind the test machine's clock.
+
+The 25 tools:
+
+- For the UI editors: `config_tools__save_automation`, `config_tools__delete_automation`, `config_tools__save_script`, `config_tools__delete_script`, `config_tools__save_scene` and `config_tools__delete_scene`.
+- For the dashboards: `config_tools__list_dashboards`, `config_tools__get_dashboard`, `config_tools__save_dashboard`, `config_tools__list_dashboard_resources`, `config_tools__create_dashboard`, `config_tools__update_dashboard` and `config_tools__delete_dashboard`.
+- For the blueprints: `config_tools__save_blueprint` and `config_tools__delete_blueprint`.
+- The converter: `config_tools__list_yaml_entities`, `config_tools__plan_conversion`, `config_tools__prove_conversion` and `config_tools__convert_entities`.
+- For config entries, exposure and categories: `config_tools__delete_config_entry`, `config_tools__set_exposure` and `config_tools__set_category`.
+- For the helpers that have no config entry: `config_tools__list_helpers`, `config_tools__save_helper` and `config_tools__delete_helper`.
+
 ## 0.2.0 - 2026-12-02
 
 Version 0.2.0 has the same 20 tools on the tool set **Home Assistant** as 0.1.0. Home Assistant 2026.12.0b3 is the version that the tests ran against. Each tool now writes debug records, and three changes are in the converter:

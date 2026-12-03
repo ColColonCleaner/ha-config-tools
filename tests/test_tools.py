@@ -29,6 +29,7 @@ converter_tools = load("converter_tools")
 entry_tools = load("entry_tools")
 setting_tools = load("setting_tools")
 helper_tools = load("helper_tools")
+blueprint_tools = load("blueprint_tools")
 llm = load("llm")
 
 FILE = """\
@@ -501,14 +502,16 @@ class PlatformTest(unittest.TestCase):
             *entry_tools.entry_tools(),
             *setting_tools.setting_tools(),
             *helper_tools.helper_tools(),
+            *blueprint_tools.blueprint_tools(),
         ]
         self.assertEqual(
             [tool.name for tool in got.tools], [tool.name for tool in expected]
         )
-        self.assertEqual(len(got.tools), 20)
-        self.assertEqual(len({tool.name for tool in got.tools}), 20)
+        self.assertEqual(len(got.tools), 25)
+        self.assertEqual(len({tool.name for tool in got.tools}), 25)
         self.assertIn("config_tools__", got.prompt)
         self.assertIn("dashboards", got.prompt)
+        self.assertIn("blueprint", got.prompt)
 
     def test_readme_and_changelog_name_each_tool(self) -> None:
         got = llm.async_get_tools(Hass(self.folder), object(), "homeassistant")

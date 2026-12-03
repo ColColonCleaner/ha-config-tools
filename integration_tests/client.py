@@ -343,6 +343,23 @@ class Instance:
         states: list[dict[str, Any]] = body[0] if body else []
         return states
 
+    def now(self) -> str:
+        """Return the instance's clock as an ISO 8601 time with its offset.
+
+        A test that reads the instance's history takes its start time from this
+        clock, because the test machine's clock can differ from the instance's
+        clock. The template endpoint answers with the rendered text (developer
+        documents, api/rest.md), and `to_json` makes that text one JSON string.
+        """
+        status, body = self.request(
+            "POST",
+            "/api/template",
+            {"template": "{{ utcnow().isoformat() | to_json }}"},
+        )
+        if status != 200 or not isinstance(body, str):
+            raise RuntimeError(f"The clock read gave {status}: {body}")
+        return body
+
     def set_up_integration(self) -> dict[str, Any]:
         """Return the config entry of this integration, and make it when none exists."""
         found = self.entries(DOMAIN)
@@ -511,6 +528,41 @@ class Instance:
             raise RuntimeError(
                 f"The dashboard {url_path} was not made: {reply['error']}"
             )
+
+    def dashboard_entry(self, url_path: str) -> dict[str, Any] | None:
+        """Return the entry that the UI's dashboard list holds for a URL path, or None."""
+        return next(
+            (e for e in self.dashboard_entries() if e.get("url_path") == url_path),
+            None,
+        )
+
+    def update_dashboard_entry(self, url_path: str, **changes: Any) -> None:
+        """Change a dashboard's settings, as the UI's dialog for a dashboard does."""
+        entry = self.dashboard_entry(url_path)
+        if entry is None:
+            raise RuntimeError(f"No dashboard has the URL path {url_path}")
+        (reply,) = self.websocket(
+            {
+                "type": "lovelace/dashboards/update",
+                "dashboard_id": entry["id"],
+                **changes,
+            }
+        )
+        if not reply["success"]:
+            raise RuntimeError(f"The dashboard update failed: {reply['error']}")
+
+    def blueprints(self, domain: str) -> dict[str, Any]:
+        """Return a domain's blueprints by their paths, as the UI's blueprint page does."""
+        (reply,) = self.websocket({"type": "blueprint/list", "domain": domain})
+        if not reply["success"]:
+            raise RuntimeError(f"The blueprint list failed: {reply['error']}")
+        listed: dict[str, Any] = reply["result"]
+        return listed
+
+    def delete_blueprint_if_present(self, domain: str, path: str) -> None:
+        """Delete a test blueprint, as the UI's blueprint page does."""
+        if path in self.blueprints(domain):
+            self.websocket({"type": "blueprint/delete", "domain": domain, "path": path})
 
     def delete_dashboard_if_present(self, url_path: str) -> None:
         """Delete each dashboard entry with this URL path, with its configuration."""

@@ -10,6 +10,12 @@ A change is a list of operations on configuration parts, as the module pointers
 describes them. The tool builds the new whole configuration and saves it, because Home
 Assistant saves a dashboard only whole. Home Assistant does not validate the
 configuration of a dashboard at a save: a wrong card shows its error in the browser.
+
+A dashboard's settings, such as its title, are in its entry in Home Assistant's
+dashboard collection. The tools make, change and delete an entry with the UI's own
+commands, as the module dashboard_settings describes them, because the collection has
+no other interface. A delete of an entry also deletes its configuration
+(components/lovelace/__init__.py lines 193 to 199 of 2026.12.0b3).
 """
 
 from __future__ import annotations
@@ -19,6 +25,9 @@ from dataclasses import dataclass
 import datetime
 from typing import Any
 
+import probatio
+
+from homeassistant.components.frontend import async_panel_exists
 from homeassistant.components.lovelace.const import (
     LOVELACE_DATA,
     MODE_STORAGE,
@@ -28,17 +37,37 @@ from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.yaml import dump
 
+from .commands import async_change, async_send, command_schema
 from .const import DOMAIN
 from .core_internals import INTERNAL_FAULTS, internal_refusal
+from .dashboard_settings import (
+    DEFAULT_URL_PATH,
+    ENTRY_ID,
+    ID_KEY,
+    SettingRefused,
+    command,
+    create_fields,
+    find_entry,
+    update_fields,
+    updated,
+)
 from .definitions import WriteRefused
 from .items import as_json, change_code, write_code
 from .pointers import PointerError, changes, outline, resolve
 from .records import RECORD_FOLDER, record, record_name, remove_record, write_record
 
 # The default dashboard's name in each tool, which is also its URL path.
-DEFAULT_NAME = "lovelace"
-# The kind of item in a record file and in its name.
+DEFAULT_NAME = DEFAULT_URL_PATH
+# The kind of item in a record file and in its name: a dashboard's configuration, or a
+# whole dashboard in the record of its removal.
 RECORD_KIND = "dashboard"
+# The kind of item in the record of a change to a dashboard's settings.
+SETTINGS_KIND = "dashboard_settings"
+# How a caller sees a dashboard after a command with no clear result.
+STILL_TEXT = (
+    "The command can still change the dashboard, so list the dashboards to see its "
+    "state."
+)
 # The keys of a dashboard's entry that the list of dashboards shows.
 ENTRY_KEYS: tuple[str, ...] = ("title", "icon", "show_in_sidebar", "require_admin")
 
@@ -66,6 +95,33 @@ class DashboardApplied:
     # The whole configuration that Home Assistant holds after the change, or None.
     after: dict[str, Any] | None
     parts: list[dict[str, Any]]
+    record_path: str
+
+
+@dataclass(frozen=True, slots=True)
+class SettingsChange:
+    """What one call would change for one dashboard's entry."""
+
+    name: str
+    # The dashboard's entry now and after. None stands for no entry.
+    now: dict[str, Any] | None
+    new: dict[str, Any] | None
+    # The fields that the command sends. None stands for a delete.
+    sends: dict[str, Any] | None
+    # The dashboard's whole configuration now, which a delete removes. None stands for
+    # a dashboard that Home Assistant generates.
+    config: dict[str, Any] | None
+    # The change code of this change.
+    code: str
+
+
+@dataclass(frozen=True, slots=True)
+class SettingsApplied:
+    """A change of a dashboard's entry that is made."""
+
+    name: str
+    # The entry that Home Assistant holds after the change, or None for no entry.
+    after: dict[str, Any] | None
     record_path: str
 
 
@@ -301,3 +357,338 @@ async def async_resources(hass: HomeAssistant) -> dict[str, Any]:
         "resource_mode": mode,
         "resources": [as_json(item) for item in listed],
     }
+
+
+def _user(context: Context | None) -> str | None:
+    return context.user_id if context else None
+
+
+async def _async_entries(
+    hass: HomeAssistant, context: Context | None
+) -> list[dict[str, Any]]:
+    """Return the UI's dashboard list: each entry, as the list command gives it.
+
+    The command runs as the call's user, so a call with no user is refused here,
+    before a record exists.
+    """
+    entries: list[dict[str, Any]] = await async_send(
+        hass, _user(context), command("list")
+    )
+    return entries
+
+
+def _checked(hass: HomeAssistant, message: dict[str, Any]) -> dict[str, Any]:
+    """Return a command's fields as the schema of Home Assistant gives them back.
+
+    The schema is the one that Home Assistant validates the command with, so a dry run
+    refuses what the command would refuse, and it shows each default value.
+    """
+    schema = command_schema(hass, message["type"])
+    if schema is None:
+        raise WriteRefused(
+            f"Home Assistant has no command {message['type']}. Its integration "
+            "lovelace is not loaded, or Home Assistant runs in its recovery mode."
+        )
+    try:
+        checked: dict[str, Any] = schema({"id": 1, **message})
+    except probatio.Invalid as error:
+        raise WriteRefused(f"Home Assistant refuses the settings: {error}") from error
+    return {
+        key: value
+        for key, value in checked.items()
+        if key not in ("id", "type", ID_KEY)
+    }
+
+
+async def _async_held(
+    hass: HomeAssistant, context: Context | None, name: str, action: str
+) -> tuple[Any, dict[str, Any]]:
+    """Return a dashboard and its entry, or refuse one with no settings to edit.
+
+    A dashboard of a YAML file has no entry that the UI edits, and nor has the default
+    dashboard while Home Assistant holds it with no entry.
+    """
+    dashboard = _find(hass, name)
+    if dashboard.mode != MODE_STORAGE:
+        raise WriteRefused(
+            f"The dashboard {name!r} is in the mode {dashboard.mode!r}: a YAML file "
+            f"holds it, the UI cannot edit it, and this tool does not {action} it."
+        )
+    entry = find_entry(await _async_entries(hass, context), name)
+    if entry is None or ENTRY_ID not in entry:
+        raise WriteRefused(
+            f"Home Assistant holds the dashboard {name!r} itself, with no entry in its "
+            f"dashboard list, so this tool does not {action} its settings."
+        )
+    return dashboard, dict(entry)
+
+
+def _settings_refusal(error: SettingRefused) -> WriteRefused:
+    return WriteRefused(str(error))
+
+
+def _entry_after(hass: HomeAssistant, name: str) -> dict[str, Any] | None:
+    """Return the entry that Home Assistant holds for a dashboard now, or None."""
+    dashboard = _named(hass).get(name)
+    if dashboard is None or not dashboard.config:
+        return None
+    return dict(dashboard.config)
+
+
+async def _async_record(
+    hass: HomeAssistant,
+    context: Context | None,
+    tool: str,
+    kind: str,
+    key: str,
+    before: Any,
+    after: Any,
+) -> str:
+    """Write the record of a change that is about to happen, and return its path."""
+    time = datetime.datetime.now(datetime.UTC)
+    content = record(
+        time=time,
+        tool=tool,
+        user_id=_user(context),
+        kind=kind,
+        key=key,
+        before=before,
+        after=after,
+    )
+    path: str = await hass.async_add_executor_job(
+        write_record,
+        hass.config.path(*RECORD_FOLDER),
+        record_name(time, kind, key),
+        content,
+    )
+    return path
+
+
+def _check_code(change: SettingsChange, code: str, what: str) -> None:
+    if code != change.code:
+        raise WriteRefused(
+            f"The change code is not the code of this {what}. Either the dashboard "
+            "changed after the dry run, or this call names other values than the dry "
+            "run. Make a new dry run, and use its change code."
+        )
+
+
+async def _async_unchanged(
+    hass: HomeAssistant,
+    context: Context | None,
+    change: SettingsChange,
+    record_path: str,
+    with_config: bool,
+) -> None:
+    """Refuse when the dashboard changed while the tool wrote its record.
+
+    The record write waits in the executor, and the UI can change the dashboard then,
+    outside this integration's lock (finding C1).
+    """
+    entry = find_entry(await _async_entries(hass, context), change.name)
+    same = entry is not None and dict(entry) == change.now
+    if same and with_config:
+        try:
+            same = await _async_config(_find(hass, change.name)) == change.config
+        except (WriteRefused, HomeAssistantError, OSError):
+            same = False
+    if not same:
+        await hass.async_add_executor_job(remove_record, record_path)
+        raise WriteRefused(
+            "The dashboard changed while the tool wrote its record, so the tool "
+            "changed nothing. Make a new dry run, and use its change code."
+        )
+
+
+async def async_plan_create(
+    hass: HomeAssistant,
+    context: Context | None,
+    url_path: str,
+    given: dict[str, Any],
+) -> SettingsChange:
+    """Return the entry that a new dashboard would get, and change nothing.
+
+    The dry run runs each check that the command runs before a change: the UI dialog's
+    form, the URL path's hyphen, a panel at the URL path, and the schema
+    (components/lovelace/dashboard.py lines 286 to 303).
+    """
+    _data(hass)
+    try:
+        fields = create_fields(url_path, given)
+    except SettingRefused as error:
+        raise _settings_refusal(error) from error
+    entries = await _async_entries(hass, context)
+    if (
+        async_panel_exists(hass, url_path)
+        or url_path in _named(hass)
+        or find_entry(entries, url_path) is not None
+    ):
+        raise WriteRefused(
+            f"The URL path {url_path!r} is in use already: a dashboard or a page of "
+            "Home Assistant has it. Give another URL path."
+        )
+    new = _checked(hass, command("create", fields=fields))
+    return SettingsChange(
+        name=url_path,
+        now=None,
+        new=new,
+        sends=fields,
+        config=None,
+        code=write_code({"dashboard": url_path, "now": None}, new),
+    )
+
+
+async def async_create(
+    hass: HomeAssistant,
+    context: Context | None,
+    url_path: str,
+    given: dict[str, Any],
+    code: str,
+    *,
+    tool: str,
+) -> SettingsApplied:
+    """Make the dashboard, when the code is the change code of this change."""
+    async with _lock(hass):
+        change = await async_plan_create(hass, context, url_path, given)
+        _check_code(change, code, "change")
+        record_path = await _async_record(
+            hass, context, tool, SETTINGS_KIND, url_path, None, change.new
+        )
+        await async_change(
+            hass,
+            _user(context),
+            command("create", fields=change.sends),
+            record_path,
+            STILL_TEXT,
+        )
+        after = _entry_after(hass, url_path)
+    return SettingsApplied(name=url_path, after=after, record_path=record_path)
+
+
+async def async_plan_update(
+    hass: HomeAssistant, context: Context | None, name: str, given: dict[str, Any]
+) -> SettingsChange:
+    """Return a dashboard's entry now and after a change, and change nothing.
+
+    Core puts the changed settings over the entry (components/lovelace/dashboard.py
+    lines 311 to 320), so a call gives only the settings to change.
+    """
+    _dashboard, entry = await _async_held(hass, context, name, "change")
+    try:
+        fields = update_fields(given)
+    except SettingRefused as error:
+        raise _settings_refusal(error) from error
+    checked = _checked(hass, command("update", entry[ENTRY_ID], fields))
+    new = updated(entry, checked)
+    return SettingsChange(
+        name=name,
+        now=entry,
+        new=new,
+        sends=fields,
+        config=None,
+        code=write_code({"dashboard": name, "now": entry}, new),
+    )
+
+
+async def async_update(
+    hass: HomeAssistant,
+    context: Context | None,
+    name: str,
+    given: dict[str, Any],
+    code: str,
+    *,
+    tool: str,
+) -> SettingsApplied:
+    """Change the dashboard's settings, when the code is the change code of this change."""
+    async with _lock(hass):
+        change = await async_plan_update(hass, context, name, given)
+        _check_code(change, code, "change")
+        assert change.now is not None
+        record_path = await _async_record(
+            hass, context, tool, SETTINGS_KIND, name, change.now, change.new
+        )
+        await _async_unchanged(hass, context, change, record_path, with_config=False)
+        await async_change(
+            hass,
+            _user(context),
+            command("update", change.now[ENTRY_ID], change.sends),
+            record_path,
+            STILL_TEXT,
+        )
+        after = _entry_after(hass, name)
+    return SettingsApplied(name=name, after=after, record_path=record_path)
+
+
+async def async_plan_delete(
+    hass: HomeAssistant, context: Context | None, name: str
+) -> SettingsChange:
+    """Return the dashboard that a delete would remove, and change nothing.
+
+    The default dashboard stays: Home Assistant holds it itself, and registers its
+    panel again after the removal of its entry (components/lovelace/__init__.py lines
+    196 to 198).
+    """
+    _data(hass)
+    if name == DEFAULT_NAME:
+        raise WriteRefused(
+            "This tool does not delete the default dashboard, which Home Assistant "
+            "holds itself."
+        )
+    dashboard, entry = await _async_held(hass, context, name, "delete")
+    try:
+        config = await _async_config(dashboard)
+    except (HomeAssistantError, OSError) as error:
+        # A storage file that does not parse or does not read: the record could not
+        # keep the configuration, so the delete stops here.
+        raise WriteRefused(
+            f"Home Assistant cannot load the dashboard's configuration: {error}. The "
+            "tool deletes no dashboard whose configuration its record cannot keep."
+        ) from error
+    return SettingsChange(
+        name=name,
+        now=entry,
+        new=None,
+        sends=None,
+        config=config,
+        code=write_code(
+            {"dashboard": name, "now": {"settings": entry, "config": config}}, None
+        ),
+    )
+
+
+async def async_delete(
+    hass: HomeAssistant,
+    context: Context | None,
+    name: str,
+    code: str,
+    *,
+    tool: str,
+) -> SettingsApplied:
+    """Delete the dashboard with its configuration, when the code fits this removal.
+
+    The record keeps the entry and the whole configuration, from which the tools that
+    make a dashboard and save its configuration can make it again.
+    """
+    async with _lock(hass):
+        change = await async_plan_delete(hass, context, name)
+        _check_code(change, code, "removal")
+        assert change.now is not None
+        record_path = await _async_record(
+            hass,
+            context,
+            tool,
+            RECORD_KIND,
+            name,
+            {"settings": change.now, "config": change.config},
+            None,
+        )
+        await _async_unchanged(hass, context, change, record_path, with_config=True)
+        await async_change(
+            hass,
+            _user(context),
+            command("delete", change.now[ENTRY_ID]),
+            record_path,
+            STILL_TEXT,
+        )
+        after = _entry_after(hass, name)
+    return SettingsApplied(name=name, after=after, record_path=record_path)

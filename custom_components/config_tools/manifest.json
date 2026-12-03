@@ -5,12 +5,19 @@
   "categories": ["ai_voice.ai_models"],
   "codeowners": ["@ColColonCleaner"],
   "config_flow": true,
-  "dependencies": ["automation", "lovelace", "scene", "script", "websocket_api"],
+  "dependencies": [
+    "automation",
+    "blueprint",
+    "lovelace",
+    "scene",
+    "script",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/ColColonCleaner/ha-config-tools",
   "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/ColColonCleaner/ha-config-tools/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

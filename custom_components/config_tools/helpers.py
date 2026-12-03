@@ -17,7 +17,7 @@ import probatio
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .commands import CommandError, async_command, command_schema
+from .commands import async_change, async_send, command_schema
 from .const import DOMAIN
 from .definitions import WriteRefused
 from .helper_kinds import (
@@ -42,13 +42,9 @@ from .records import (
 
 # The kind of item in a record file and in its name.
 RECORD_KIND = "helper"
-# The error codes that Home Assistant sends before a command changes anything: the
-# schema check, the rights check of require_admin, an unknown ID and an unknown command
-# (helpers/collection.py, components/websocket_api/decorators.py). After another
-# error, such as the tool's own timeout, core's handler can still make the change
-# (finding C3).
-NO_CHANGE_CODES = frozenset(
-    {"invalid_format", "unauthorized", "not_found", "unknown_command"}
+# How a caller sees a helper's state after a command with no clear result.
+STILL_TEXT = (
+    "The command can still change the helper, so list the helpers to see its state."
 )
 
 
@@ -105,13 +101,8 @@ def _kind(kind: str) -> None:
 async def _async_send(
     hass: HomeAssistant, context: Context | None, message: dict[str, Any]
 ) -> Any:
-    """Send one command, and turn an error answer into a refusal with its text."""
-    try:
-        return await async_command(hass, _user(context), message)
-    except CommandError as error:
-        raise WriteRefused(
-            f"Home Assistant refused the command {message['type']}: {error}"
-        ) from error
+    """Send one command as the call's user, and refuse an error answer."""
+    return await async_send(hass, _user(context), message)
 
 
 def _validated(
@@ -295,18 +286,7 @@ async def _async_change(
     An error that proves no change removes the record. After another error the
     change can still happen, so the record stays, and the refusal says so.
     """
-    try:
-        return await _async_send(hass, context, message)
-    except WriteRefused as error:
-        cause = error.__cause__
-        if isinstance(cause, CommandError) and cause.code in NO_CHANGE_CODES:
-            await hass.async_add_executor_job(remove_record, record_path)
-            raise
-        raise WriteRefused(
-            f"The command {message['type']} ended with no clear result: {error} The "
-            "command can still change the helper, so list the helpers to see its "
-            f"state. The record stays at {record_path}."
-        ) from error
+    return await async_change(hass, _user(context), message, record_path, STILL_TEXT)
 
 
 async def async_save(

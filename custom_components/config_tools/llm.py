@@ -11,6 +11,7 @@ from homeassistant.components import llm
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT, LLMContext
 
+from .blueprint_tools import blueprint_tools
 from .const import DOMAIN
 from .converter_tools import converter_tools
 from .dashboard_tools import dashboard_tools
@@ -33,7 +34,12 @@ PROMPT = (
     "sets the category of an automation, a script, a scene or a helper. "
     "config_tools__list_helpers, config_tools__save_helper and "
     "config_tools__delete_helper are for a counter, a timer, a schedule and the six "
-    "input helpers, which have no config entry."
+    "input helpers, which have no config entry. config_tools__create_dashboard, "
+    "config_tools__update_dashboard and config_tools__delete_dashboard make a "
+    "dashboard, change its settings and delete it, and config_tools__save_dashboard "
+    "changes its views and cards. config_tools__save_blueprint and "
+    "config_tools__delete_blueprint save and delete a blueprint file, which is YAML "
+    "text."
 )
 
 
@@ -56,5 +62,6 @@ def async_get_tools(
         *entry_tools(),
         *setting_tools(),
         *helper_tools(),
+        *blueprint_tools(),
     ]
     return llm.LLMTools(tools=tools, prompt=PROMPT)
