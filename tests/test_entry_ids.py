@@ -1,4 +1,4 @@
-"""How a caller names a config entry, and what a tool shows of one."""
+"""How a caller names a config entry, what a tool shows of one, and its new title."""
 
 from __future__ import annotations
 
@@ -142,6 +142,37 @@ class DescribedTest(unittest.TestCase):
         self.assertEqual(kept["entities"], entities)
         self.assertNotIn("the-value-that-no-output-may-hold", repr(kept))
         self.assertNotIn("data", kept)
+
+
+class CheckTitleTest(unittest.TestCase):
+    """The new title that a tool sets for an entry."""
+
+    def error(self, now: str, new: str) -> str:
+        with self.assertRaises(entry_ids.TitleRefused) as caught:
+            entry_ids.check_title(now, new)
+        return str(caught.exception)
+
+    def test_new_title_is_returned_as_it_is(self) -> None:
+        self.assertEqual(
+            entry_ids.check_title("demo-board-7", "Demo Board 7"), "Demo Board 7"
+        )
+        # The UI's rename dialog sends the text as it is, with no strip.
+        self.assertEqual(entry_ids.check_title("A", " B "), " B ")
+
+    def test_title_with_no_character_other_than_a_space_is_refused(self) -> None:
+        for new in ("", " ", "  \t\n"):
+            with self.subTest(new=new):
+                self.assertIn(
+                    "a character other than a space", self.error("Demo Title", new)
+                )
+
+    def test_title_that_the_entry_holds_already_is_refused(self) -> None:
+        text = self.error("17 Demo Lamp", "17 Demo Lamp")
+        self.assertIn("already", text)
+        self.assertIn("'17 Demo Lamp'", text)
+
+    def test_title_in_another_letter_case_is_a_change(self) -> None:
+        self.assertEqual(entry_ids.check_title("demo lamp", "Demo Lamp"), "Demo Lamp")
 
 
 if __name__ == "__main__":

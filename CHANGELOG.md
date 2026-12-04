@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-04
+
+One new tool on the tool set **Home Assistant**, 26 in all. Home Assistant 2026.12.0 is the version that the tests ran against.
+
+- **The tool `config_tools__update_config_entry`.** It changes the title of one config entry, a helper or one setup of an integration, as the UI's menu item **Rename** does. It takes the entry as `config_tools__delete_config_entry` does, by its entry ID or by its short form, and the new title. Its dry run returns the title now, the title after, the entry's domain and a change code, and its record keeps the title from before the change. It refuses a title with no character other than a space, and the title that the entry holds already. The change itself changes no device name, no entity name and no entity ID. An integration that names a device or an entity with the entry's title gives it the new title at the entry's next setup, such as at a restart. After the change, Home Assistant runs the entry's update listeners, and some integrations reload their entry then.
+
+The 26 tools:
+
+- For the UI editors: `config_tools__save_automation`, `config_tools__delete_automation`, `config_tools__save_script`, `config_tools__delete_script`, `config_tools__save_scene` and `config_tools__delete_scene`.
+- For the dashboards: `config_tools__list_dashboards`, `config_tools__get_dashboard`, `config_tools__save_dashboard`, `config_tools__list_dashboard_resources`, `config_tools__create_dashboard`, `config_tools__update_dashboard` and `config_tools__delete_dashboard`.
+- For the blueprints: `config_tools__save_blueprint` and `config_tools__delete_blueprint`.
+- The converter: `config_tools__list_yaml_entities`, `config_tools__plan_conversion`, `config_tools__prove_conversion` and `config_tools__convert_entities`.
+- For config entries, exposure and categories: `config_tools__delete_config_entry`, `config_tools__update_config_entry`, `config_tools__set_exposure` and `config_tools__set_category`.
+- For the helpers that have no config entry: `config_tools__list_helpers`, `config_tools__save_helper` and `config_tools__delete_helper`.
+
 ## 0.3.1 - 2026-12-03
 
 The converter takes Home Assistant 2026.12.0, and the tests ran against that version. Version 0.3.0 took only the beta that came before it, so a proof and a conversion stopped on the release. The Marketplace offers this version to Home Assistant 2026.12.0 and later.

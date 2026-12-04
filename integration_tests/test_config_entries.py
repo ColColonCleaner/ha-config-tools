@@ -1,8 +1,8 @@
-"""The tool that deletes a config entry, on a test instance of Home Assistant.
+"""The tools for the config entries, on a test instance of Home Assistant.
 
-Each test makes a template sensor helper through the helper form's flow, as the UI
-does, and reads the config entries through the UI's endpoint. A test deletes each
-helper that it made.
+One tool deletes a config entry, and one changes its title. Each test makes a template
+sensor helper through the helper form's flow, as the UI does, and reads the config
+entries through the UI's endpoint. A test deletes each helper that it made.
 """
 
 from __future__ import annotations
@@ -13,7 +13,9 @@ import unittest
 from client import DOMAIN, Instance, ToolReply, from_environment
 
 DELETE = "config_tools__delete_config_entry"
+UPDATE = "config_tools__update_config_entry"
 TITLE = "Config Tools Test Entry"
+NEW_TITLE = "Config Tools Test Entry Renamed"
 ENTITY = "sensor.config_tools_test_entry"
 RECORDS = "/config_tools/records/"
 
@@ -156,6 +158,99 @@ class ConfigEntryTest(unittest.TestCase):
         self.assertFalse(reply.error, reply.data)
         self.assertEqual(len(reply.data["warnings"]), 1)
         self.assertIn("no helper", reply.data["warnings"][0])
+
+
+class ConfigEntryTitleTest(unittest.TestCase):
+    """The title tool, against the instance that the environment names.
+
+    Each test makes a template sensor helper, and deletes it with either title.
+    """
+
+    instance: ClassVar[Instance]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.instance = from_environment()
+        cls.instance.wait_until_running()
+        cls.instance.set_up_integration()
+
+    def remove_test_helpers(self) -> None:
+        for entry in self.instance.entries("template"):
+            if entry["title"] in (TITLE, NEW_TITLE):
+                self.instance.delete_entry(entry["entry_id"])
+
+    def setUp(self) -> None:
+        self.remove_test_helpers()
+        self.addCleanup(self.remove_test_helpers)
+        self.entry_id = self.instance.make_template_sensor(TITLE, "{{ 7 }}")
+        state = self.instance.wait_for_state(ENTITY)
+        assert state is not None
+        self.assertEqual(state["state"], "7")
+
+    def call(self, **arguments: Any) -> ToolReply:
+        return self.instance.call_tool(UPDATE, arguments)
+
+    def title(self) -> str:
+        """Return the title that Home Assistant holds for this test's entry."""
+        (entry,) = [
+            entry
+            for entry in self.instance.entries("template")
+            if entry["entry_id"] == self.entry_id
+        ]
+        title: str = entry["title"]
+        return title
+
+    def test_tool_is_in_the_set_and_says_that_it_writes(self) -> None:
+        tool = self.instance.tools()[UPDATE]
+        self.assertIs(tool["annotations"]["readOnlyHint"], False)
+        self.assertEqual(sorted(tool["inputSchema"]["required"]), ["entry_id", "title"])
+        self.assertNotIn(UPDATE, self.instance.tools("/api/mcp/assist"))
+
+    def test_dry_run_shows_both_titles_and_changes_nothing(self) -> None:
+        reply = self.call(entry_id=self.entry_id, title=NEW_TITLE)
+        self.assertFalse(reply.error, reply.data)
+        self.assertIs(reply.data["dry_run"], True)
+        self.assertEqual(reply.data["entry_id"], self.entry_id)
+        self.assertEqual(reply.data["domain"], "template")
+        self.assertEqual(reply.data["title_now"], TITLE)
+        self.assertEqual(reply.data["title_after"], NEW_TITLE)
+        self.assertRegex(reply.data["change_code"], r"^[0-9a-f]{16}$")
+        self.assertEqual(self.title(), TITLE)
+
+    def test_change_sets_the_title_and_keeps_the_entity(self) -> None:
+        registered = self.instance.registry_entry(ENTITY)
+        short = f"template:{self.entry_id[-6:]}"
+        code = self.call(entry_id=short, title=NEW_TITLE).data["change_code"]
+        reply = self.call(entry_id=short, title=NEW_TITLE, change_code=code)
+        self.assertFalse(reply.error, reply.data)
+        self.assertIs(reply.data["done"], True)
+        self.assertEqual(reply.data["entry_id"], self.entry_id)
+        self.assertEqual(reply.data["title_before"], TITLE)
+        self.assertEqual(reply.data["title"], NEW_TITLE)
+        self.assertIn(RECORDS, reply.data["record"].replace("\\", "/"))
+        self.assertIn(self.entry_id, reply.data["record"])
+        self.assertEqual(self.title(), NEW_TITLE)
+        # The entity keeps its entity ID, its names and its state.
+        after = self.instance.registry_entry(ENTITY)
+        for key in ("entity_id", "name", "original_name", "config_entry_id"):
+            with self.subTest(key=key):
+                self.assertEqual(after[key], registered[key])
+        state = self.instance.state(ENTITY)
+        assert state is not None
+        self.assertEqual(state["state"], "7")
+        self.assertEqual(state["attributes"]["friendly_name"], TITLE)
+        again = self.call(entry_id=self.entry_id, title=NEW_TITLE, change_code=code)
+        self.assertTrue(again.error)
+        self.assertIn("already", again.data["error"])
+
+    def test_empty_title_and_another_code_change_nothing(self) -> None:
+        empty = self.call(entry_id=self.entry_id, title=" ")
+        self.assertTrue(empty.error)
+        self.assertIn("a character other than a space", empty.data["error"])
+        other = self.call(entry_id=self.entry_id, title=NEW_TITLE, change_code="0" * 16)
+        self.assertTrue(other.error)
+        self.assertIn("not the code of this change", other.data["error"])
+        self.assertEqual(self.title(), TITLE)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
-"""The tool for the config entries of Home Assistant.
+"""The tools for the config entries of Home Assistant.
 
-It deletes one config entry: a helper, or one setup of an integration. The module
-entries holds what the tool does.
+One tool deletes one config entry: a helper, or one setup of an integration. One tool
+changes the title of one config entry. The module entries holds what the tools do.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from homeassistant.helpers.llm import LLMContext, ToolResult
 
 from .const import DOMAIN, SHOW_TEXT, TOOL_PREFIX
 from .definitions import WriteRefused
-from .entries import async_delete, async_plan_delete
+from .entries import async_delete, async_plan_delete, async_plan_title, async_set_title
 from .records import RecordError
 from .tools import CHANGE_CODE_TEXT, WRITES, CheckedTool
 
@@ -29,6 +29,11 @@ NO_HELPER_TEXT = (
     "This entry is no helper with its whole configuration in its options. It holds "
     "the setup of an integration, and the record keeps no value of that setup. Only a "
     "new integration setup makes this entry again."
+)
+TITLE_TEXT = (
+    "The entry's new title, which the UI shows for the entry on its integration's "
+    "page. It needs a character other than a space, and it must differ from the "
+    "title now."
 )
 
 
@@ -109,6 +114,81 @@ class DeleteConfigEntryTool(CheckedTool):
         return ToolResult(data=done, error=not removed.gone)
 
 
+class UpdateConfigEntryTool(CheckedTool):
+    """Change the title of one config entry."""
+
+    name = f"{TOOL_PREFIX}update_config_entry"
+    title = "Change a config entry's title"
+    description = (
+        "Changes the title of one config entry: a helper, or one setup of an "
+        "integration, as the UI's menu item Rename for the entry does. The tool "
+        "changes only the title. The change itself changes no device name, no entity "
+        "name and no entity ID: Home Assistant keeps each of them in its registries, "
+        "apart from the entry. An integration that names a device or an entity with "
+        "the entry's title gives it the new title at the entry's next setup, such as "
+        "at a restart, and a name that a user gave it stays. After the change, Home "
+        "Assistant runs the entry's update listeners, and some integrations reload "
+        "their entry then. A call with no change code is a dry run: it changes "
+        "nothing, and returns the title now, the title after, the entry's domain and "
+        "a change code. To make the change, call again with the same entry, the same "
+        "title and that change code. The call is refused when the entry's title "
+        "changed after the dry run. A record file keeps the title from before the "
+        "change. " + SHOW_TEXT
+    )
+    integration = DOMAIN
+    annotations = WRITES
+    parameters = probatio.Schema(
+        {
+            probatio.Required("entry_id", description=ENTRY_TEXT): str,
+            probatio.Required("title", description=TITLE_TEXT): str,
+            probatio.Optional("change_code", description=CHANGE_CODE_TEXT): str,
+        }
+    )
+
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
+    ) -> ToolResult:
+        """Plan the title change, and make it when the call holds the plan's code."""
+        given: str = arguments["entry_id"]
+        title: str = arguments["title"]
+        code: str | None = arguments.get("change_code")
+        try:
+            if code is None:
+                change = await async_plan_title(hass, given, title)
+                planned: dict[str, Any] = {
+                    "dry_run": True,
+                    "entry_id": change.entry_id,
+                    "domain": change.domain,
+                    "title_now": change.now,
+                    "title_after": change.new,
+                    "change_code": change.code,
+                    "next": f"{SHOW_TEXT} To make this change, call this tool again "
+                    f"with the entry_id {change.entry_id!r}, the same title and "
+                    f"change_code {change.code!r}.",
+                }
+                return ToolResult(data=planned)
+            applied = await async_set_title(
+                hass, given, title, code, tool=self.name, context=llm_context.context
+            )
+        except (WriteRefused, RecordError) as error:
+            return _refused(error)
+        as_asked = applied.after == title
+        done: dict[str, Any] = {
+            "done": as_asked,
+            "entry_id": applied.entry_id,
+            "domain": applied.domain,
+            "title_before": applied.before,
+            "title": applied.after,
+            "record": applied.record_path,
+        }
+        if not as_asked:
+            done["error"] = (
+                "Home Assistant holds another title for the entry than this call set. "
+                "The record holds the title from before."
+            )
+        return ToolResult(data=done, error=not as_asked)
+
+
 def entry_tools() -> list[llm.Tool]:
     """Return one instance of each tool for the config entries."""
-    return [DeleteConfigEntryTool()]
+    return [DeleteConfigEntryTool(), UpdateConfigEntryTool()]

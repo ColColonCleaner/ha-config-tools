@@ -128,6 +128,7 @@ This repository uses one approved term for each concept in its documentation and
 | An entity that a configuration YAML file defines, so the UI cannot edit it | **YAML entity** | legacy entity, manual entity |
 | An entity that the UI makes and edits, under **Helpers** | **helper** | UI entity |
 | What the UI's dialog for a dashboard edits: its URL path, title, icon, and its two choices for the sidebar and for an administrator | a dashboard's **settings** | details, properties |
+| The text that the UI shows for a config entry, and that its menu item **Rename** changes | a config entry's **title**, as core names it | entry name, name, which can also be a device name or an entity name |
 | A call that changes nothing, and that returns what a second call will do, with the code for that call | **dry run** | preview, simulation |
 | What the converter's dry run returns for a batch of YAML entities: the helpers to make for each entity, or the reason of a refusal | **plan** | preview |
 | The values of one helper's form in a plan | **proposal** | plan |

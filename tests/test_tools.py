@@ -507,8 +507,8 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(
             [tool.name for tool in got.tools], [tool.name for tool in expected]
         )
-        self.assertEqual(len(got.tools), 25)
-        self.assertEqual(len({tool.name for tool in got.tools}), 25)
+        self.assertEqual(len(got.tools), 26)
+        self.assertEqual(len({tool.name for tool in got.tools}), 26)
         self.assertIn("config_tools__", got.prompt)
         self.assertIn("dashboards", got.prompt)
         self.assertIn("blueprint", got.prompt)

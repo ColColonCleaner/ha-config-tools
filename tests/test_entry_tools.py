@@ -1,4 +1,7 @@
-"""The tool that deletes a config entry, against the stand-in for Home Assistant."""
+"""The tools for the config entries, against the stand-in for Home Assistant.
+
+One tool deletes a config entry, and one changes its title.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ from support import (
     HomeAssistantError,
     RegistryEntry,
     ToolInput,
+    UnknownEntry,
     load,
 )
 
@@ -286,17 +290,280 @@ class DeleteTest(EntryToolCase):
         self.assertIn("still holds the entry", result.data["error"])
 
 
+NEW_TITLE = "Zero Reading Renamed"
+
+
+class TitleCase(EntryToolCase):
+    """A test case for the tool that changes the title of an entry."""
+
+    def rename(self, **arguments: Any) -> Any:
+        tool = entry_tools.UpdateConfigEntryTool()
+        context = SimpleNamespace(context=Context(user_id="user-1"))
+        return asyncio.run(
+            tool.async_call(self.hass, ToolInput(tool.name, arguments), context)
+        )
+
+    def titles(self) -> dict[str, str]:
+        return {entry.entry_id: entry.title for entry in self.hass.entries}
+
+    def code(self, entry_id: str, title: str) -> str:
+        code: str = self.rename(entry_id=entry_id, title=title).data["change_code"]
+        return code
+
+
+TITLES = {
+    FIRST: "Zero Reading",
+    SECOND: "Other",
+    BROKER: "Broker",
+    OWN: "Config Tools",
+}
+
+
+class TitleDryRunTest(TitleCase):
+    """The title tool's dry run: a call with no change code."""
+
+    def test_dry_run_shows_both_titles_and_changes_nothing(self) -> None:
+        result = self.rename(entry_id=FIRST, title=NEW_TITLE)
+        self.assertFalse(result.error, result.data)
+        self.assertIs(result.data["dry_run"], True)
+        self.assertEqual(result.data["entry_id"], FIRST)
+        self.assertEqual(result.data["domain"], "template")
+        self.assertEqual(result.data["title_now"], "Zero Reading")
+        self.assertEqual(result.data["title_after"], NEW_TITLE)
+        self.assertRegex(result.data["change_code"], r"^[0-9a-f]{16}$")
+        self.assertTrue(result.data["next"].startswith(const.SHOW_TEXT))
+        self.assertIn(result.data["change_code"], result.data["next"])
+        self.assertIn(repr(FIRST), result.data["next"])
+        self.assertEqual(self.titles(), TITLES)
+        self.assertEqual(self.hass.entry_updates, [])
+        self.assertEqual(self.record_files(), [])
+
+    def test_short_form_names_the_same_entry_with_the_same_code(self) -> None:
+        full = self.rename(entry_id=FIRST, title=NEW_TITLE)
+        short = self.rename(entry_id="template:X001", title=NEW_TITLE)
+        self.assertEqual(short.data, full.data)
+
+    def test_dry_run_shows_no_value_of_the_data(self) -> None:
+        result = self.rename(entry_id=BROKER, title="MQTT Broker")
+        self.assertFalse(result.error, result.data)
+        self.assertNotIn(SECRET, json.dumps(result.data))
+
+    def test_empty_title_is_refused(self) -> None:
+        for title in ("", "   "):
+            with self.subTest(title=title):
+                result = self.rename(entry_id=FIRST, title=title)
+                self.assertTrue(result.error)
+                self.assertIn("a character other than a space", result.data["error"])
+        self.assertEqual(self.titles(), TITLES)
+
+    def test_title_that_the_entry_holds_already_is_refused(self) -> None:
+        result = self.rename(entry_id=FIRST, title="Zero Reading")
+        self.assertTrue(result.error)
+        self.assertIn("already", result.data["error"])
+
+    def test_text_that_names_no_entry_is_refused_with_the_reason(self) -> None:
+        result = self.rename(entry_id="template:NONE", title=NEW_TITLE)
+        self.assertTrue(result.error)
+        self.assertIn("No config entry of template", result.data["error"])
+
+    def test_entries_that_the_delete_refuses_take_a_new_title(self) -> None:
+        # A title changes no setup and no session, so the entries that the delete
+        # refuses keep no refusal here: this integration's own entry, the entry of
+        # mcp_server and an entry with the source system.
+        mcp = "01JMCP00000000000000000001"
+        backup = "01JBACKUP0000000000000001"
+        self.hass.entries += [
+            ConfigEntry(mcp, "mcp_server", "Assist"),
+            ConfigEntry(backup, "backup", "Backup", "system"),
+        ]
+        for entry_id in (OWN, mcp, backup):
+            with self.subTest(entry_id=entry_id):
+                result = self.rename(entry_id=entry_id, title="A New Title")
+                self.assertFalse(result.error, result.data)
+
+
+class TitleChangeTest(TitleCase):
+    """The title tool's change: a call with a change code."""
+
+    def test_change_sets_the_title_after_the_record(self) -> None:
+        code = self.code(FIRST, NEW_TITLE)
+        result = self.rename(entry_id=FIRST, title=NEW_TITLE, change_code=code)
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(
+            {key: value for key, value in result.data.items() if key != "record"},
+            {
+                "done": True,
+                "entry_id": FIRST,
+                "domain": "template",
+                "title_before": "Zero Reading",
+                "title": NEW_TITLE,
+            },
+        )
+        self.assertEqual(self.titles(), {**TITLES, FIRST: NEW_TITLE})
+        # The UI's command sends only the title, and so does the tool.
+        self.assertEqual(self.hass.entry_updates, [(FIRST, {"title": NEW_TITLE})])
+        (path,) = self.record_files()
+        self.assertEqual(result.data["record"], str(path))
+        self.assertIn("config_entry_title", path.name)
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            (kept["tool"], kept["user_id"], kept["kind"], kept["id"]),
+            (
+                "config_tools__update_config_entry",
+                "user-1",
+                "config_entry_title",
+                FIRST,
+            ),
+        )
+        self.assertEqual(
+            kept["before"], {"domain": "template", "title": "Zero Reading"}
+        )
+        self.assertEqual(kept["after"], {"domain": "template", "title": NEW_TITLE})
+        self.assertEqual(
+            self.hass.ran_in_executor.index("write_record"),
+            len(self.hass.ran_in_executor) - 1,
+        )
+
+    def test_change_keeps_each_entity_name_and_each_device_name(self) -> None:
+        entities = list(self.hass.entity_registry.entries)
+        devices = [
+            (device.name, device.name_by_user)
+            for device in self.hass.device_registry.devices
+        ]
+        code = self.code(BROKER, "MQTT Broker")
+        result = self.rename(entry_id=BROKER, title="MQTT Broker", change_code=code)
+        self.assertIs(result.data["done"], True)
+        self.assertEqual(self.hass.entity_registry.entries, entities)
+        self.assertEqual(
+            [
+                (device.name, device.name_by_user)
+                for device in self.hass.device_registry.devices
+            ],
+            devices,
+        )
+
+    def test_short_form_changes_with_the_code_of_the_full_id(self) -> None:
+        code = self.code(SECOND, "Other Reading")
+        result = self.rename(
+            entry_id="template:X002", title="Other Reading", change_code=code
+        )
+        self.assertIs(result.data["done"], True)
+        self.assertEqual(self.titles()[SECOND], "Other Reading")
+
+    def test_code_of_another_title_changes_nothing(self) -> None:
+        code = self.code(FIRST, "Another Title")
+        result = self.rename(entry_id=FIRST, title=NEW_TITLE, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("not the code of this change", result.data["error"])
+        self.assertEqual(self.titles(), TITLES)
+        self.assertEqual(self.record_files(), [])
+
+    def test_code_of_another_entry_changes_nothing(self) -> None:
+        code = self.code(SECOND, NEW_TITLE)
+        result = self.rename(entry_id=FIRST, title=NEW_TITLE, change_code=code)
+        self.assertTrue(result.error)
+        self.assertEqual(self.titles(), TITLES)
+
+    def test_title_that_changed_after_the_dry_run_stays(self) -> None:
+        code = self.code(FIRST, NEW_TITLE)
+        self.hass.entries[0].title = "Renamed in the UI"
+        result = self.rename(entry_id=FIRST, title=NEW_TITLE, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("changed after the dry run", result.data["error"])
+        self.assertEqual(self.titles()[FIRST], "Renamed in the UI")
+        self.assertEqual(self.record_files(), [])
+
+    def test_change_of_the_options_after_the_dry_run_keeps_the_code(self) -> None:
+        # The tool changes only the title, so its code holds only the title.
+        code = self.code(FIRST, NEW_TITLE)
+        self.hass.entries[0].options["state"] = "{{ 5 }}"
+        result = self.rename(entry_id=FIRST, title=NEW_TITLE, change_code=code)
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(self.titles()[FIRST], NEW_TITLE)
+
+    def test_title_that_changes_while_the_record_is_written_stays(self) -> None:
+        # Finding C1: the record write waits in the executor, and the UI can rename
+        # the entry then.
+        code = self.code(FIRST, NEW_TITLE)
+
+        def rename_in_the_ui() -> None:
+            self.hass.entries[0].title = "Renamed in the UI"
+
+        self.hass.after_executor["write_record"] = rename_in_the_ui
+        result = self.rename(entry_id=FIRST, title=NEW_TITLE, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("while the tool wrote its record", result.data["error"])
+        self.assertEqual(self.titles()[FIRST], "Renamed in the UI")
+        self.assertEqual(self.hass.entry_updates, [])
+        self.assertEqual(self.record_files(), [])
+
+    def test_entry_that_goes_while_the_record_is_written_gets_no_title(self) -> None:
+        code = self.code(FIRST, NEW_TITLE)
+
+        def delete_in_the_ui() -> None:
+            self.hass.entries = self.hass.entries[1:]
+
+        self.hass.after_executor["write_record"] = delete_in_the_ui
+        result = self.rename(entry_id=FIRST, title=NEW_TITLE, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("while the tool wrote its record", result.data["error"])
+        self.assertEqual(self.hass.entry_updates, [])
+        self.assertEqual(self.record_files(), [])
+
+    def test_update_that_home_assistant_refuses_gives_the_reason(self) -> None:
+        code = self.code(FIRST, NEW_TITLE)
+        self.hass.update_fault = UnknownEntry(FIRST)
+        result = self.rename(entry_id=FIRST, title=NEW_TITLE, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn(f"holds no config entry {FIRST}", result.data["error"])
+        self.assertEqual(self.titles(), TITLES)
+        self.assertEqual(self.record_files(), [])
+
+    def test_second_call_with_the_same_code_is_refused(self) -> None:
+        code = self.code(FIRST, NEW_TITLE)
+        self.rename(entry_id=FIRST, title=NEW_TITLE, change_code=code)
+        again = self.rename(entry_id=FIRST, title=NEW_TITLE, change_code=code)
+        self.assertTrue(again.error)
+        self.assertIn("already", again.data["error"])
+        self.assertEqual(len(self.record_files()), 1)
+
+
 class ToolTest(unittest.TestCase):
-    """What the tool says of itself."""
+    """What the tools say of themselves."""
+
+    def tools(self) -> dict[str, Any]:
+        return {tool.name: tool for tool in entry_tools.entry_tools()}
+
+    def test_there_are_two_tools(self) -> None:
+        self.assertEqual(
+            sorted(self.tools()),
+            ["config_tools__delete_config_entry", "config_tools__update_config_entry"],
+        )
 
     def test_tool_can_destroy_and_needs_only_the_entry(self) -> None:
-        (tool,) = entry_tools.entry_tools()
-        self.assertEqual(tool.name, "config_tools__delete_config_entry")
+        tool = self.tools()["config_tools__delete_config_entry"]
         self.assertEqual(tool.integration, "config_tools")
         self.assertIs(tool.annotations.read_only, False)
         self.assertIs(tool.annotations.destructive, True)
         keys = {marker.key: type(marker).__name__ for marker in tool.parameters.schema}
         self.assertEqual(keys, {"entry_id": "Required", "change_code": "Optional"})
+
+    def test_title_tool_writes_and_needs_the_entry_and_the_title(self) -> None:
+        tool = self.tools()["config_tools__update_config_entry"]
+        self.assertEqual(tool.integration, "config_tools")
+        self.assertIs(tool.annotations.read_only, False)
+        self.assertIs(tool.annotations.idempotent, False)
+        keys = {marker.key: type(marker).__name__ for marker in tool.parameters.schema}
+        self.assertEqual(
+            keys,
+            {"entry_id": "Required", "title": "Required", "change_code": "Optional"},
+        )
+
+    def test_title_tool_says_that_it_changes_no_other_name(self) -> None:
+        description = entry_tools.UpdateConfigEntryTool.description
+        self.assertIn("no device name", description)
+        self.assertIn("no entity name", description)
+        self.assertIn("no entity ID", description)
 
 
 if __name__ == "__main__":

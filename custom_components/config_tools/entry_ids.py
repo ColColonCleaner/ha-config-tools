@@ -1,4 +1,4 @@
-"""How a caller names a config entry, and what a tool shows of one.
+"""How a caller names a config entry, what a tool shows of one, and its new title.
 
 This module imports nothing from Home Assistant.
 
@@ -42,6 +42,10 @@ ENTITY_KEYS: tuple[str, ...] = (
 
 class EntryNotFound(Exception):
     """No config entry, or more than one, has the ID that the caller gave."""
+
+
+class TitleRefused(Exception):
+    """A title that the tool does not set for an entry. The message is for the caller."""
 
 
 def find_entry(entries: Sequence[Mapping[str, Any]], given: str) -> Mapping[str, Any]:
@@ -113,3 +117,23 @@ def recorded(
         {key: entity.get(key) for key in ENTITY_KEYS} for entity in entities
     ]
     return kept
+
+
+def check_title(now: str, new: str) -> str:
+    """Return an entry's new title, or refuse an empty title and the title now.
+
+    Core's command for an entry's update takes each text as its title
+    (components/config/config_entries.py lines 537 to 546 of 2026.12.0), and the UI's
+    rename dialog sends the text as it is. This check refuses a title with no
+    character other than a space, as the dashboard tools do, and the title that the
+    entry holds, for which core changes nothing (config_entries.py line 2857).
+    """
+    if not new.strip():
+        raise TitleRefused(
+            "A config entry's title needs a character other than a space."
+        )
+    if new == now:
+        raise TitleRefused(
+            f"The entry has the title {new!r} already, so the call changes nothing."
+        )
+    return new

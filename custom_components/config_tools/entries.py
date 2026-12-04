@@ -1,9 +1,11 @@
-"""The config entries of Home Assistant: what a tool shows of one, and how it deletes one.
+"""The config entries of Home Assistant: what a tool shows of one, how it deletes one,
+and how it changes the title of one.
 
 A config entry is one helper, or one setup of an integration. Home Assistant removes an
 entry with each of its entities, and with each device that no other entry holds, as
-the UI's menu item Delete does. The module entry_ids holds how a caller names an entry
-and what a tool shows of it.
+the UI's menu item Delete does. A new title changes only the entry, as the UI's menu
+item Rename does. The module entry_ids holds how a caller names an entry, what a tool
+shows of it, and which title a tool sets.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from dataclasses import dataclass
 import datetime
 from typing import Any
 
-from homeassistant.config_entries import UnknownEntry
+from homeassistant.config_entries import ConfigEntry, UnknownEntry
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -21,14 +23,23 @@ from homeassistant.loader import IntegrationNotFound, async_get_integration
 
 from .const import DOMAIN
 from .definitions import WriteRefused
-from .entry_ids import EntryNotFound, described, find_entry, recorded
+from .entry_ids import (
+    EntryNotFound,
+    TitleRefused,
+    check_title,
+    described,
+    find_entry,
+    recorded,
+)
 from .items import change_code, write_code
-from .records import RECORD_FOLDER, record, record_name, write_record
+from .records import RECORD_FOLDER, record, record_name, remove_record, write_record
 
 # The domain of Home Assistant's MCP server, whose entry carries the session.
 MCP_SERVER = "mcp_server"
 # The kind of item in a record file and in its name.
 RECORD_KIND = "config_entry"
+# The kind of item in the record of a title change.
+TITLE_KIND = "config_entry_title"
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +72,31 @@ class EntryRemoved:
     record_path: str
 
 
+@dataclass(frozen=True, slots=True)
+class TitleChange:
+    """What a title change of one config entry would change."""
+
+    entry_id: str
+    domain: str
+    # The entry's title now, and the title after the change.
+    now: str
+    new: str
+    # The change code of this change.
+    code: str
+
+
+@dataclass(frozen=True, slots=True)
+class TitleApplied:
+    """A title change that is made."""
+
+    entry_id: str
+    domain: str
+    before: str
+    # The title that Home Assistant holds after the change, or None with no entry.
+    after: str | None
+    record_path: str
+
+
 def _lock(hass: HomeAssistant) -> asyncio.Lock:
     """Return the one lock of this integration for the config entries."""
     lock: asyncio.Lock = hass.data.setdefault(DOMAIN, {}).setdefault(
@@ -69,8 +105,8 @@ def _lock(hass: HomeAssistant) -> asyncio.Lock:
     return lock
 
 
-async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
-    """Read the entry that the text names, with its entities and its devices."""
+def _find(hass: HomeAssistant, given: str) -> ConfigEntry:
+    """Return the config entry that the text names: its entry ID or its short form."""
     entries = {entry.entry_id: entry for entry in hass.config_entries.async_entries()}
     try:
         found = find_entry(
@@ -82,7 +118,12 @@ async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
         )
     except EntryNotFound as error:
         raise WriteRefused(str(error)) from error
-    entry = entries[found["entry_id"]]
+    return entries[found["entry_id"]]
+
+
+async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
+    """Read the entry that the text names, with its entities and its devices."""
+    entry = _find(hass, given)
     if entry.domain == DOMAIN:
         raise WriteRefused(
             "This tool does not delete the entry of its own integration. Delete that "
@@ -211,5 +252,100 @@ async def async_delete(
         before=removal.now,
         gone=gone,
         require_restart=bool(result.get("require_restart")),
+        record_path=record_path,
+    )
+
+
+async def async_plan_title(hass: HomeAssistant, given: str, title: str) -> TitleChange:
+    """Return the entry's title now and after the change, and change nothing.
+
+    The code holds the entry and its title, and no option, because the change sets
+    only the title.
+    """
+    entry = _find(hass, given)
+    try:
+        new = check_title(entry.title, title)
+    except TitleRefused as error:
+        raise WriteRefused(str(error)) from error
+    code = write_code(
+        {"entry_id": entry.entry_id, "domain": entry.domain, "title": entry.title},
+        {"title": new},
+    )
+    return TitleChange(
+        entry_id=entry.entry_id,
+        domain=entry.domain,
+        now=entry.title,
+        new=new,
+        code=code,
+    )
+
+
+async def async_set_title(
+    hass: HomeAssistant,
+    given: str,
+    title: str,
+    code: str,
+    *,
+    tool: str,
+    context: Context | None,
+) -> TitleApplied:
+    """Set the entry's title, when the code is the change code of this change.
+
+    The UI's rename sends the command config_entries/update with the title alone
+    (components/config/config_entries.py lines 537 to 565 of 2026.12.0), and that
+    command calls async_update_entry with the title. Its reload runs only for a change
+    of pref_disable_polling (lines 572 to 580). So this call of async_update_entry
+    does what the command does for a title. Core then saves the entries and runs the
+    entry's update listeners (config_entries.py lines 2849 to 2908).
+    """
+    async with _lock(hass):
+        change = await async_plan_title(hass, given, title)
+        if code != change.code:
+            raise WriteRefused(
+                "The change code is not the code of this change. Either the entry's "
+                "title changed after the dry run, or this call names another entry or "
+                "another title than the dry run. Make a new dry run, and use its "
+                "change code."
+            )
+        time = datetime.datetime.now(datetime.UTC)
+        content = record(
+            time=time,
+            tool=tool,
+            user_id=context.user_id if context else None,
+            kind=TITLE_KIND,
+            key=change.entry_id,
+            before={"domain": change.domain, "title": change.now},
+            after={"domain": change.domain, "title": change.new},
+        )
+        record_path: str = await hass.async_add_executor_job(
+            write_record,
+            hass.config.path(*RECORD_FOLDER),
+            record_name(time, TITLE_KIND, change.entry_id),
+            content,
+        )
+        # The record write waits in the executor, and the UI can change the entry
+        # meanwhile (finding C1). From this read to the update, no step waits.
+        entry = hass.config_entries.async_get_entry(change.entry_id)
+        if entry is None or entry.title != change.now:
+            await hass.async_add_executor_job(remove_record, record_path)
+            raise WriteRefused(
+                "The entry or its title changed while the tool wrote its record, so "
+                "the tool changed nothing. Make a new dry run, and use its change code."
+            )
+        try:
+            hass.config_entries.async_update_entry(entry, title=change.new)
+        except UnknownEntry as error:
+            # Core raises it before it changes anything (config_entries.py lines
+            # 2817 to 2818), so the record goes.
+            await hass.async_add_executor_job(remove_record, record_path)
+            raise WriteRefused(
+                f"Home Assistant holds no config entry {change.entry_id} any more."
+            ) from error
+        held = hass.config_entries.async_get_entry(change.entry_id)
+    return TitleApplied(
+        entry_id=change.entry_id,
+        domain=change.domain,
+        before=change.now,
+        after=held.title if held else None,
         record_path=record_path,
     )

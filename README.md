@@ -24,6 +24,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__prove_conversion` | Makes the helpers of a YAML filter sensor beside that sensor, so that both run side by side for a comparison. |
 | `config_tools__convert_entities` | Makes the helpers of a plan, each with the entity ID and the settings of its YAML entity. |
 | `config_tools__delete_config_entry` | Deletes one config entry: a helper, or one setup of an integration, with each entity of it. |
+| `config_tools__update_config_entry` | Changes the title of one config entry, as the UI's menu item **Rename** does. It changes no device name and no entity name. |
 | `config_tools__set_exposure` | Exposes entities to one assistant, or hides them from it. Its dry run reads the exposure of each entity. |
 | `config_tools__set_category` | Sets the category of one automation, script, scene or helper, and makes a category of a new name. |
 | `config_tools__list_helpers` | Returns each helper of one kind that has no config entry: a counter, a timer, a schedule, or an input helper, which has six kinds. It only reads. |
@@ -82,6 +83,10 @@ Before a change, the tool writes a record file with the item's configuration bef
 For a dashboard's settings, the record holds the settings before and after. The record of a dashboard's removal holds its settings and its whole configuration. For a URL path with a hyphen, `config_tools__create_dashboard` and `config_tools__save_dashboard` can make the dashboard again from it. For a blueprint, the record holds the file's text before and after, and a save with the old text puts the file back.
 
 `config_tools__delete_config_entry` works in the same two calls. Its dry run returns the entry with its entities and its devices, and no value of its configuration. Its record keeps the entry's options. For a helper, the options hold all of its settings, so the record lets you make the helper again. The record keeps no setup data of an integration, such as a login. Only a new setup makes such an entry again, and the dry run says so. You name an entry by its entry ID or by its short form, such as `template:X001`. The tool `config__get_config_entries` of Home Assistant returns the short form.
+
+`config_tools__update_config_entry` also works in two calls. It takes the entry in the same two forms, and the new title. Its dry run returns the title now, the title after, the entry's domain and a change code. The change sets the title as the UI's menu item **Rename** does, and its record keeps the title from before the change. The tool refuses a title with no character other than a space, and the title that the entry holds already.
+
+A title change changes no device name, no entity name and no entity ID. Home Assistant keeps each of them in its registries, apart from the entry. Some integrations name a device or an entity with the entry's title when they set up the entry. Such a device or entity gets the new title at the entry's next setup, such as at a restart. A name that you gave it stays. After the change, Home Assistant runs the entry's update listeners, as after a rename in the UI, and some integrations reload their entry then.
 
 `config_tools__set_exposure` also works in two calls, for 1 to 100 entities and one assistant. The assistant is `conversation` for Assist, or `cloud.alexa` or `cloud.google_assistant` for Home Assistant Cloud. Its record keeps the exposure of each entity from before the change.
 

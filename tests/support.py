@@ -1421,6 +1421,10 @@ class Hass:
         # What a removal raises, and whether it leaves the entry in place.
         self.remove_fault: Exception | None = None
         self.remove_leaves_the_entry = False
+        # Each update of a config entry, as (its entry ID, the changed values), and
+        # what an update raises.
+        self.entry_updates: list[tuple[str, dict[str, Any]]] = []
+        self.update_fault: Exception | None = None
         self.config_entries = SimpleNamespace(
             async_loaded_entries=lambda domain: (
                 [object()] * loaded_entries if domain == PACKAGE_NAME else []
@@ -1428,6 +1432,7 @@ class Hass:
             async_entries=lambda: list(self.entries),
             async_get_entry=self._entry,
             async_remove=self._async_remove,
+            async_update_entry=self._update_entry,
         )
 
     async def _user(self, user_id: str) -> Any:
@@ -1455,6 +1460,25 @@ class Hass:
             device for device in self.device_registry.devices if device.config_entries
         ]
         return {"require_restart": False}
+
+    def _update_entry(self, entry: ConfigEntry, **changes: Any) -> bool:
+        """Stand-in for the update of a config entry, which is no coroutine.
+
+        As in core, an entry that Home Assistant no longer holds raises UnknownEntry,
+        each changed value replaces the old one, and the result is False when no value
+        changes (config_entries.py, `_async_update_entry`).
+        """
+        self.entry_updates.append((entry.entry_id, dict(changes)))
+        if self.update_fault is not None:
+            raise self.update_fault
+        if self._entry(entry.entry_id) is None:
+            raise UnknownEntry(entry.entry_id)
+        changed = False
+        for key, value in changes.items():
+            if getattr(entry, key) != value:
+                setattr(entry, key, value)
+                changed = True
+        return changed
 
     def _state(self, entity_id: str) -> Any:
         value = self.state_values.get(entity_id)
