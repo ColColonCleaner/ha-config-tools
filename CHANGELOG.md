@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-05
+
+The tool `config_tools__save_dashboard` takes two more JSON Patch operations of RFC 6902, `move` and `copy`. Home Assistant 2026.12.0 is the version that the tests ran against.
+
+- **`move` and `copy`.** Each takes `from`, a JSON Pointer, in place of a value. A `move` removes the part at `from`, then adds it at the path, so the path counts on the configuration after the removal, as RFC 6902 section 4.4 says. A `copy` copies that part to the path. The dry run shows each operation's `from`, and the part that it takes. A `move` into its own part is refused. So a view's cards can go into its sections with no repeat of their configuration, and each card keeps each key exactly.
+
+The 26 tools on the tool set **Home Assistant** are the same as in 0.4.0: `config_tools__convert_entities`, `config_tools__create_dashboard`, `config_tools__delete_automation`, `config_tools__delete_blueprint`, `config_tools__delete_config_entry`, `config_tools__delete_dashboard`, `config_tools__delete_helper`, `config_tools__delete_scene`, `config_tools__delete_script`, `config_tools__get_dashboard`, `config_tools__list_dashboard_resources`, `config_tools__list_dashboards`, `config_tools__list_helpers`, `config_tools__list_yaml_entities`, `config_tools__plan_conversion`, `config_tools__prove_conversion`, `config_tools__save_automation`, `config_tools__save_blueprint`, `config_tools__save_dashboard`, `config_tools__save_helper`, `config_tools__save_scene`, `config_tools__save_script`, `config_tools__set_category`, `config_tools__set_exposure`, `config_tools__update_config_entry` and `config_tools__update_dashboard`.
+
 ## 0.4.0 - 2026-12-04
 
 One new tool on the tool set **Home Assistant**, 26 in all. Home Assistant 2026.12.0 is the version that the tests ran against.

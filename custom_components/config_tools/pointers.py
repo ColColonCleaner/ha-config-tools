@@ -1,12 +1,15 @@
-"""A path into a JSON document, and three changes of it, with no import from Home Assistant.
+"""A path into a JSON document, and five changes of it, with no import from Home Assistant.
 
 The path is a JSON Pointer of RFC 6901: the empty text for the whole document, or one
 `/` and one token for each step, such as `/views/2/cards/0`. In a token, `~1` stands for
 `/` and `~0` stands for `~`. A token of a list is the index of an element.
 
-A change is one JSON Patch operation, RFC 6902, and its kind is `add`, `remove` or
-`replace`. That RFC's kinds `move`, `copy` and `test` are not here. A list's
-operations apply in their order, each one to the previous one's result.
+A change is one JSON Patch operation, RFC 6902, and its kind is `add`, `remove`,
+`replace`, `move` or `copy`. A `move` and a `copy` name their source in `from`. By RFC
+6902 section 4.4, a `move` is a `remove` at `from`, then an `add` at the path with the
+removed value, so the path counts on the document after the removal. That RFC's kind
+`test` is not here. A list's operations apply in their order, each one to the previous
+one's result.
 
 None stands for a document that does not exist, which RFC 6902 does not know. A
 `remove` on the whole document leaves None, and only an `add` on the whole document
@@ -20,8 +23,16 @@ import copy
 import re
 from typing import Any
 
-# The three kinds of operation, and whether a kind needs a value.
-OPERATIONS: dict[str, bool] = {"add": True, "remove": False, "replace": True}
+# The five kinds of operation, and whether a kind needs a value.
+OPERATIONS: dict[str, bool] = {
+    "add": True,
+    "remove": False,
+    "replace": True,
+    "move": False,
+    "copy": False,
+}
+# The kinds that take their value from the document, at the path in `from`.
+FROM_KINDS = ("move", "copy")
 # The token that stands for the place after the last element of a list, in an `add`.
 AFTER_LAST = "-"
 # A token is wrong when a `~` in it is not the start of `~0` or `~1`.
@@ -118,8 +129,11 @@ def _parent(document: Any, pointer: str) -> tuple[Any, str]:
     return value, steps[-1]
 
 
-def _checked(operation: Any, number: int) -> tuple[str, str, Any]:
-    """Return the kind, the path and the value of one operation, or refuse it."""
+def _checked(operation: Any, number: int) -> tuple[str, str, Any, str | None]:
+    """Return the kind, the path, the value and the source of one operation, or refuse it.
+
+    The source is the path in `from` of a `move` or a `copy`, and None for another kind.
+    """
     if not isinstance(operation, Mapping):
         raise PointerError(f"Operation {number} is no object.")
     kind = operation.get("op")
@@ -134,11 +148,38 @@ def _checked(operation: Any, number: int) -> tuple[str, str, Any]:
         raise PointerError(f"Operation {number} has no path that is a text.")
     if OPERATIONS[kind] and "value" not in operation:
         raise PointerError(f"Operation {number}, a {kind}, has no value.")
-    return kind, path, copy.deepcopy(operation.get("value"))
+    if kind not in FROM_KINDS:
+        return kind, path, copy.deepcopy(operation.get("value")), None
+    source = operation.get("from")
+    if not isinstance(source, str):
+        raise PointerError(f"Operation {number}, a {kind}, has no from that is a text.")
+    tokens(source)
+    return kind, path, None, source
 
 
-def _apply_one(document: Any, kind: str, path: str, value: Any) -> Any:
+def _inside(source: str, path: str) -> bool:
+    """Return True when the path names a part inside the source, and not the source itself."""
+    outer, inner = tokens(source), tokens(path)
+    return len(inner) > len(outer) and inner[: len(outer)] == outer
+
+
+def _apply_one(
+    document: Any, kind: str, path: str, value: Any, source: str | None = None
+) -> Any:
     """Return the document after one operation. The document itself can change."""
+    if kind in FROM_KINDS and source is not None:
+        taken = copy.deepcopy(resolve(document, source))
+        if kind == "copy":
+            return _apply_one(document, "add", path, taken)
+        if _inside(source, path):
+            raise PointerError(
+                f"A move cannot put the part at {source!r} into its own part {path!r}."
+            )
+        if path == source:
+            return document
+        return _apply_one(
+            _apply_one(document, "remove", source, None), "add", path, taken
+        )
     if path == "":
         if kind in ("remove", "replace") and document is None:
             raise PointerError(f"A {kind} on the whole document needs a document.")
@@ -190,33 +231,38 @@ def changes(
     """Return the document after the operations, and what each operation changed.
 
     The given document stays as it is. Each list entry holds the kind, the path,
-    the value at the path before the operation and the value after it. None stands for
-    a place that holds nothing. An operation that does not fit refuses the whole list.
+    the value at the path before the operation and the value after it. The entry of a
+    `move` or a `copy` also holds its `from`, and its value after is the value that it
+    took there. None stands for a place that holds nothing. An operation that does not
+    fit refuses the whole list.
     """
     if not operations:
         raise PointerError("The list of operations is empty.")
     result = copy.deepcopy(document)
     done: list[dict[str, Any]] = []
     for number, operation in enumerate(operations, start=1):
-        kind, path, value = _checked(operation, number)
-        if result is None and path != "":
+        kind, path, value, source = _checked(operation, number)
+        if result is None and (path != "" or source is not None):
             raise PointerError(
                 f"Operation {number} names the path {path!r}, and no document exists "
                 "at that step."
             )
         try:
-            before = _now(result, kind, path)
-            result = _apply_one(result, kind, path, value)
+            if source is not None:
+                value = copy.deepcopy(resolve(result, source))
+            before = _now(result, "add" if source is not None else kind, path)
+            result = _apply_one(result, kind, path, value, source)
         except PointerError as error:
             raise PointerError(f"Operation {number}: {error}") from error
-        done.append(
-            {
-                "op": kind,
-                "path": path,
-                "now": before,
-                "new": None if kind == "remove" else copy.deepcopy(value),
-            }
+        entry: dict[str, Any] = {"op": kind}
+        if source is not None:
+            entry["from"] = source
+        entry.update(
+            path=path,
+            now=before,
+            new=None if kind == "remove" else copy.deepcopy(value),
         )
+        done.append(entry)
     return result, done
 
 

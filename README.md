@@ -39,15 +39,19 @@ Home Assistant's own tools `blueprint__list_blueprints` and `blueprint__get_blue
 
 ### How a tool names a part of a dashboard
 
-A path is a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html)), such as `/views/2/cards/0` for the third view's first card. The empty path names the whole configuration. A change is a list of operations in JSON Patch form ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902.html)), and each operation is an `add`, a `remove` or a `replace`:
+A path is a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html)), such as `/views/2/cards/0` for the third view's first card. The empty path names the whole configuration. A change is a list of operations in JSON Patch form ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902.html)), and each operation is an `add`, a `remove`, a `replace`, a `move` or a `copy`:
 
 ```json
 [
   {"op": "add", "path": "/views/0/cards/-", "value": {"type": "clock"}},
   {"op": "replace", "path": "/views/1/title", "value": "Energy"},
-  {"op": "remove", "path": "/views/0/cards/0"}
+  {"op": "remove", "path": "/views/0/cards/0"},
+  {"op": "move", "from": "/views/2/cards/0", "path": "/views/2/sections/0/cards/-"},
+  {"op": "copy", "from": "/views/1/badges/0", "path": "/views/0/badges/-"}
 ]
 ```
+
+A `move` and a `copy` take the part at the path in `from`, so a card keeps each key exactly, and the call does not repeat its configuration. A `move` removes the part, then adds it at the path, so the path counts on the configuration after the removal, as RFC 6902 section 4.4 says. A `move` into its own part is refused. This makes a masonry view into a sections view: add the sections, move each card into its section, then set the type.
 
 The tool builds the new whole configuration and saves it, because Home Assistant saves a dashboard only whole. Home Assistant does not validate the configuration of a dashboard, so a wrong card shows its error in the browser. The tool does not change a dashboard of a YAML file. For a dashboard that Home Assistant generates, one `add` with the empty path sets the whole configuration, as **Take control** does in the UI.
 

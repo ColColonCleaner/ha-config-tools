@@ -336,6 +336,28 @@ class SaveTest(DashboardCase):
         self.assertIn(result.data["change_code"], result.data["next"])
         self.assertTrue(result.data["next"].startswith(const.SHOW_TEXT))
 
+    def test_move_into_a_section_shows_its_from_and_saves(self) -> None:
+        move = [
+            {
+                "op": "move",
+                "from": "/views/0/cards/0",
+                "path": "/views/1/sections/0/cards/-",
+            }
+        ]
+        result = self.dry_run(operations=move)
+        self.assertFalse(result.error)
+        (part,) = result.data["operations"]
+        self.assertEqual(
+            (part["op"], part["from"], part["path"], part["now"]),
+            ("move", "/views/0/cards/0", "/views/1/sections/0/cards/-", None),
+        )
+        self.assertIn("type: map", part["new"])
+        self.apply(result.data["change_code"], operations=move)
+        self.assertEqual(self.plan.stored["views"][0]["cards"], [])
+        self.assertEqual(
+            self.plan.stored["views"][1]["sections"][0]["cards"], [{"type": "map"}]
+        )
+
     def test_call_with_the_code_saves_the_new_whole_configuration(self) -> None:
         code = self.dry_run().data["change_code"]
         result = self.apply(code)

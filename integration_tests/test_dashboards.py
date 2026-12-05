@@ -201,10 +201,55 @@ class DashboardTest(unittest.TestCase):
         reply = self.save([{"op": "replace", "path": "/views/5/title", "value": "x"}])
         self.assertTrue(reply.error)
         self.assertIn("Operation 1", reply.data["error"])
-        reply = self.save([{"op": "move", "path": "/views/0", "from": "/views/1"}])
+        reply = self.save([{"op": "test", "path": "/views/0/title", "value": "First"}])
         self.assertTrue(reply.error)
-        self.assertIn("kinds are add, remove, replace", reply.data["error"])
+        self.assertIn("kinds are add, remove, replace, move, copy", reply.data["error"])
+        reply = self.save(
+            [{"op": "move", "from": "/views/0", "path": "/views/0/cards/0"}]
+        )
+        self.assertTrue(reply.error)
+        self.assertIn("its own part", reply.data["error"])
         self.assertEqual(self.stored(), CONFIG)
+
+    def test_move_takes_each_card_into_a_section(self) -> None:
+        # The steps that make a masonry view into a sections view, with no card repeated.
+        self.with_config()
+        moves = [
+            {
+                "op": "add",
+                "path": "/views/0/sections",
+                "value": [{"type": "grid", "cards": []}],
+            },
+            {
+                "op": "move",
+                "from": "/views/0/cards/0",
+                "path": "/views/0/sections/0/cards/-",
+            },
+            {
+                "op": "move",
+                "from": "/views/0/cards/0",
+                "path": "/views/0/sections/0/cards/-",
+            },
+            {"op": "remove", "path": "/views/0/cards"},
+            {"op": "add", "path": "/views/0/type", "value": "sections"},
+            {
+                "op": "copy",
+                "from": "/views/1/sections/0/cards/0",
+                "path": "/views/0/sections/0/cards/-",
+            },
+        ]
+        dry = self.save(moves)
+        self.assertFalse(dry.error, dry.data)
+        self.assertEqual(dry.data["operations"][1]["from"], "/views/0/cards/0")
+        self.assertEqual(self.stored(), CONFIG)
+        self.assertFalse(self.save(moves, dry.data["change_code"]).error)
+        view = self.stored()["views"][0]
+        self.assertEqual(view["type"], "sections")
+        self.assertNotIn("cards", view)
+        self.assertEqual(
+            view["sections"][0]["cards"],
+            CONFIG["views"][0]["cards"] + CONFIG["views"][1]["sections"][0]["cards"],
+        )
 
     def test_generated_dashboard_takes_a_whole_configuration(self) -> None:
         self.assertIsNone(self.stored())

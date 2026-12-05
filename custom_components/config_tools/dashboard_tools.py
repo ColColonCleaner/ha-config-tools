@@ -50,10 +50,13 @@ PATH_TEXT = (
 )
 OPERATIONS_TEXT = (
     "The changes, in the form of a JSON Patch (RFC 6902): a list of objects, each with "
-    "op, path, and value for an add and for a replace. The op is add, remove or "
-    "replace, and the path is a JSON Pointer. An add with a list index puts the value "
-    "before that element, and the index - puts it after the last one. An add with a "
-    "key sets that key. The operations apply in their order."
+    "op, path, and value for an add and for a replace. The op is add, remove, replace, "
+    "move or copy, and the path is a JSON Pointer. A move and a copy take from in place "
+    "of a value: the JSON Pointer that names the part to take. A move removes that part "
+    "and then adds it at the path, so the path counts after the removal. A copy adds a "
+    "copy of it at the path. An add with a list index puts the value before that "
+    "element, and the index - puts it after the last one. An add with a key sets that "
+    "key. The operations apply in their order."
 )
 NEW_DASHBOARD_TEXT = (
     "The new dashboard's URL path, which ends its address in the browser. It holds "
@@ -105,6 +108,7 @@ def _parts(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
             "op": part["op"],
+            **({"from": part["from"]} if "from" in part else {}),
             "path": part["path"],
             "now": shown(part["now"]),
             "new": shown(part["new"]),

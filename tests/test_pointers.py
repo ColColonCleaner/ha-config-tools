@@ -253,8 +253,8 @@ class ChangesTest(unittest.TestCase):
     def test_wrong_operations_are_refused(self) -> None:
         cases = (
             (
-                {"op": "move", "path": "/a", "from": "/b"},
-                "kinds are add, remove, replace",
+                {"op": "test", "path": "/title", "value": "Home"},
+                "kinds are add, remove, replace, move, copy",
             ),
             ({"op": "add", "value": 1}, "no path"),
             ({"op": "add", "path": "/title"}, "has no value"),
@@ -277,6 +277,123 @@ class ChangesTest(unittest.TestCase):
         value["entities"].append("b")
         self.assertEqual(new["views"][0]["cards"][2]["entities"], ["a"])
         self.assertEqual(done[0]["new"]["entities"], ["a"])
+
+
+class MoveCopyTest(unittest.TestCase):
+    """The operations move and copy, by RFC 6902 sections 4.4 and 4.5."""
+
+    def test_move_takes_a_card_out_of_one_list_and_into_another(self) -> None:
+        new, done = _changed(
+            DASHBOARD,
+            {
+                "op": "move",
+                "from": "/views/0/cards/0",
+                "path": "/views/1/sections/0/cards/-",
+            },
+        )
+        self.assertEqual(new["views"][0]["cards"], [{"type": "map"}])
+        kinds = [card["type"] for card in new["views"][1]["sections"][0]["cards"]]
+        self.assertEqual(kinds, ["gauge", "entities"])
+        self.assertEqual(
+            done,
+            [
+                {
+                    "op": "move",
+                    "from": "/views/0/cards/0",
+                    "path": "/views/1/sections/0/cards/-",
+                    "now": None,
+                    "new": {"type": "entities", "entities": ["sun.sun"]},
+                }
+            ],
+        )
+
+    def test_move_in_one_list_counts_the_path_after_the_removal(self) -> None:
+        # RFC 6902 section 4.4: a remove at from, then an add at the path.
+        new, _done = _changed(
+            DASHBOARD,
+            {"op": "move", "from": "/views/0/cards/0", "path": "/views/0/cards/1"},
+        )
+        kinds = [card["type"] for card in new["views"][0]["cards"]]
+        self.assertEqual(kinds, ["map", "entities"])
+
+    def test_move_of_a_key_sets_the_key_and_removes_the_old_one(self) -> None:
+        new, done = _changed(
+            DASHBOARD,
+            {"op": "move", "from": "/views/1/badges", "path": "/views/0/badges"},
+        )
+        self.assertEqual(new["views"][0]["badges"], [{"entity": "sun.sun"}])
+        self.assertNotIn("badges", new["views"][1])
+        self.assertIsNone(done[0]["now"])
+
+    def test_move_to_its_own_path_changes_nothing(self) -> None:
+        new, _done = _changed(
+            DASHBOARD, {"op": "move", "from": "/views/0", "path": "/views/0"}
+        )
+        self.assertEqual(new, DASHBOARD)
+
+    def test_move_into_its_own_part_is_refused(self) -> None:
+        with self.assertRaisesRegex(
+            pointers.PointerError, "Operation 1: .*its own part"
+        ):
+            _changed(
+                DASHBOARD,
+                {"op": "move", "from": "/views/0", "path": "/views/0/cards/0"},
+            )
+
+    def test_copy_keeps_the_source_and_holds_its_own_value(self) -> None:
+        new, done = _changed(
+            DASHBOARD,
+            {
+                "op": "copy",
+                "from": "/views/0/cards/0",
+                "path": "/views/1/sections/0/cards/0",
+            },
+        )
+        self.assertEqual(len(new["views"][0]["cards"]), 2)
+        copied = new["views"][1]["sections"][0]["cards"][0]
+        self.assertEqual(copied, {"type": "entities", "entities": ["sun.sun"]})
+        copied["entities"].append("sensor.x")
+        self.assertEqual(new["views"][0]["cards"][0]["entities"], ["sun.sun"])
+        self.assertEqual(done[0]["from"], "/views/0/cards/0")
+
+    def test_each_move_sees_the_result_of_the_one_before(self) -> None:
+        new, _done = _changed(
+            DASHBOARD,
+            {"op": "add", "path": "/views/0/sections", "value": [{"cards": []}]},
+            {
+                "op": "move",
+                "from": "/views/0/cards/0",
+                "path": "/views/0/sections/0/cards/-",
+            },
+            {
+                "op": "move",
+                "from": "/views/0/cards/0",
+                "path": "/views/0/sections/0/cards/-",
+            },
+            {"op": "remove", "path": "/views/0/cards"},
+        )
+        kinds = [card["type"] for card in new["views"][0]["sections"][0]["cards"]]
+        self.assertEqual(kinds, ["entities", "map"])
+        self.assertNotIn("cards", new["views"][0])
+
+    def test_wrong_from_is_refused(self) -> None:
+        cases = (
+            ({"op": "move", "path": "/a"}, "has no from that is a text"),
+            ({"op": "copy", "path": "/a", "from": 3}, "has no from that is a text"),
+            ({"op": "move", "path": "/a", "from": "views"}, "no JSON Pointer"),
+            (
+                {"op": "copy", "path": "/a", "from": "/views/7"},
+                "Operation 1: .*holds 2",
+            ),
+        )
+        error = pointers.PointerError
+        for operation, text in cases:
+            with self.subTest(operation=operation), self.assertRaisesRegex(error, text):
+                _changed(DASHBOARD, operation)
+
+    def test_move_in_a_document_that_does_not_exist_is_refused(self) -> None:
+        with self.assertRaisesRegex(pointers.PointerError, "no document exists"):
+            _changed(None, {"op": "move", "from": "/views", "path": ""})
 
 
 class OutlineTest(unittest.TestCase):
