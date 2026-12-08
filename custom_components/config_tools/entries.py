@@ -40,6 +40,14 @@ MCP_SERVER = "mcp_server"
 RECORD_KIND = "config_entry"
 # The kind of item in the record of a title change.
 TITLE_KIND = "config_entry_title"
+# The source of an entry that Home Assistant makes itself.
+SYSTEM_SOURCE = "system"
+SYSTEM_REFUSED = (
+    "Home Assistant made this entry itself, with the source system. Core makes some "
+    "such entries again at each start, such as the backup entry, so a delete can last "
+    "only until the next restart. To delete it anyway, such as before another entry "
+    "takes its place in its integration, call again with system_entry true."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,8 +129,13 @@ def _find(hass: HomeAssistant, given: str) -> ConfigEntry:
     return entries[found["entry_id"]]
 
 
-async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
-    """Read the entry that the text names, with its entities and its devices."""
+async def _async_removal(
+    hass: HomeAssistant, given: str, *, system_entry: bool = False
+) -> EntryRemoval:
+    """Read the entry that the text names, with its entities and its devices.
+
+    An entry with the source system is refused unless system_entry is true.
+    """
     entry = _find(hass, given)
     if entry.domain == DOMAIN:
         raise WriteRefused(
@@ -134,13 +147,15 @@ async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
             "This tool does not delete an entry of mcp_server, because the connection "
             "of this session runs through it. Delete that entry in the UI."
         )
-    if entry.source == "system":
+    if entry.source == SYSTEM_SOURCE and not system_entry:
         # Core makes such an entry at each start, such as the backup entry
         # (components/backup/__init__.py), and offers no setup form for it (finding C4).
-        raise WriteRefused(
-            "Home Assistant makes this entry itself at each start, with the source "
-            "system, so a delete would last only until the next restart."
-        )
+        # An integration can also make one at an event and only while it holds no
+        # entry, such as voice_support when its preview feature turns on
+        # (components/voice_support/__init__.py, _async_provision). Another entry of
+        # that integration then takes its place only after a delete, so system_entry
+        # lets a caller make that delete.
+        raise WriteRefused(SYSTEM_REFUSED)
     try:
         kind: str | None = (
             await async_get_integration(hass, entry.domain)
@@ -188,9 +203,11 @@ async def _async_removal(hass: HomeAssistant, given: str) -> EntryRemoval:
     )
 
 
-async def async_plan_delete(hass: HomeAssistant, given: str) -> EntryRemoval:
+async def async_plan_delete(
+    hass: HomeAssistant, given: str, *, system_entry: bool = False
+) -> EntryRemoval:
     """Return what the entry's removal would remove, and change nothing."""
-    return await _async_removal(hass, given)
+    return await _async_removal(hass, given, system_entry=system_entry)
 
 
 async def async_delete(
@@ -200,13 +217,14 @@ async def async_delete(
     *,
     tool: str,
     context: Context | None,
+    system_entry: bool = False,
 ) -> EntryRemoved:
     """Delete the entry, when the code is the change code of this removal.
 
     The entry goes under the lock, after the record of what it was.
     """
     async with _lock(hass):
-        removal = await _async_removal(hass, given)
+        removal = await _async_removal(hass, given, system_entry=system_entry)
         if code != removal.code:
             raise WriteRefused(
                 "The change code is not the code of this removal. Either the entry "

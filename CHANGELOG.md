@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-08
+
+The tool `config_tools__delete_config_entry` can delete an entry that Home Assistant made itself, with the source `system`, when the call asks for it. Home Assistant 2026.12.0 is the version that the tests ran against.
+
+- **The option `system_entry`.** By default, the tool still refuses an entry with the source `system`. Core makes some such entries again at each start, such as the backup entry. The refusal now names the option. With `system_entry` set to `true` in the dry run and in the delete, the tool deletes such an entry. Some integrations make such an entry only while they hold no entry. The Voice support integration does this when its preview feature turns on, and the UI shows no **Delete** for that entry. So the option lets another entry of that integration take its place. The dry run then warns that the integration can make the entry again, such as at the next start. Another entry of that integration stops this. The tool refuses a delete call without the option, also when the call holds the dry run's change code.
+
+The 26 tools on the tool set **Home Assistant** are the same as in 0.5.0: `config_tools__convert_entities`, `config_tools__create_dashboard`, `config_tools__delete_automation`, `config_tools__delete_blueprint`, `config_tools__delete_config_entry`, `config_tools__delete_dashboard`, `config_tools__delete_helper`, `config_tools__delete_scene`, `config_tools__delete_script`, `config_tools__get_dashboard`, `config_tools__list_dashboard_resources`, `config_tools__list_dashboards`, `config_tools__list_helpers`, `config_tools__list_yaml_entities`, `config_tools__plan_conversion`, `config_tools__prove_conversion`, `config_tools__save_automation`, `config_tools__save_blueprint`, `config_tools__save_dashboard`, `config_tools__save_helper`, `config_tools__save_scene`, `config_tools__save_script`, `config_tools__set_category`, `config_tools__set_exposure`, `config_tools__update_config_entry` and `config_tools__update_dashboard`.
+
 ## 0.5.0 - 2026-12-05
 
 The tool `config_tools__save_dashboard` takes two more JSON Patch operations of RFC 6902, `move` and `copy`. Home Assistant 2026.12.0 is the version that the tests ran against.

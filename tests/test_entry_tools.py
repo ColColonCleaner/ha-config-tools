@@ -146,8 +146,42 @@ class DryRunTest(EntryToolCase):
         self.hass.entries.append(ConfigEntry(backup, "backup", "Backup", "system"))
         result = self.call(entry_id=backup)
         self.assertTrue(result.error)
-        self.assertIn("system", result.data["error"])
+        self.assertIn("source system", result.data["error"])
+        self.assertIn("system_entry true", result.data["error"])
         self.assertIn(backup, self.entry_ids())
+
+    def test_entry_with_the_source_system_is_refused_with_system_entry_false(
+        self,
+    ) -> None:
+        backup = "01JBACKUP0000000000000001"
+        self.hass.entries.append(ConfigEntry(backup, "backup", "Backup", "system"))
+        result = self.call(entry_id=backup, system_entry=False)
+        self.assertTrue(result.error)
+        self.assertIn("source system", result.data["error"])
+
+    def test_system_entry_true_gives_a_dry_run_that_warns_of_the_source(self) -> None:
+        # An integration such as voice_support makes its entry with the source system
+        # only while it holds no entry, so a caller can replace that entry.
+        voice = "01JVOICE00000000000000001"
+        self.hass.entries.append(
+            ConfigEntry(voice, "voice_support", "Voice Support", "system")
+        )
+        result = self.call(entry_id=voice, system_entry=True)
+        self.assertFalse(result.error, result.data)
+        self.assertIs(result.data["dry_run"], True)
+        self.assertEqual(result.data["entry"]["source"], "system")
+        self.assertIn(entry_tools.SYSTEM_TEXT, result.data["warnings"])
+        self.assertIn("system_entry true", result.data["next"])
+        self.assertIn(voice, self.entry_ids())
+        self.assertEqual(self.record_files(), [])
+
+    def test_dry_run_of_another_entry_names_no_system_entry(self) -> None:
+        result = self.call(entry_id=FIRST, system_entry=True)
+        self.assertFalse(result.error, result.data)
+        self.assertNotIn(entry_tools.SYSTEM_TEXT, result.data["warnings"])
+        plain = self.call(entry_id=FIRST)
+        self.assertNotIn("system_entry", plain.data["next"])
+        self.assertEqual(result.data["change_code"], plain.data["change_code"])
 
     def test_dry_run_shows_the_state_of_the_entry(self) -> None:
         # The state shows a broken entry before its removal (L11).
@@ -237,6 +271,34 @@ class DeleteTest(EntryToolCase):
         self.assertTrue(result.error)
         self.assertIn("not the code of this removal", result.data["error"])
         self.assertEqual(self.entry_ids(), [FIRST, SECOND, BROKER, OWN])
+        self.assertEqual(self.record_files(), [])
+
+    def test_system_entry_true_deletes_an_entry_with_the_source_system(self) -> None:
+        voice = "01JVOICE00000000000000001"
+        self.hass.entries.append(
+            ConfigEntry(voice, "voice_support", "Voice Support", "system")
+        )
+        code = self.call(entry_id=voice, system_entry=True).data["change_code"]
+        result = self.call(entry_id=voice, change_code=code, system_entry=True)
+        self.assertFalse(result.error, result.data)
+        self.assertIs(result.data["done"], True)
+        self.assertEqual(result.data["entry"]["source"], "system")
+        self.assertEqual(self.entry_ids(), [FIRST, SECOND, BROKER, OWN])
+        (path,) = self.record_files()
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual((kept["id"], kept["before"]["source"]), (voice, "system"))
+
+    def test_code_without_system_entry_leaves_the_system_entry(self) -> None:
+        # The change code alone does not lift the refusal: each call names the source.
+        voice = "01JVOICE00000000000000001"
+        self.hass.entries.append(
+            ConfigEntry(voice, "voice_support", "Voice Support", "system")
+        )
+        code = self.call(entry_id=voice, system_entry=True).data["change_code"]
+        result = self.call(entry_id=voice, change_code=code)
+        self.assertTrue(result.error)
+        self.assertIn("source system", result.data["error"])
+        self.assertIn(voice, self.entry_ids())
         self.assertEqual(self.record_files(), [])
 
     def test_entry_whose_options_changed_after_the_dry_run_stays(self) -> None:
@@ -546,7 +608,19 @@ class ToolTest(unittest.TestCase):
         self.assertIs(tool.annotations.read_only, False)
         self.assertIs(tool.annotations.destructive, True)
         keys = {marker.key: type(marker).__name__ for marker in tool.parameters.schema}
-        self.assertEqual(keys, {"entry_id": "Required", "change_code": "Optional"})
+        self.assertEqual(
+            keys,
+            {
+                "entry_id": "Required",
+                "change_code": "Optional",
+                "system_entry": "Optional",
+            },
+        )
+
+    def test_delete_tool_names_the_system_entry_option(self) -> None:
+        description = entry_tools.DeleteConfigEntryTool.description
+        self.assertIn("source system", description)
+        self.assertIn("system_entry", description)
 
     def test_title_tool_writes_and_needs_the_entry_and_the_title(self) -> None:
         tool = self.tools()["config_tools__update_config_entry"]

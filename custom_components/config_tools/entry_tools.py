@@ -16,7 +16,13 @@ from homeassistant.helpers.llm import LLMContext, ToolResult
 
 from .const import DOMAIN, SHOW_TEXT, TOOL_PREFIX
 from .definitions import WriteRefused
-from .entries import async_delete, async_plan_delete, async_plan_title, async_set_title
+from .entries import (
+    SYSTEM_SOURCE,
+    async_delete,
+    async_plan_delete,
+    async_plan_title,
+    async_set_title,
+)
 from .records import RecordError
 from .tools import CHANGE_CODE_TEXT, WRITES, CheckedTool
 
@@ -29,6 +35,16 @@ NO_HELPER_TEXT = (
     "This entry is no helper with its whole configuration in its options. It holds "
     "the setup of an integration, and the record keeps no value of that setup. Only a "
     "new integration setup makes this entry again."
+)
+SYSTEM_ENTRY_TEXT = (
+    "True to delete an entry that Home Assistant made itself, with the source system. "
+    "Without true, the tool refuses such an entry. Its integration can make it again, "
+    "such as at the next start, unless another entry of that integration exists then."
+)
+SYSTEM_TEXT = (
+    "Home Assistant made this entry itself, with the source system. Its integration "
+    "can make it again, such as at the next start, unless another entry of that "
+    "integration exists then."
 )
 TITLE_TEXT = (
     "The entry's new title, which the UI shows for the entry on its integration's "
@@ -44,9 +60,12 @@ def _refused(error: Exception) -> ToolResult:
 
 def _warnings(entry: dict[str, Any]) -> list[str]:
     """Return what a caller must know before the removal of this entry."""
-    if entry["integration_type"] == "helper" and not entry["holds_setup_data"]:
-        return []
-    return [NO_HELPER_TEXT]
+    warnings: list[str] = []
+    if entry["integration_type"] != "helper" or entry["holds_setup_data"]:
+        warnings.append(NO_HELPER_TEXT)
+    if entry["source"] == SYSTEM_SOURCE:
+        warnings.append(SYSTEM_TEXT)
+    return warnings
 
 
 class DeleteConfigEntryTool(CheckedTool):
@@ -63,8 +82,9 @@ class DeleteConfigEntryTool(CheckedTool):
         "change code. The call is refused when the entry changed after the dry run. A "
         "record file keeps the entry's options, which are the whole "
         "configuration of a helper. It keeps no setup data of an integration, such as "
-        "a login. The tool does not delete the entry of its own integration. "
-        + SHOW_TEXT
+        "a login. The tool does not delete the entry of its own integration. It "
+        "refuses an entry that Home Assistant made itself, with the source system, "
+        "unless the call sets system_entry to true. " + SHOW_TEXT
     )
     integration = DOMAIN
     annotations = WRITES
@@ -72,6 +92,7 @@ class DeleteConfigEntryTool(CheckedTool):
         {
             probatio.Required("entry_id", description=ENTRY_TEXT): str,
             probatio.Optional("change_code", description=CHANGE_CODE_TEXT): str,
+            probatio.Optional("system_entry", description=SYSTEM_ENTRY_TEXT): bool,
         }
     )
 
@@ -81,9 +102,13 @@ class DeleteConfigEntryTool(CheckedTool):
         """Plan the removal, and make it when the call holds the plan's change code."""
         given: str = arguments["entry_id"]
         code: str | None = arguments.get("change_code")
+        system_entry: bool = arguments.get("system_entry") is True
         try:
             if code is None:
-                removal = await async_plan_delete(hass, given)
+                removal = await async_plan_delete(
+                    hass, given, system_entry=system_entry
+                )
+                also = " and system_entry true" if system_entry else ""
                 planned: dict[str, Any] = {
                     "dry_run": True,
                     "entry": removal.now,
@@ -91,12 +116,17 @@ class DeleteConfigEntryTool(CheckedTool):
                     "warnings": _warnings(removal.now),
                     "change_code": removal.code,
                     "next": f"{SHOW_TEXT} To delete this entry, call this tool again "
-                    f"with the entry_id {removal.entry_id!r} and change_code "
-                    f"{removal.code!r}.",
+                    f"with the entry_id {removal.entry_id!r}, change_code "
+                    f"{removal.code!r}{also}.",
                 }
                 return ToolResult(data=planned)
             removed = await async_delete(
-                hass, given, code, tool=self.name, context=llm_context.context
+                hass,
+                given,
+                code,
+                tool=self.name,
+                context=llm_context.context,
+                system_entry=system_entry,
             )
         except (WriteRefused, RecordError) as error:
             return _refused(error)

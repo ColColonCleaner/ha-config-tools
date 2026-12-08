@@ -132,6 +132,26 @@ class ConfigEntryTest(unittest.TestCase):
         reply = self.call(entry_id=system["entry_id"])
         self.assertTrue(reply.error)
         self.assertIn("source system", reply.data["error"])
+        self.assertIn("system_entry true", reply.data["error"])
+
+    def test_entry_with_the_source_system_gets_a_dry_run_with_system_entry(
+        self,
+    ) -> None:
+        # The dry run only: a delete would remove the backup entry or the hassio
+        # entry from the test instance until its next start.
+        (system, *_) = [e for e in self.listed() if e["source"] == "system"]
+        reply = self.call(entry_id=system["entry_id"], system_entry=True)
+        self.assertFalse(reply.error, reply.data)
+        self.assertIs(reply.data["dry_run"], True)
+        self.assertEqual(reply.data["entry"]["source"], "system")
+        self.assertTrue(
+            any("source system" in warning for warning in reply.data["warnings"]),
+            reply.data["warnings"],
+        )
+        self.assertIn("system_entry true", reply.data["next"])
+        self.assertIn(
+            system["entry_id"], [entry["entry_id"] for entry in self.listed()]
+        )
 
     def test_setup_of_an_integration_gets_a_warning_in_the_dry_run(self) -> None:
         # Each instance holds entries that are no helpers. The tool refuses an entry
