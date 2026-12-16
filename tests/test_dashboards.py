@@ -90,15 +90,16 @@ class DashboardCase(unittest.TestCase):
 
 
 class FrameTest(unittest.TestCase):
-    """What each tool declares, for all seven."""
+    """What each tool declares, for all eight."""
 
-    def test_seven_tools_have_the_prefix_and_name_the_integration(self) -> None:
+    def test_eight_tools_have_the_prefix_and_name_the_integration(self) -> None:
         tools = dashboard_tools.dashboard_tools()
         self.assertEqual(
             [tool.name for tool in tools],
             [
                 "config_tools__list_dashboards",
                 "config_tools__get_dashboard",
+                "config_tools__find_dashboard_parts",
                 "config_tools__create_dashboard",
                 "config_tools__update_dashboard",
                 "config_tools__save_dashboard",
@@ -298,6 +299,97 @@ class GetTest(DashboardCase):
         )
         self.assertTrue(result.error)
         self.assertIn("holds 2 element", result.data["error"])
+
+
+class FindPartsTest(DashboardCase):
+    """The search for parts across the dashboards."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.plan.stored = {
+            "views": [
+                {
+                    "title": "Start",
+                    "cards": [
+                        {
+                            "type": "tile",
+                            "entity": "light.porch",
+                            "icon_animation": True,
+                        },
+                        {"type": "map", "entities": ["person.ann"]},
+                    ],
+                },
+                {"title": "Energy", "badges": ["light.porch"]},
+            ]
+        }
+
+    def test_finds_parts_across_the_dashboards(self) -> None:
+        result = self.call(
+            dashboard_tools.FindDashboardPartsTool, entities=["light.porch"]
+        )
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(
+            [
+                (row["dashboard"], row["pointer"], row["kind"])
+                for row in result.data["matches"]
+            ],
+            [
+                ("house-plan", "/views/0/cards/0", "card"),
+                ("house-plan", "/views/1/badges/0", "badge"),
+            ],
+        )
+        self.assertEqual(result.data["count"], 2)
+        self.assertEqual(result.data["matches"][0]["type"], "tile")
+        self.assertEqual(result.data["matches"][0]["view_title"], "Start")
+        self.assertNotIn("yaml", result.data["matches"][0])
+        self.assertEqual(
+            result.data["skipped"], [{"dashboard": "lovelace", "generated": True}]
+        )
+
+    def test_names_dashboards_and_views_and_shows_the_yaml(self) -> None:
+        result = self.call(
+            dashboard_tools.FindDashboardPartsTool,
+            dashboards=["from-file"],
+            views=["start"],
+            types=["map"],
+            include_config=True,
+        )
+        self.assertEqual(
+            [(row["dashboard"], row["pointer"]) for row in result.data["matches"]],
+            [("from-file", "/views/0/cards/0")],
+        )
+        self.assertEqual(result.data["matches"][0]["yaml"], "type: map\n")
+
+    def test_key_and_value_text(self) -> None:
+        result = self.call(
+            dashboard_tools.FindDashboardPartsTool, key="icon_animation", value="true"
+        )
+        self.assertEqual(
+            [row["pointer"] for row in result.data["matches"]], ["/views/0/cards/0"]
+        )
+        result = self.call(
+            dashboard_tools.FindDashboardPartsTool, key="icon_animation", value="false"
+        )
+        self.assertEqual(result.data["matches"], [])
+
+    def test_limit_keeps_the_count(self) -> None:
+        result = self.call(dashboard_tools.FindDashboardPartsTool, limit=1)
+        self.assertEqual(len(result.data["matches"]), 1)
+        self.assertGreater(result.data["count"], 1)
+
+    def test_refuses_an_unknown_dashboard_kind_or_a_value_with_no_key(self) -> None:
+        for arguments in (
+            {"dashboards": ["no-such"]},
+            {"kinds": ["row"]},
+            {"value": "true"},
+        ):
+            result = self.call(dashboard_tools.FindDashboardPartsTool, **arguments)
+            self.assertTrue(result.error, arguments)
+
+    def test_reads_only(self) -> None:
+        self.call(dashboard_tools.FindDashboardPartsTool, entities=["light.porch"])
+        self.assertEqual(self.plan.calls, ["load"])
+        self.assertEqual(self.record_files(), [])
 
 
 class SaveTest(DashboardCase):

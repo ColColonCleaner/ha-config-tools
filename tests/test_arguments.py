@@ -23,12 +23,14 @@ entry_tools = load("entry_tools")
 setting_tools = load("setting_tools")
 helper_tools = load("helper_tools")
 blueprint_tools = load("blueprint_tools")
+registry_tools = load("registry_tools")
+lookup_tools = load("lookup_tools")
 
 PREFIX = "The arguments do not fit this tool: "
 
 
 def every_tool() -> list[Any]:
-    """Return one instance for each tool, 26 in all."""
+    """Return one instance for each tool, 31 in all."""
     return [
         *tools.all_tools(),
         *dashboard_tools.dashboard_tools(),
@@ -37,6 +39,8 @@ def every_tool() -> list[Any]:
         *setting_tools.setting_tools(),
         *helper_tools.helper_tools(),
         *blueprint_tools.blueprint_tools(),
+        *registry_tools.registry_tools(),
+        *lookup_tools.lookup_tools(),
     ]
 
 
@@ -58,8 +62,8 @@ class ArgumentTest(unittest.TestCase):
         tool_input = ToolInput(tool_name=tool.name, tool_args=arguments)
         return asyncio.run(tool.async_call(self.hass, tool_input, self.llm_context))
 
-    def test_there_are_26_tools(self) -> None:
-        self.assertEqual(len(every_tool()), 26)
+    def test_there_are_31_tools(self) -> None:
+        self.assertEqual(len(every_tool()), 31)
 
     def test_an_unknown_argument_is_an_error_result(self) -> None:
         for tool in every_tool():

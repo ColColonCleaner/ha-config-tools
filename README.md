@@ -14,6 +14,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__save_scene`, `config_tools__delete_scene` | The same two tools for a scene that the scene editor holds. |
 | `config_tools__list_dashboards` | Returns each dashboard with its URL path, its title, its mode and its number of views. It only reads. |
 | `config_tools__get_dashboard` | Returns an outline of one dashboard, or the part that a path names, as an object and as YAML text, with a change code. It only reads. |
+| `config_tools__find_dashboard_parts` | Finds the views, sections, cards and badges across the dashboards that hold given entity IDs, domains, types, keys or text, each with its JSON Pointer. It only reads. |
 | `config_tools__save_dashboard` | Changes parts of one dashboard that the UI can edit, such as one card or one view. |
 | `config_tools__create_dashboard` | Makes a new dashboard that the UI can edit, with its settings and no configuration. |
 | `config_tools__update_dashboard` | Changes the settings of one dashboard that the UI can edit: its title, its icon, and its two choices for the sidebar and for an administrator. |
@@ -32,6 +33,10 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__delete_helper` | Deletes such a helper, with its entity. |
 | `config_tools__save_blueprint` | Saves one blueprint file from YAML text: a new one, or a change to one that exists. |
 | `config_tools__delete_blueprint` | Deletes one blueprint file that no entity uses. |
+| `config_tools__list_devices` | Returns the devices in the device registry that pass filters, such as a connection, a model, an area or a label, also devices with no entity. It only reads. |
+| `config_tools__list_users` | Returns the users with their flags, their groups and their person entities, with no credential and no token. It only reads. |
+| `config_tools__find_related` | Returns what core's related search relates to one item, such as each automation, script and scene that names an entity. It only reads. |
+| `config_tools__get_state_history` | Returns the recorder's state changes of entities in a span of time as CSV text, with filters that leave out states and merge runs of one state. It only reads. |
 
 The tools for automations, scripts and scenes find only an item that a UI editor holds. An item in another YAML file, such as a package, is not in the editor's file.
 
@@ -146,9 +151,9 @@ Turn on debug logging for the integration under **Settings → Devices & service
 
 ## What it needs
 
-- Home Assistant 2026.12.0, the version that the tests ran against. Its own tools `automation__get_config`, `script__get_config` and `scene__get_config` read an automation, a script and a scene, so this integration has no tool that reads them.
+- Home Assistant 2026.12.2, the version that the tests ran against. Its own tools `automation__get_config`, `script__get_config` and `scene__get_config` read an automation, a script and a scene, so this integration has no tool that reads them.
 - On a later version, most tools work through public interfaces. The helper tools, the three tools for a dashboard's settings, the blueprint tools, the exposure tool and the dashboard resource tool also use parts of core that have no public interface. When such a part changed, the tool refuses the call and names the running version.
-- For the converter: Home Assistant 2026.12.0. A proof and a conversion stop on another version, because the converter uses the helper forms and private functions of Home Assistant, and its tests ran against that version.
+- For the converter: Home Assistant 2026.12.2. A proof and a conversion stop on another version, because the converter uses the helper forms and private functions of Home Assistant, and its tests ran against that version.
 - An administrator. The tool set **Home Assistant** is for administrators only.
 - For an MCP client: **Model Context Protocol** turned on under **Settings → System → AI**. The client then uses the URL that this card shows for the set **Home Assistant**, which ends in `/api/mcp/homeassistant`.
 

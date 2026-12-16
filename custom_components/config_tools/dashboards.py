@@ -53,6 +53,7 @@ from .dashboard_settings import (
 )
 from .definitions import WriteRefused
 from .items import as_json, change_code, write_code
+from .parts import Filters, find, part_type
 from .pointers import PointerError, changes, outline, resolve
 from .records import RECORD_FOLDER, record, record_name, remove_record, write_record
 
@@ -242,6 +243,58 @@ async def async_get(hass: HomeAssistant, name: str, path: str | None) -> dict[st
     # as_json first, so a scalar part such as a date also comes back as text (C5).
     plain = as_json(part)
     return {**result, "path": path, "config": plain, "yaml": shown(plain)}
+
+
+async def async_find_parts(
+    hass: HomeAssistant,
+    names: list[str] | None,
+    views: list[str],
+    filters: Filters,
+    include_config: bool,
+    limit: int,
+) -> dict[str, Any]:
+    """Return each matching part in the named dashboards, or in each dashboard.
+
+    The result holds at most `limit` matches, and the count of all matches. A dashboard
+    that Home Assistant generates, or that does not load, is in the list `skipped`.
+    """
+    named = _named(hass)
+    unknown = [name for name in names or [] if name not in named]
+    if unknown:
+        raise WriteRefused(
+            f"No dashboard has the URL path {unknown[0]!r}. The tool that lists the "
+            "dashboards names each one."
+        )
+    matches: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    count = 0
+    for name in names or list(named):
+        try:
+            config = await _async_config(named[name])
+        except (HomeAssistantError, OSError) as error:
+            skipped.append(
+                {"dashboard": name, "error": f"Home Assistant cannot load it: {error}"}
+            )
+            continue
+        if config is None:
+            skipped.append({"dashboard": name, "generated": True})
+            continue
+        # A YAML dashboard can hold a value that JSON cannot, such as a date.
+        for part in find(as_json(config), filters, views):
+            count += 1
+            if len(matches) >= limit:
+                continue
+            row: dict[str, Any] = {
+                "dashboard": name,
+                "pointer": part.pointer,
+                "kind": part.kind,
+                "type": part_type(part),
+                "view_title": part.view_title,
+            }
+            if include_config:
+                row["yaml"] = shown(part.value)
+            matches.append(row)
+    return {"matches": matches, "count": count, "skipped": skipped}
 
 
 async def _async_plan(

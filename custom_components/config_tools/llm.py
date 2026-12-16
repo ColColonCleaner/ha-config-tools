@@ -17,6 +17,8 @@ from .converter_tools import converter_tools
 from .dashboard_tools import dashboard_tools
 from .entry_tools import entry_tools
 from .helper_tools import helper_tools
+from .lookup_tools import lookup_tools
+from .registry_tools import registry_tools
 from .setting_tools import setting_tools
 from .tools import all_tools
 
@@ -39,9 +41,15 @@ PROMPT = (
     "input helpers, which have no config entry. config_tools__create_dashboard, "
     "config_tools__update_dashboard and config_tools__delete_dashboard make a "
     "dashboard, change its settings and delete it, and config_tools__save_dashboard "
-    "changes its views and cards. config_tools__save_blueprint and "
+    "changes its views and cards. config_tools__find_dashboard_parts finds the "
+    "views, sections, cards and badges that hold given entities, types, keys or text "
+    "across the dashboards. config_tools__save_blueprint and "
     "config_tools__delete_blueprint save and delete a blueprint file, which is YAML "
-    "text."
+    "text. config_tools__list_devices lists the devices with filters, also devices "
+    "with no entity, and config_tools__list_users lists the users with no credential. "
+    "config_tools__find_related returns what core's related search relates to an "
+    "item, such as each automation that names an entity. "
+    "config_tools__get_state_history reads the recorder's state changes as CSV text."
 )
 
 
@@ -65,5 +73,7 @@ def async_get_tools(
         *setting_tools(),
         *helper_tools(),
         *blueprint_tools(),
+        *registry_tools(),
+        *lookup_tools(),
     ]
     return llm.LLMTools(tools=tools, prompt=PROMPT)

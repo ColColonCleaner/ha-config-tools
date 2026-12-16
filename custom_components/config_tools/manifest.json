@@ -1,7 +1,7 @@
 {
   "domain": "config_tools",
   "name": "Config Tools",
-  "after_dependencies": ["llm", "recorder", "template"],
+  "after_dependencies": ["llm", "recorder", "search", "template"],
   "categories": ["ai_voice.ai_models"],
   "codeowners": ["@ColColonCleaner"],
   "config_flow": true,
@@ -19,5 +19,5 @@
   "issue_tracker": "https://github.com/ColColonCleaner/ha-config-tools/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.6.0"
+  "version": "0.7.0"
 }

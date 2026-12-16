@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-15
+
+Five new tools on the tool set **Home Assistant**, 31 in all. Each one reads only, and each one takes filter criteria, so it serves more than one job. Home Assistant 2026.12.2 is the version that the tests ran against. The converter takes Home Assistant 2026.12.2, and the Marketplace offers this version to Home Assistant 2026.12.2 and later.
+
+- **`config_tools__find_dashboard_parts`.** It searches the stored dashboards for views, sections, cards and badges, by entity IDs, entity domains, card or badge types, part kinds, a key with an optional value, and text. A part matches on its own content, without the parts inside it, so a stack card does not match for its cards. Each match has its dashboard, its JSON Pointer for `config_tools__get_dashboard` and `config_tools__save_dashboard`, its kind, its type and its view's title, and its YAML text on request.
+- **`config_tools__find_related`.** It runs core's own related search, which the UI's related view and the websocket command `search/related` use, for one item of 14 types: an entity, a device, an area, a floor, a label, a config entry, an integration, an automation, a script, a scene, a group, a person or a blueprint. Each related item has its ID and its name where one exists. The search component is now among the manifest's `after_dependencies`.
+- **`config_tools__get_state_history`.** It reads the recorder's state changes for up to 50 entities in a span of time, as CSV text. It can leave out states such as `unavailable`, merge runs of one state, give the newest rows first, limit the rows for each entity, and return chosen attributes. Home Assistant's `history__get_history` reads long-term statistics only.
+- **`config_tools__list_devices`.** It lists the device registry, also devices with no entity, with filters for the name, a connection, an identifier, the manufacturer, the model, the integration, the config entry, the area, the floor, a label, the device that a device connects through, whether a device has entities, and whether it is disabled.
+- **`config_tools__list_users`.** It lists the users with their flags, their groups and their person entities. It returns no credential and no token.
+
+The 31 tools on the tool set **Home Assistant** are: `config_tools__convert_entities`, `config_tools__create_dashboard`, `config_tools__delete_automation`, `config_tools__delete_blueprint`, `config_tools__delete_config_entry`, `config_tools__delete_dashboard`, `config_tools__delete_helper`, `config_tools__delete_scene`, `config_tools__delete_script`, `config_tools__find_dashboard_parts`, `config_tools__find_related`, `config_tools__get_dashboard`, `config_tools__get_state_history`, `config_tools__list_dashboard_resources`, `config_tools__list_dashboards`, `config_tools__list_devices`, `config_tools__list_helpers`, `config_tools__list_users`, `config_tools__list_yaml_entities`, `config_tools__plan_conversion`, `config_tools__prove_conversion`, `config_tools__save_automation`, `config_tools__save_blueprint`, `config_tools__save_dashboard`, `config_tools__save_helper`, `config_tools__save_scene`, `config_tools__save_script`, `config_tools__set_category`, `config_tools__set_exposure`, `config_tools__update_config_entry`, `config_tools__update_dashboard`.
+
 ## 0.6.0 - 2026-12-08
 
 The tool `config_tools__delete_config_entry` can delete an entry that Home Assistant made itself, with the source `system`, when the call asks for it. Home Assistant 2026.12.0 is the version that the tests ran against.

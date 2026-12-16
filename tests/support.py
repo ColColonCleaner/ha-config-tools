@@ -1198,6 +1198,22 @@ def install_stand_ins() -> None:
     devices.async_entries_for_config_entry = lambda registry, entry_id: [
         device for device in registry.devices if entry_id in device.config_entries
     ]
+    # An entry counts for a device by its attribute `device_id`. Only the device list's
+    # tests give an entry one (helpers/entity_registry.py of 2026.12.2).
+    registry.async_entries_for_device = (
+        lambda registry, device_id, include_disabled_entities=False: [
+            entry
+            for entry in registry.entries
+            if getattr(entry, "device_id", None) == device_id
+            and (
+                include_disabled_entities or getattr(entry, "disabled_by", None) is None
+            )
+        ]
+    )
+    for kind in ("area", "floor", "label"):
+        _module(f"homeassistant.helpers.{kind}_registry").async_get = (
+            lambda hass, kind=kind: getattr(hass, f"{kind}_registry")
+        )
     websocket = _module("homeassistant.components.websocket_api")
     websocket.DOMAIN = WEBSOCKET_KEY
     websocket.ActiveConnection = ActiveConnection

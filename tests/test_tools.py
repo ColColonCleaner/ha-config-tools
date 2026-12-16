@@ -30,6 +30,8 @@ entry_tools = load("entry_tools")
 setting_tools = load("setting_tools")
 helper_tools = load("helper_tools")
 blueprint_tools = load("blueprint_tools")
+registry_tools = load("registry_tools")
+lookup_tools = load("lookup_tools")
 llm = load("llm")
 
 FILE = """\
@@ -503,12 +505,14 @@ class PlatformTest(unittest.TestCase):
             *setting_tools.setting_tools(),
             *helper_tools.helper_tools(),
             *blueprint_tools.blueprint_tools(),
+            *registry_tools.registry_tools(),
+            *lookup_tools.lookup_tools(),
         ]
         self.assertEqual(
             [tool.name for tool in got.tools], [tool.name for tool in expected]
         )
-        self.assertEqual(len(got.tools), 26)
-        self.assertEqual(len({tool.name for tool in got.tools}), 26)
+        self.assertEqual(len(got.tools), 31)
+        self.assertEqual(len({tool.name for tool in got.tools}), 31)
         self.assertIn("config_tools__", got.prompt)
         self.assertIn("dashboards", got.prompt)
         self.assertIn("blueprint", got.prompt)

@@ -1,6 +1,7 @@
-"""The seven tools for the UI's dashboards.
+"""The eight tools for the UI's dashboards.
 
-Two tools read: the dashboard list, and one dashboard or a part of it. One tool
+Three tools read: the dashboard list, one dashboard or a part of it, and the parts that
+hold given entities, types, keys or text across the dashboards. One tool
 changes a dashboard's configuration, with operations on its parts. Three tools make a
 dashboard, change its settings and delete it. One tool reads the resources that the
 dashboards load. The modules dashboards and dashboard_settings hold what the tools do.
@@ -23,6 +24,7 @@ from .dashboards import (
     async_apply,
     async_create,
     async_delete,
+    async_find_parts,
     async_get,
     async_list,
     async_plan,
@@ -35,6 +37,7 @@ from .dashboards import (
 )
 from .definitions import WriteRefused
 from .items import as_json
+from .parts import KINDS, Filters, value_of
 from .pointers import outline
 from .records import RecordError
 from .tools import CHANGE_CODE_TEXT, READS, WRITES, CheckedTool
@@ -190,6 +193,118 @@ class GetDashboardTool(CheckedTool):
             )
         except WriteRefused as error:
             return _refused(error)
+
+
+FIND_LIMIT = 200
+FIND_TEXTS = {
+    "dashboards": (
+        "The dashboards to search, each by its URL path, as the tool that lists the "
+        "dashboards returns it. With none, the tool searches each dashboard."
+    ),
+    "views": (
+        "The views to search, each by its pointer, such as /views/2, or by its title, "
+        "with no regard to case. With none, the tool searches each view."
+    ),
+    "entities": (
+        "Entity IDs. A part matches when it holds one of them as a whole value, at any "
+        "key and any depth, such as entity: light.porch or an entry of a list "
+        "entities. An entity ID inside a template matches only the filter text."
+    ),
+    "domains": (
+        "Entity domains, such as light. A part matches when it holds an entity ID of "
+        "one of these domains as a whole value."
+    ),
+    "types": (
+        "Card or badge types, such as tile or custom:example-card. A part "
+        "matches when its key type holds one of them."
+    ),
+    "kinds": "The kinds of part to return: view, section, card and badge.",
+    "key": (
+        "A key, such as icon_animation. A part matches when it holds this key at any "
+        "depth."
+    ),
+    "value": (
+        "With key: the key's value. JSON text, such as true or 5, is that JSON value, "
+        "and other text, such as mdi:fan, is that text."
+    ),
+    "text": (
+        "Text that a part holds anywhere, keys and templates included, with no regard "
+        "to case."
+    ),
+    "include_config": "True to return each matching part as YAML text.",
+    "limit": f"The most matches to return, from 1 to 500. The default is {FIND_LIMIT}.",
+}
+
+
+class FindDashboardPartsTool(CheckedTool):
+    """Return each dashboard part that holds what the filters name."""
+
+    name = f"{TOOL_PREFIX}find_dashboard_parts"
+    title = "Find dashboard parts"
+    description = (
+        "Searches the stored dashboards for views, sections, cards and badges, by what "
+        "each part holds. Each filter that the call sets must hold, and a filter with a "
+        "list matches any of its values. A part matches on its own content, without "
+        "the parts inside it, so a stack card does not match for its cards. Each match "
+        "has its dashboard, its JSON Pointer for get_dashboard and save_dashboard, its "
+        "kind, its type and its view's title. The result also holds the count of all "
+        "matches, and each dashboard that Home Assistant generates or cannot load."
+    )
+    integration = DOMAIN
+    annotations = READS
+    parameters = probatio.Schema(
+        {
+            probatio.Optional("dashboards", description=FIND_TEXTS["dashboards"]): [
+                str
+            ],
+            probatio.Optional("views", description=FIND_TEXTS["views"]): [str],
+            probatio.Optional("entities", description=FIND_TEXTS["entities"]): [str],
+            probatio.Optional("domains", description=FIND_TEXTS["domains"]): [str],
+            probatio.Optional("types", description=FIND_TEXTS["types"]): [str],
+            probatio.Optional("kinds", description=FIND_TEXTS["kinds"]): [str],
+            probatio.Optional("key", description=FIND_TEXTS["key"]): str,
+            probatio.Optional("value", description=FIND_TEXTS["value"]): str,
+            probatio.Optional("text", description=FIND_TEXTS["text"]): str,
+            probatio.Optional(
+                "include_config", description=FIND_TEXTS["include_config"]
+            ): bool,
+            probatio.Optional("limit", description=FIND_TEXTS["limit"]): probatio.All(
+                int, probatio.Range(min=1, max=500)
+            ),
+        }
+    )
+
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
+    ) -> ToolResult:
+        """Search the dashboards, and return the matches or the reason for none."""
+        kinds = frozenset(arguments.get("kinds", []))
+        if not kinds <= set(KINDS):
+            return _refused(WriteRefused(f"A kind is one of {', '.join(KINDS)}."))
+        if "value" in arguments and "key" not in arguments:
+            return _refused(WriteRefused("A value needs the key that holds it."))
+        filters = Filters(
+            entities=frozenset(arguments.get("entities", [])),
+            domains=frozenset(arguments.get("domains", [])),
+            types=frozenset(arguments.get("types", [])),
+            kinds=kinds,
+            key=arguments.get("key"),
+            has_value="value" in arguments,
+            value=value_of(arguments["value"]) if "value" in arguments else None,
+            text=arguments.get("text"),
+        )
+        try:
+            data = await async_find_parts(
+                hass,
+                arguments.get("dashboards"),
+                arguments.get("views", []),
+                filters,
+                arguments.get("include_config") is True,
+                arguments.get("limit", FIND_LIMIT),
+            )
+        except WriteRefused as error:
+            return _refused(error)
+        return ToolResult(data=data)
 
 
 class SaveDashboardTool(CheckedTool):
@@ -474,6 +589,7 @@ def dashboard_tools() -> list[llm.Tool]:
     return [
         ListDashboardsTool(),
         GetDashboardTool(),
+        FindDashboardPartsTool(),
         CreateDashboardTool(),
         UpdateDashboardTool(),
         SaveDashboardTool(),
