@@ -89,6 +89,8 @@ The check fails when one variable has no value. The Validate workflow on GitHub 
 
 A fifth variable is optional. `CONFIG_TOOLS_TEST_VERSION_CHECK` holds a command that exits with 0 when the test instance runs the Home Assistant version that the tests must prove. The script runs it before the deploy. When it fails, no build goes to the test instance, and no integration test runs.
 
+A sixth variable is optional. The MQTT tests in `integration_tests/test_mqtt_bluetooth_and_apps.py` need a loaded MQTT entry on the test instance, such as one for a broker app on that instance. With no such entry, they skip. With `CONFIG_TOOLS_TEST_REQUIRE_BROKER` set to `1`, they fail instead, so a test instance that lost its broker cannot pass the validation unseen.
+
 To run the tests alone, against a build that is on the test instance:
 
 ```bash

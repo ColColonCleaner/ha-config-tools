@@ -29,6 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 import csv
 import io
 import json
+import os
 import time
 from typing import Any, ClassVar
 import unittest
@@ -48,6 +49,9 @@ TOPIC_ROOT = "config_tools_test"
 # MQTT discovery's default prefix, which a new MQTT entry uses.
 DISCOVERY_PREFIX = "homeassistant"
 NO_BROKER = "The test instance holds no loaded MQTT entry, so no broker runs for it."
+# With the value 1, a test that needs a broker fails where it would skip, so that a lost
+# MQTT entry on the test instance cannot pass a validation unseen.
+REQUIRE_BROKER_VARIABLE = "CONFIG_TOOLS_TEST_REQUIRE_BROKER"
 # How long a test waits for a change on the instance, in seconds.
 WAIT = 20
 
@@ -76,6 +80,14 @@ class ListeningAndAppTest(unittest.TestCase):
         entries = cls.instance.entries("mqtt")
         cls.mqtt_entry_ids = {entry["entry_id"] for entry in entries}
         cls.mqtt_loaded = any(entry.get("state") == "loaded" for entry in entries)
+
+    def need_broker(self) -> None:
+        """Skip, or fail when the environment requires a broker, if no MQTT entry is loaded."""
+        if self.mqtt_loaded:
+            return
+        if os.environ.get(REQUIRE_BROKER_VARIABLE) == "1":
+            self.fail(f"{NO_BROKER} {REQUIRE_BROKER_VARIABLE} is 1.")
+        self.skipTest(NO_BROKER)
 
     # The tool's name is positional only, so a tool argument `name` reaches the tool.
     def call(self, tool: str, /, **arguments: object) -> ToolReply:
@@ -147,8 +159,7 @@ class ListeningAndAppTest(unittest.TestCase):
             self.assertIn(f"{TOPIC_ROOT}_no_device", reply.data["error"])
 
     def test_mqtt_messages_arrive_with_their_retain_flag(self) -> None:
-        if not self.mqtt_loaded:
-            self.skipTest(NO_BROKER)
+        self.need_broker()
         base = f"{TOPIC_ROOT}/{_key()}"
         retained = f"{base}/retained"
         live = f"{base}/live"
@@ -241,8 +252,7 @@ class ListeningAndAppTest(unittest.TestCase):
             )
 
     def test_mqtt_debug_info_of_a_discovered_device(self) -> None:
-        if not self.mqtt_loaded:
-            self.skipTest(NO_BROKER)
+        self.need_broker()
         key = _key()
         config_topic = f"{DISCOVERY_PREFIX}/sensor/{key}/config"
         state_topic = f"{TOPIC_ROOT}/{key}/state"

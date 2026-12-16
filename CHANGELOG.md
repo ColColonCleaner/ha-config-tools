@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The MQTT integration tests can require a broker.** With `CONFIG_TOOLS_TEST_REQUIRE_BROKER` set to `1`, each MQTT integration test fails, and does not skip, when the test instance holds no loaded MQTT entry. `CONTRIBUTING.md` and `scripts/validate.py` describe the variable.
+
 ## 0.9.0 - 2026-12-16
 
 Nine new tools on the tool set **Home Assistant**, 42 in all. Each one takes filter criteria or options, so it serves more than one job. Eight read only, and one changes an app's options. One tool takes two more values, and one marks more in its result. Home Assistant 2026.12.2 is the version that the tests ran against.

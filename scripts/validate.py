@@ -8,7 +8,7 @@ static checks and the format check of ruff, both type checks of mypy, hassfest, 
 integration tests on a test instance of Home Assistant. It prints the result of each
 check. It exits with 1 when a check fails or cannot run, and no option leaves a check out.
 
-Three checks read values from the environment, in seven variables:
+Three checks read values from the environment, in eight variables:
 
 MYPYPATH
     The path to a Home Assistant core clone, at the tag for the Home Assistant version
@@ -38,6 +38,9 @@ CONFIG_TOOLS_TEST_VERSION_CHECK
     version that the tests must prove, such as the version that the instance which will
     run the integration runs. The script runs it before the deploy. When it fails, no build
     goes to the test instance, and no integration test runs.
+CONFIG_TOOLS_TEST_REQUIRE_BROKER
+    Optional. With the value 1, each integration test that needs a loaded MQTT entry on the
+    test instance fails when the instance holds none. With no value, such a test skips.
 
 The integration tests are the files in the folder integration_tests. They first wait
 until the instance runs, and they call each tool over MCP, as an MCP client does.
