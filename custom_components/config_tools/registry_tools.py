@@ -1,13 +1,18 @@
-"""Two tools that read Home Assistant's registries: the device list and the user list.
+"""Three tools that read Home Assistant's registries: devices, users and entities.
 
 The device list reads the device registry with filter criteria, so a caller finds a
 device by a connection or an identifier also when the device has no entity. The user
-list reads the users and the person that each user belongs to. Neither tool changes
-anything, and the user list returns no credential and no token.
+list reads the users and the person that each user belongs to. The entity list reads
+the entity registry with filter criteria, and on request its deleted entries, which
+core keeps so that a returning entity gets its settings back, and each entity's
+automatic ID from the UI's command config/entity_registry/get_automatic_entity_ids
+(components/config/entity_registry.py in 2026.12.2). No tool changes anything, and
+the user list returns no credential and no token.
 """
 
 from __future__ import annotations
 
+import datetime
 from typing import Any
 
 import probatio
@@ -23,10 +28,56 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.llm import LLMContext, ToolResult
 
+from .commands import async_send
 from .const import DOMAIN, TOOL_PREFIX
+from .definitions import WriteRefused
 from .tools import READS, CheckedTool
 
 DEVICE_LIMIT = 200
+ENTITY_LIMIT = 200
+# The entity_category filter's value for an entity with no category.
+NO_CATEGORY = "none"
+ENTITY_TEXTS = {
+    "name": (
+        "Text in the entity ID or in a name, with no regard to case: the name that a "
+        "user gave, the integration's name, or the name that the state shows."
+    ),
+    "domain": "The entity's domain, such as sensor.",
+    "integration": "The integration that gives the entity, such as esphome.",
+    "device_id": "The entity's device, by its ID.",
+    "area": (
+        "The entity's area, by its ID or its name, with no regard to case. An entity "
+        "with no area of its own is in its device's area."
+    ),
+    "floor": (
+        "The floor that holds the entity's area, by its ID or its name, with no regard "
+        "to case."
+    ),
+    "label": "One label on the entity, by its ID or its name, with no regard to case.",
+    "entity_category": (
+        f"The entity category: config, diagnostic, or {NO_CATEGORY} for an entity with "
+        "no category."
+    ),
+    "device_class": (
+        "The device class, the one that a user set or else the integration's, such as "
+        "power."
+    ),
+    "unit": "The unit of measurement in the registry, such as W.",
+    "hidden": "True for hidden entities only, false for visible entities only.",
+    "disabled": "True for disabled entities only, false for enabled entities only.",
+    "include_deleted": (
+        "True to add the deleted entries that core keeps, after the entities. A "
+        "deleted entry keeps no device, no category and no unit, so a filter on one "
+        "of them leaves it out."
+    ),
+    "include_automatic_id": (
+        "True to add to each entity the entity ID that core would give it now, as the "
+        "UI's entity dialog shows it when it resets an ID that a user changed."
+    ),
+    "limit": (
+        f"The most entries to return, from 1 to 1000. The default is {ENTITY_LIMIT}."
+    ),
+}
 DEVICE_TEXTS = {
     "name": (
         "Text in the device's name, with no regard to case. The name is the one that a "
@@ -289,6 +340,249 @@ class ListUsersTool(CheckedTool):
         return ToolResult(data=data)
 
 
+def _enum_text(value: Any) -> str | None:
+    """Return an enum or a text as its text, and each other value as None.
+
+    A deleted entry that an older core stored can hold core's UNDEFINED for its
+    disabled and hidden state (helpers/entity_registry.py in 2026.12.2).
+    """
+    return str(value) if isinstance(value, str) else None
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if isinstance(value, datetime.datetime) else None
+
+
+def _labels(hass: HomeAssistant, labels: Any) -> list[dict[str, Any]]:
+    registry = lr.async_get(hass)
+    return [
+        _named_item(registry.async_get_label(label), "label_id")
+        or {"id": label, "name": None}
+        for label in sorted(labels or ())
+    ]
+
+
+def _area_and_floor(
+    hass: HomeAssistant, area_id: str | None
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Return an area and its floor, each as an ID and a name, or None."""
+    if not area_id:
+        return None, None
+    area = ar.async_get(hass).async_get_area(area_id)
+    if area is None:
+        return {"id": area_id, "name": None}, None
+    floor = fr.async_get(hass).async_get_floor(area.floor_id) if area.floor_id else None
+    return _named_item(area, "id"), _named_item(floor, "floor_id")
+
+
+def _entity_row(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
+    """Return one entity registry entry as the list shows it."""
+    device = dr.async_get(hass).async_get(entry.device_id) if entry.device_id else None
+    area_id = entry.area_id or (device.area_id if device is not None else None)
+    area, floor = _area_and_floor(hass, area_id)
+    state = hass.states.get(entry.entity_id)
+    shown = getattr(state, "name", None) if state is not None else None
+    device_row = None
+    if entry.device_id:
+        device_row = {
+            "id": entry.device_id,
+            "name": (device.name_by_user or device.name)
+            if device is not None
+            else None,
+        }
+    return {
+        "entity_id": entry.entity_id,
+        "name": shown or entry.name or entry.original_name,
+        "name_by_user": entry.name,
+        "original_name": entry.original_name,
+        "integration": entry.platform,
+        "unique_id": entry.unique_id,
+        "config_entry_id": entry.config_entry_id,
+        "device": device_row,
+        "area": area,
+        "area_from_device": entry.area_id is None and area is not None,
+        "floor": floor,
+        "labels": _labels(hass, entry.labels),
+        "entity_category": _enum_text(entry.entity_category),
+        "device_class": entry.device_class or entry.original_device_class,
+        "unit": entry.unit_of_measurement,
+        "disabled_by": _enum_text(entry.disabled_by),
+        "hidden_by": _enum_text(entry.hidden_by),
+    }
+
+
+def _deleted_row(
+    hass: HomeAssistant, entry: Any
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Return one deleted entry as the list shows it, and its area's floor."""
+    area, floor = _area_and_floor(hass, entry.area_id)
+    orphaned = entry.orphaned_timestamp
+    row = {
+        "entity_id": entry.entity_id,
+        "deleted": True,
+        "integration": entry.platform,
+        "unique_id": entry.unique_id,
+        "config_entry_id": entry.config_entry_id,
+        "name_by_user": entry.name,
+        "area": area,
+        "labels": _labels(hass, entry.labels),
+        "device_class": entry.device_class,
+        "disabled_by": _enum_text(entry.disabled_by),
+        "hidden_by": _enum_text(entry.hidden_by),
+        "created_at": _iso(entry.created_at),
+        "modified_at": _iso(entry.modified_at),
+        "orphaned_at": (
+            datetime.datetime.fromtimestamp(orphaned, datetime.UTC).isoformat()
+            if orphaned is not None
+            else None
+        ),
+    }
+    return row, floor
+
+
+def _entity_wanted(
+    row: dict[str, Any], floor: dict[str, Any] | None, arguments: dict[str, Any]
+) -> bool:
+    """Return whether one entry passes each filter that the call sets.
+
+    A deleted entry has no device, category or unit, so a filter on one of them
+    leaves it out.
+    """
+    deleted = row.get("deleted") is True
+    device = row.get("device") or {}
+    category = arguments.get("entity_category")
+    checks = [
+        _contains(
+            arguments.get("name"),
+            row["entity_id"],
+            row.get("name"),
+            row.get("name_by_user"),
+            row.get("original_name"),
+        ),
+        arguments.get("domain") in (None, row["entity_id"].partition(".")[0]),
+        arguments.get("integration") in (None, row["integration"]),
+        arguments.get("device_id") in (None, device.get("id")),
+        _id_or_name(arguments.get("area"), row["area"]),
+        _id_or_name(arguments.get("floor"), floor),
+        arguments.get("label") is None
+        or any(_id_or_name(arguments["label"], label) for label in row["labels"]),
+        category is None
+        or (
+            not deleted
+            and row["entity_category"]
+            == (None if category == NO_CATEGORY else category)
+        ),
+        arguments.get("device_class") in (None, row["device_class"]),
+        "unit" not in arguments or (not deleted and row["unit"] == arguments["unit"]),
+        arguments.get("hidden") in (None, row["hidden_by"] is not None),
+        arguments.get("disabled") in (None, row["disabled_by"] is not None),
+    ]
+    return all(checks)
+
+
+class ListEntitiesTool(CheckedTool):
+    """Return the entities in the entity registry that pass the filters."""
+
+    name = f"{TOOL_PREFIX}list_entities"
+    title = "List entities"
+    description = (
+        "Lists the entities in Home Assistant's entity registry. Each filter that the "
+        "call sets must hold. Each entity has its ID, its names, its integration, its "
+        "unique ID and config entry, its device, its area and floor, its labels, its "
+        "entity category, device class and unit, and whether it is disabled or "
+        "hidden. On request, the list adds the deleted entries that core keeps, each "
+        "with its integration, unique ID and times, and each entity's automatic ID: "
+        "the ID that core would give it now. The result also holds the count of all "
+        "entries that pass the filters."
+    )
+    integration = DOMAIN
+    annotations = READS
+    parameters = probatio.Schema(
+        {
+            **{
+                probatio.Optional(key, description=ENTITY_TEXTS[key]): str
+                for key in (
+                    "name",
+                    "domain",
+                    "integration",
+                    "device_id",
+                    "area",
+                    "floor",
+                    "label",
+                    "entity_category",
+                    "device_class",
+                    "unit",
+                )
+            },
+            **{
+                probatio.Optional(key, description=ENTITY_TEXTS[key]): bool
+                for key in (
+                    "hidden",
+                    "disabled",
+                    "include_deleted",
+                    "include_automatic_id",
+                )
+            },
+            probatio.Optional("limit", description=ENTITY_TEXTS["limit"]): probatio.All(
+                int, probatio.Range(min=1, max=1000)
+            ),
+        }
+    )
+
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
+    ) -> ToolResult:
+        """Read the entity registry, and return each entry that passes the filters."""
+        registry = er.async_get(hass)
+        rows = sorted(
+            (
+                row
+                for row in (
+                    _entity_row(hass, entry) for entry in registry.entities.values()
+                )
+                if _entity_wanted(row, row["floor"], arguments)
+            ),
+            key=lambda row: str(row["entity_id"]),
+        )
+        if arguments.get("include_deleted") is True:
+            deleted = [
+                row
+                for row, floor in (
+                    _deleted_row(hass, entry)
+                    for entry in registry.deleted_entities.values()
+                )
+                if _entity_wanted(row, floor, arguments)
+            ]
+            rows += sorted(deleted, key=lambda row: str(row["entity_id"]))
+        limit: int = arguments.get("limit", ENTITY_LIMIT)
+        shown = rows[:limit]
+        if arguments.get("include_automatic_id") is True:
+            live = [row["entity_id"] for row in shown if "deleted" not in row]
+            automatic: dict[str, Any] = {}
+            if live:
+                context = llm_context.context
+                try:
+                    automatic = await async_send(
+                        hass,
+                        context.user_id if context else None,
+                        {
+                            "type": "config/entity_registry/get_automatic_entity_ids",
+                            "entity_ids": live,
+                        },
+                    )
+                except WriteRefused as error:
+                    return ToolResult(data={"error": str(error)}, error=True)
+            for row in shown:
+                if "deleted" not in row:
+                    row["automatic_entity_id"] = automatic.get(row["entity_id"])
+        data: dict[str, Any] = {
+            "entities": shown,
+            "count": len(rows),
+            "limited": len(rows) > limit,
+        }
+        return ToolResult(data=data)
+
+
 def registry_tools() -> list[llm.Tool]:
     """Return one instance of each tool that reads the registries."""
-    return [ListDevicesTool(), ListUsersTool()]
+    return [ListDevicesTool(), ListUsersTool(), ListEntitiesTool()]

@@ -39,6 +39,9 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__delete_device` | Deletes devices with their entities, as the UI's **Delete** on a device's page does, when the device's integration agrees. |
 | `config_tools__find_related` | Returns what core's related search relates to one item, such as each automation, script and scene that names an entity. It only reads. |
 | `config_tools__get_state_history` | Returns the recorder's state changes of entities in a span of time as CSV text, with filters that leave out states and merge runs of one state. It only reads. |
+| `config_tools__list_entities` | Returns the entities in the entity registry that pass filters, such as an integration, an area, a device class or a unit, each with its device and its area. On request, it adds the deleted entries that core keeps, and the ID that core would give each entity now. It only reads. |
+| `config_tools__get_logbook` | Returns the logbook entries in a span of time as CSV text, each with its cause: a user, an automation or an action. On request, it adds each action call with its data. A value that looks like a secret shows as `***`. It only reads. |
+| `config_tools__rank_state_rows` | Ranks entities by their state rows in the recorder's database, largest first: over the whole database with their bytes, or in a span of time. It only reads. |
 
 The tools for automations, scripts and scenes find only an item that a UI editor holds. An item in another YAML file, such as a package, is not in the editor's file.
 

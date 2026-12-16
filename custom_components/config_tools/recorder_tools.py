@@ -1,0 +1,568 @@
+"""Two tools that read what the recorder holds: the logbook, and each entity's state rows.
+
+The logbook read sends the UI's commands logbook/get_events and, for an administrator,
+logbook/get_action_calls (components/logbook/websocket_api.py in 2026.12.2), so core's
+own processor builds each entry and its context. Each text in the result passes core's
+log mask, which core's tool hassio__get_logs uses (components/system_log/llm.py),
+because an action's data can hold a key or a code. The ranking sends core's command
+recorder/database_usage, which counts each entity's state rows over the whole
+database, or it counts the rows in a span of time in the recorder's executor.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import csv
+import datetime
+import io
+import json
+from typing import Any
+
+import probatio
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er, llm
+from homeassistant.helpers.llm import LLMContext, ToolResult
+
+from .commands import CommandError, async_send
+from .const import DOMAIN, TOOL_PREFIX
+from .core_internals import internal_refusal
+from .definitions import WriteRefused
+from .tools import READS, CheckedTool
+
+LOGBOOK_SPAN = datetime.timedelta(hours=1)
+LOGBOOK_LIMIT = 200
+RANK_LIMIT = 50
+# How long the ranking waits for core's database report, in seconds. Home Assistant
+# gives one MCP request 60 seconds.
+REPORT_TIMEOUT = 45
+# The data key in which the actions of alarm_control_panel and lock take a code
+# (ATTR_CODE in homeassistant/const.py). Core's log mask matches no such key, so the
+# tool masks its value before that mask runs.
+CODE_KEYS = frozenset({"code"})
+MASK = "***"
+LOGBOOK_COLUMNS = (
+    "time",
+    "kind",
+    "entity_id",
+    "state",
+    "name",
+    "message",
+    "source",
+    "domain",
+    "action",
+    "data",
+    "context_id",
+    "context_user_id",
+    "context_user",
+    "context_event_type",
+    "context_domain",
+    "context_service",
+    "context_entity_id",
+    "context_state",
+    "context_name",
+    "context_source",
+)
+RANK_COLUMNS = ("entity_id", "rows", "states_bytes", "attributes_bytes")
+TIME_TEXT = "A time is ISO 8601 text, such as 2026-12-11T21:00:00Z"
+LOGBOOK_TEXTS = {
+    "start": (
+        "The span's start, as ISO 8601 time, such as 2026-12-11T21:00:00Z. A time with "
+        "no offset is UTC. The default is one hour before the end."
+    ),
+    "end": "The span's end, as ISO 8601 time. The default is now.",
+    "entity_ids": (
+        "Only the entries of these entities, from 1 to 50. Core's logbook leaves out "
+        "an entity whose state changes continuously, such as a sensor with a unit or "
+        "a state class."
+    ),
+    "device_ids": "Only the entries of these devices' entities, from 1 to 50.",
+    "context_id": (
+        "Only the entries that one context caused, such as one automation run. An "
+        "automation's entry and an action call give their context ID. It takes no "
+        "entity IDs and no device IDs."
+    ),
+    "include_action_calls": (
+        "True to add each action call in the span, with its data, as core records it. "
+        "With entity IDs or device IDs, only the calls whose data names one of them, "
+        "and with a context ID, only that context's calls. Each value of a key that "
+        "names a secret, such as password, token or code, shows as ***. Only an "
+        "administrator gets the action calls."
+    ),
+    "newest_first": "True to give the newest rows first.",
+    "limit": (
+        f"The most rows to return, from 1 to 2000. The default is {LOGBOOK_LIMIT}."
+    ),
+}
+RANK_TEXTS = {
+    "start": (
+        "The span's start, as ISO 8601 time. With a start, the tool counts the rows in "
+        "the span. With none, it reads core's database report, which counts each "
+        "entity's rows over the whole database and gives their bytes."
+    ),
+    "end": "The span's end, as ISO 8601 time, with a start only. The default is now.",
+    "domain": "Only the entities in this domain, such as sensor.",
+    "integration": "Only the entities that this integration gives, such as esphome.",
+    "unit": "Only the entities with this unit of measurement now, such as W.",
+    "device_class": "Only the entities with this device class now, such as voltage.",
+    "entity_ids": "Only these entities, from 1 to 200.",
+    "only_states": (
+        "Count only the rows with one of these states, such as unavailable. It needs "
+        "a start."
+    ),
+    "refresh": (
+        "True to ask core for a new database report. Core keeps its last report for "
+        "one hour, and gives a report younger than one minute again. It takes no start."
+    ),
+    "limit": (
+        f"The most entities to return, from 1 to 1000. The default is {RANK_LIMIT}."
+    ),
+}
+
+
+def _refused(text: str) -> ToolResult:
+    return ToolResult(data={"error": text}, error=True)
+
+
+def _user_id(llm_context: LLMContext) -> str | None:
+    context = llm_context.context
+    return context.user_id if context else None
+
+
+def _utc(text: str) -> datetime.datetime:
+    """Return an ISO 8601 time as UTC. A time with no offset is UTC."""
+    moment = datetime.datetime.fromisoformat(text)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.UTC)
+    return moment.astimezone(datetime.UTC)
+
+
+def _text(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _when(value: Any) -> str:
+    """Return the logbook's POSIX time as ISO 8601 text in UTC."""
+    if value is None:
+        return ""
+    return datetime.datetime.fromtimestamp(float(value), datetime.UTC).isoformat()
+
+
+def without_codes(value: Any) -> Any:
+    """Return action data with each value of a code key as the mask."""
+    if isinstance(value, dict):
+        return {
+            key: MASK if str(key).casefold() in CODE_KEYS else without_codes(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [without_codes(item) for item in value]
+    return value
+
+
+def _named(data: dict[str, Any], key: str) -> set[str]:
+    """Return the IDs that an action's data names under one key, a text or a list."""
+    given = data.get(key)
+    if isinstance(given, str):
+        return {given}
+    if isinstance(given, list):
+        return {str(item) for item in given}
+    return set()
+
+
+def call_wanted(call: dict[str, Any], arguments: dict[str, Any]) -> bool:
+    """Return whether one action call passes the logbook filters that a call sets."""
+    if "context_id" in arguments:
+        return bool(call.get("context_id") == arguments["context_id"])
+    entities = set(arguments.get("entity_ids", []))
+    devices = set(arguments.get("device_ids", []))
+    if not entities and not devices:
+        return True
+    data = call.get("service_data") or {}
+    return bool(
+        _named(data, "entity_id") & entities or _named(data, "device_id") & devices
+    )
+
+
+class GetLogbookTool(CheckedTool):
+    """Return the logbook's entries, and optionally the action calls, as CSV text."""
+
+    name = f"{TOOL_PREFIX}get_logbook"
+    title = "Get logbook"
+    description = (
+        "Returns the logbook entries in a span of time as CSV text, as core's logbook "
+        "builds them: state changes, automation and script runs, and logbook messages. "
+        "Each row has its time, its kind, the entity, the state or the message, and "
+        "what caused it: the user's ID and name, the event type, the domain and the "
+        "action, the entity and its state, and the automation's name and trigger. With "
+        "include_action_calls, the rows also hold each action call with its data, and "
+        "an automation run's context ID finds the calls that it made. Filters take "
+        "entity IDs, device IDs or one context ID. Values that look like a secret show "
+        "as ***. The result holds the count of rows before the limit."
+    )
+    integration = DOMAIN
+    annotations = READS
+    parameters = probatio.Schema(
+        {
+            probatio.Optional("start", description=LOGBOOK_TEXTS["start"]): str,
+            probatio.Optional("end", description=LOGBOOK_TEXTS["end"]): str,
+            probatio.Optional(
+                "entity_ids", description=LOGBOOK_TEXTS["entity_ids"]
+            ): probatio.All([str], probatio.Length(min=1, max=50)),
+            probatio.Optional(
+                "device_ids", description=LOGBOOK_TEXTS["device_ids"]
+            ): probatio.All([str], probatio.Length(min=1, max=50)),
+            probatio.Optional(
+                "context_id", description=LOGBOOK_TEXTS["context_id"]
+            ): str,
+            probatio.Optional(
+                "include_action_calls",
+                description=LOGBOOK_TEXTS["include_action_calls"],
+            ): bool,
+            probatio.Optional(
+                "newest_first", description=LOGBOOK_TEXTS["newest_first"]
+            ): bool,
+            probatio.Optional(
+                "limit", description=LOGBOOK_TEXTS["limit"]
+            ): probatio.All(int, probatio.Range(min=1, max=2000)),
+        }
+    )
+
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
+    ) -> ToolResult:
+        """Send core's logbook commands, and return the masked rows."""
+        if "logbook" not in hass.config.components:
+            return _refused("Home Assistant runs no logbook, so it holds no entry.")
+        if "context_id" in arguments and (
+            "entity_ids" in arguments or "device_ids" in arguments
+        ):
+            return _refused(
+                "A context ID takes no entity IDs and no device IDs, as in core's "
+                "logbook."
+            )
+        try:
+            end = (
+                _utc(arguments["end"])
+                if "end" in arguments
+                else datetime.datetime.now(datetime.UTC)
+            )
+            start = (
+                _utc(arguments["start"]) if "start" in arguments else end - LOGBOOK_SPAN
+            )
+        except ValueError as error:
+            return _refused(f"{TIME_TEXT}: {error}")
+        if start >= end:
+            return _refused("The start must come before the end.")
+        try:
+            from homeassistant.components.system_log.llm import (
+                _mask_secrets as core_mask,
+            )
+        except ImportError as error:
+            return _refused(str(internal_refusal("Core's log mask", error)))
+        mask: Callable[[str], str] = core_mask
+        span = {"start_time": start.isoformat(), "end_time": end.isoformat()}
+        message: dict[str, Any] = {"type": "logbook/get_events", **span}
+        for key in ("entity_ids", "device_ids", "context_id"):
+            if key in arguments:
+                message[key] = arguments[key]
+        user_id = _user_id(llm_context)
+        try:
+            entries: list[dict[str, Any]] = (
+                await async_send(hass, user_id, message) or []
+            )
+            calls: list[dict[str, Any]] = []
+            if arguments.get("include_action_calls") is True:
+                found = await async_send(
+                    hass, user_id, {"type": "logbook/get_action_calls", **span}
+                )
+                calls = [call for call in found or [] if call_wanted(call, arguments)]
+        except WriteRefused as error:
+            return _refused(str(error))
+        names: dict[str, str] = {}
+        for item in (*entries, *calls):
+            user = item.get("context_user_id")
+            if user and user not in names:
+                found_user = await hass.auth.async_get_user(user)
+                names[user] = getattr(found_user, "name", None) or ""
+        rows: list[tuple[float, list[str]]] = []
+        for entry in entries:
+            rows.append((float(entry.get("when") or 0), _entry_row(entry, names)))
+        for call in calls:
+            rows.append((float(call.get("when") or 0), _call_row(call, names)))
+        rows.sort(
+            key=lambda pair: pair[0], reverse=arguments.get("newest_first") is True
+        )
+        limit: int = arguments.get("limit", LOGBOOK_LIMIT)
+        text = io.StringIO()
+        writer = csv.writer(text, lineterminator="\n")
+        writer.writerow(LOGBOOK_COLUMNS)
+        for _time, cells in rows[:limit]:
+            writer.writerow([mask(cell) for cell in cells])
+        data: dict[str, Any] = {
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "count": len(rows),
+            "limited": len(rows) > limit,
+            "csv": text.getvalue(),
+        }
+        return ToolResult(data=data)
+
+
+def _context_cells(item: dict[str, Any], names: dict[str, str]) -> list[str]:
+    """Return the context columns, from context_id on, for one entry or call."""
+    user = item.get("context_user_id")
+    return [
+        _text(item.get("context_id")),
+        _text(user),
+        names.get(user, "") if user else "",
+        _text(item.get("context_event_type")),
+        _text(item.get("context_domain")),
+        _text(item.get("context_service")),
+        _text(item.get("context_entity_id")),
+        _text(item.get("context_state")),
+        _text(item.get("context_name")),
+        _text(item.get("context_source") or item.get("context_message")),
+    ]
+
+
+def _entry_row(entry: dict[str, Any], names: dict[str, str]) -> list[str]:
+    return [
+        _when(entry.get("when")),
+        "entry",
+        _text(entry.get("entity_id")),
+        _text(entry.get("state")),
+        _text(entry.get("name")),
+        _text(entry.get("message")),
+        _text(entry.get("source")),
+        _text(entry.get("domain")),
+        "",
+        "",
+        *_context_cells(entry, names),
+    ]
+
+
+def _call_row(call: dict[str, Any], names: dict[str, str]) -> list[str]:
+    domain = _text(call.get("domain"))
+    data = json.dumps(
+        without_codes(call.get("service_data") or {}), ensure_ascii=False, default=str
+    )
+    return [
+        _when(call.get("when")),
+        "action_call",
+        "",
+        "",
+        "",
+        "",
+        "",
+        domain,
+        f"{domain}.{_text(call.get('service'))}",
+        data,
+        *_context_cells(call, names),
+    ]
+
+
+class RankStateRowsTool(CheckedTool):
+    """Rank entities by their state rows in the recorder's database."""
+
+    name = f"{TOOL_PREFIX}rank_state_rows"
+    title = "Rank state rows"
+    description = (
+        "Ranks entities by their count of state rows in the recorder's database, "
+        "largest first, as CSV text with the columns entity_id, rows, states_bytes and "
+        "attributes_bytes. With no start, it reads core's database report, which counts "
+        "each entity's rows over the whole database and estimates their bytes. With a "
+        "start, it counts each entity's rows in that span, optionally only the rows "
+        "with given states such as unavailable, and gives no bytes. Filters take a "
+        "domain, an integration, a unit, a device class and entity IDs, and combine "
+        "with AND. The result holds the count of entities before the limit."
+    )
+    integration = DOMAIN
+    annotations = READS
+    parameters = probatio.Schema(
+        {
+            **{
+                probatio.Optional(key, description=RANK_TEXTS[key]): str
+                for key in ("start", "end", "domain", "integration", "unit")
+            },
+            probatio.Optional(
+                "device_class", description=RANK_TEXTS["device_class"]
+            ): str,
+            probatio.Optional(
+                "entity_ids", description=RANK_TEXTS["entity_ids"]
+            ): probatio.All([str], probatio.Length(min=1, max=200)),
+            probatio.Optional(
+                "only_states", description=RANK_TEXTS["only_states"]
+            ): probatio.All([str], probatio.Length(min=1, max=20)),
+            probatio.Optional("refresh", description=RANK_TEXTS["refresh"]): bool,
+            probatio.Optional("limit", description=RANK_TEXTS["limit"]): probatio.All(
+                int, probatio.Range(min=1, max=1000)
+            ),
+        }
+    )
+
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
+    ) -> ToolResult:
+        """Read the rows from core's report or from a count, and rank them."""
+        if "recorder" not in hass.config.components:
+            return _refused(
+                "Home Assistant runs no recorder, so it holds no state row."
+            )
+        data: dict[str, Any]
+        counts: dict[str, tuple[int, Any, Any]]
+        if "start" in arguments:
+            if arguments.get("refresh") is True:
+                return _refused(
+                    "refresh asks for core's report over the whole database, and a "
+                    "span counts its rows at each call. Give no start, or no refresh."
+                )
+            try:
+                start = _utc(arguments["start"])
+                end = (
+                    _utc(arguments["end"])
+                    if "end" in arguments
+                    else datetime.datetime.now(datetime.UTC)
+                )
+            except ValueError as error:
+                return _refused(f"{TIME_TEXT}: {error}")
+            if start >= end:
+                return _refused("The start must come before the end.")
+            # The recorder is optional, so its modules load only at a call.
+            from homeassistant.helpers.recorder import get_instance
+
+            from .recorder_counts import count_state_rows
+
+            found: dict[str, int] = await get_instance(hass).async_add_executor_job(
+                count_state_rows,
+                hass,
+                start.timestamp(),
+                end.timestamp(),
+                list(arguments.get("only_states", [])),
+            )
+            counts = {key: (rows, None, None) for key, rows in found.items()}
+            data = {
+                "source": "count",
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+            }
+        else:
+            if "end" in arguments:
+                return _refused("An end needs a start.")
+            if "only_states" in arguments:
+                return _refused(
+                    "only_states needs a start: core's database report counts each "
+                    "entity's rows with no regard to their states."
+                )
+            try:
+                report = await _async_report(
+                    hass, _user_id(llm_context), arguments.get("refresh") is True
+                )
+            except WriteRefused as error:
+                return _refused(str(error))
+            counts = {}
+            without_entity = 0
+            for row in report.get("entities") or []:
+                if row.get("entity_id") is None:
+                    without_entity += int(row.get("states") or 0)
+                    continue
+                counts[row["entity_id"]] = (
+                    int(row.get("states") or 0),
+                    row.get("states_bytes"),
+                    row.get("attributes_bytes"),
+                )
+            data = {
+                "source": "recorder/database_usage",
+                "generated_at": report.get("generated_at"),
+                "total_bytes": report.get("total_bytes"),
+                "rows_without_entity": without_entity,
+            }
+        ranked = sorted(
+            (
+                (entity_id, values)
+                for entity_id, values in counts.items()
+                if rank_wanted(hass, entity_id, arguments)
+            ),
+            key=lambda pair: (-pair[1][0], pair[0]),
+        )
+        limit: int = arguments.get("limit", RANK_LIMIT)
+        text = io.StringIO()
+        writer = csv.writer(text, lineterminator="\n")
+        writer.writerow(RANK_COLUMNS)
+        for entity_id, (rows, states_bytes, attributes_bytes) in ranked[:limit]:
+            writer.writerow(
+                [entity_id, rows, _text(states_bytes), _text(attributes_bytes)]
+            )
+        data.update(
+            {
+                "count": len(ranked),
+                "limited": len(ranked) > limit,
+                "csv": text.getvalue(),
+            }
+        )
+        return ToolResult(data=data)
+
+
+async def _async_report(
+    hass: HomeAssistant, user_id: str | None, refresh: bool
+) -> dict[str, Any]:
+    """Return core's database report: the report in core's cache, else a new one.
+
+    A report that takes longer than REPORT_TIMEOUT raises WriteRefused. Core then goes
+    on with it and keeps it in its cache.
+    """
+    report: dict[str, Any] | None = None
+    if not refresh:
+        report = await async_send(
+            hass, user_id, {"type": "recorder/database_usage", "refresh": False}
+        )
+    if report is None:
+        try:
+            report = await async_send(
+                hass,
+                user_id,
+                {"type": "recorder/database_usage", "refresh": True},
+                REPORT_TIMEOUT,
+            )
+        except WriteRefused as error:
+            cause = error.__cause__
+            if isinstance(cause, CommandError) and cause.code == "timeout":
+                raise WriteRefused(
+                    f"Core's database report did not end in {REPORT_TIMEOUT} seconds. "
+                    "Core goes on with it and keeps the result for one hour, so a "
+                    "call with no refresh after the report ends gets it."
+                ) from error
+            raise
+    return report or {}
+
+
+def rank_wanted(hass: HomeAssistant, entity_id: str, arguments: dict[str, Any]) -> bool:
+    """Return whether one entity passes each filter that the call sets."""
+    if "entity_ids" in arguments and entity_id not in arguments["entity_ids"]:
+        return False
+    if "domain" in arguments and entity_id.partition(".")[0] != arguments["domain"]:
+        return False
+    if not {"integration", "unit", "device_class"} & set(arguments):
+        return True
+    entry = er.async_get(hass).async_get(entity_id)
+    state = hass.states.get(entity_id)
+    attributes = state.attributes if state is not None else {}
+    unit = attributes.get("unit_of_measurement") or getattr(
+        entry, "unit_of_measurement", None
+    )
+    device_class = (
+        attributes.get("device_class")
+        or getattr(entry, "device_class", None)
+        or getattr(entry, "original_device_class", None)
+    )
+    checks = [
+        arguments.get("integration") in (None, getattr(entry, "platform", None)),
+        arguments.get("unit") in (None, unit),
+        arguments.get("device_class") in (None, device_class),
+    ]
+    return all(checks)
+
+
+def recorder_tools() -> list[llm.Tool]:
+    """Return one instance of each tool that reads what the recorder holds."""
+    return [GetLogbookTool(), RankStateRowsTool()]

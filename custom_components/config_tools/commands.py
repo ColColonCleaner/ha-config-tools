@@ -71,12 +71,18 @@ def command_schema(hass: HomeAssistant, command_type: str) -> Any | None:
 
 
 async def async_command(
-    hass: HomeAssistant, user_id: str | None, command: dict[str, Any]
+    hass: HomeAssistant,
+    user_id: str | None,
+    command: dict[str, Any],
+    timeout: float | None = None,
 ) -> Any:
     """Send one command as the user, and return its result.
 
-    An error answer of Home Assistant raises CommandError.
+    An error answer of Home Assistant raises CommandError, and so does no answer in
+    `timeout` seconds, with the code "timeout". With no `timeout`, the call waits
+    TIMEOUT seconds.
     """
+    wait = TIMEOUT if timeout is None else timeout
     user = await hass.auth.async_get_user(user_id) if user_id else None
     if user is None:
         raise WriteRefused(
@@ -113,10 +119,10 @@ async def async_command(
         # so a fault here comes from the connection class (finding C2).
         raise internal_refusal("The WebSocket API's connection class", error) from error
     try:
-        answer = await asyncio.wait_for(reply, TIMEOUT)
+        answer = await asyncio.wait_for(reply, wait)
     except TimeoutError as error:
         raise CommandError(
-            "timeout", f"Home Assistant gave no result in {TIMEOUT} seconds."
+            "timeout", f"Home Assistant gave no result in {wait:g} seconds."
         ) from error
     finally:
         try:
@@ -131,11 +137,14 @@ async def async_command(
 
 
 async def async_send(
-    hass: HomeAssistant, user_id: str | None, message: dict[str, Any]
+    hass: HomeAssistant,
+    user_id: str | None,
+    message: dict[str, Any],
+    timeout: float | None = None,
 ) -> Any:
     """Send one command, and turn an error answer into a refusal with its text."""
     try:
-        return await async_command(hass, user_id, message)
+        return await async_command(hass, user_id, message, timeout)
     except CommandError as error:
         raise WriteRefused(
             f"Home Assistant refused the command {message['type']}: {error}"

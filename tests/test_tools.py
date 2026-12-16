@@ -33,6 +33,7 @@ blueprint_tools = load("blueprint_tools")
 registry_tools = load("registry_tools")
 registry_change_tools = load("registry_change_tools")
 lookup_tools = load("lookup_tools")
+recorder_tools = load("recorder_tools")
 llm = load("llm")
 
 FILE = """\
@@ -509,12 +510,13 @@ class PlatformTest(unittest.TestCase):
             *registry_tools.registry_tools(),
             *registry_change_tools.registry_change_tools(),
             *lookup_tools.lookup_tools(),
+            *recorder_tools.recorder_tools(),
         ]
         self.assertEqual(
             [tool.name for tool in got.tools], [tool.name for tool in expected]
         )
-        self.assertEqual(len(got.tools), 33)
-        self.assertEqual(len({tool.name for tool in got.tools}), 33)
+        self.assertEqual(len(got.tools), 36)
+        self.assertEqual(len({tool.name for tool in got.tools}), 36)
         self.assertIn("config_tools__", got.prompt)
         self.assertIn("dashboards", got.prompt)
         self.assertIn("blueprint", got.prompt)

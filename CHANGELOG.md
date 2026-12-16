@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Three new tools on the tool set **Home Assistant**, 36 in all. Each one reads only, and each one takes filter criteria, so it serves more than one job.
+
+- **`config_tools__get_logbook`.** It reads the logbook in a span of time through core's own commands, as CSV text: each entry with its time, its entity, its state or message, and its cause, with the user's name, the event type, the action and the entity that caused it. On request it adds each action call with its data, and an automation run's context ID finds the action calls that the run made. Filters take entity IDs, device IDs or one context ID. Each text passes the log mask that core's tool `hassio__get_logs` uses, and the value of a `code` key in action data shows as `***` too.
+- **`config_tools__rank_state_rows`.** It ranks entities by their state rows in the recorder's database, largest first, with filters for the domain, the integration, the unit, the device class and entity IDs. With no span, it reads core's database report, which also gives each entity's bytes. With a span, it counts the rows in that span, optionally only the rows with given states, such as `unavailable`.
+- **`config_tools__list_entities`.** It lists the entity registry with filters for the name, the domain, the integration, the device, the area, the floor, a label, the entity category, the device class, the unit, and whether an entity is hidden or disabled. On request it adds the deleted entries that core keeps, and each entity's automatic ID from the UI's own command.
+
 ## 0.8.0 - 2026-12-15
 
 Two new tools on the tool set **Home Assistant**, 33 in all. Each one changes Home Assistant through the UI's own command, with a dry run, a change code and a record file. Home Assistant 2026.12.2 is the version that the tests ran against.

@@ -18,6 +18,7 @@ from .dashboard_tools import dashboard_tools
 from .entry_tools import entry_tools
 from .helper_tools import helper_tools
 from .lookup_tools import lookup_tools
+from .recorder_tools import recorder_tools
 from .registry_change_tools import registry_change_tools
 from .registry_tools import registry_tools
 from .setting_tools import setting_tools
@@ -47,10 +48,14 @@ PROMPT = (
     "across the dashboards. config_tools__save_blueprint and "
     "config_tools__delete_blueprint save and delete a blueprint file, which is YAML "
     "text. config_tools__list_devices lists the devices with filters, also devices "
-    "with no entity, and config_tools__list_users lists the users with no credential. "
-    "config_tools__find_related returns what core's related search relates to an "
-    "item, such as each automation that names an entity. "
-    "config_tools__get_state_history reads the recorder's state changes as CSV text."
+    "with no entity, config_tools__list_entities lists the entity registry with "
+    "filters, also its deleted entries, and config_tools__list_users lists the users "
+    "with no credential. config_tools__find_related returns what core's related "
+    "search relates to an item, such as each automation that names an entity. "
+    "config_tools__get_state_history reads the recorder's state changes as CSV text. "
+    "config_tools__get_logbook reads the logbook with each entry's cause, and the "
+    "action calls, as CSV text. config_tools__rank_state_rows ranks the entities by "
+    "their state rows in the recorder's database."
 )
 
 
@@ -77,5 +82,6 @@ def async_get_tools(
         *registry_tools(),
         *registry_change_tools(),
         *lookup_tools(),
+        *recorder_tools(),
     ]
     return llm.LLMTools(tools=tools, prompt=PROMPT)
