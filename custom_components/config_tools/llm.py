@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT, LLMContext
 
 from .blueprint_tools import blueprint_tools
+from .config_part_tools import config_part_tools
 from .const import DOMAIN
 from .converter_tools import converter_tools
 from .dashboard_tools import dashboard_tools
@@ -23,6 +24,7 @@ from .registry_change_tools import registry_change_tools
 from .registry_tools import registry_tools
 from .setting_tools import setting_tools
 from .tools import all_tools
+from .trace_tools import trace_tools
 
 PROMPT = (
     "The tools whose names start with config_tools__ read and change what the UI "
@@ -34,7 +36,8 @@ PROMPT = (
     "config_tools__plan_conversion is their dry run, and its batch code is their "
     "change code. config_tools__list_yaml_entities lists each such entity. config_tools__delete_config_entry deletes a helper or the setup of "
     "an integration, with each entity of it. config_tools__update_config_entry "
-    "changes the title of a config entry, and no device name or entity name. "
+    "changes a config entry's title and its two system options, and no device name "
+    "or entity name. "
     "config_tools__set_exposure exposes "
     "entities to an assistant, or hides them from it. config_tools__set_category "
     "sets the category of an automation, a script, a scene or a helper. "
@@ -55,7 +58,11 @@ PROMPT = (
     "config_tools__get_state_history reads the recorder's state changes as CSV text. "
     "config_tools__get_logbook reads the logbook with each entry's cause, and the "
     "action calls, as CSV text. config_tools__rank_state_rows ranks the entities by "
-    "their state rows in the recorder's database."
+    "their state rows in the recorder's database. config_tools__find_config_parts "
+    "finds the triggers, conditions, actions and other parts that hold given "
+    "entities, actions, keys or text across the automations, scripts, scenes and "
+    "blueprints. config_tools__get_trace_steps reads chosen steps and variables "
+    "from one stored run of an automation or a script."
 )
 
 
@@ -83,5 +90,7 @@ def async_get_tools(
         *registry_change_tools(),
         *lookup_tools(),
         *recorder_tools(),
+        *config_part_tools(),
+        *trace_tools(),
     ]
     return llm.LLMTools(tools=tools, prompt=PROMPT)

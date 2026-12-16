@@ -30,6 +30,13 @@ IDENTITY: tuple[str, ...] = (
     "disabled_by",
     "integration_type",
 )
+# The values that the update tool changes, as core's command config_entries/update
+# takes them (components/config/config_entries.py lines 537 to 546 of 2026.12.2).
+UPDATE_FIELDS: tuple[str, ...] = (
+    "title",
+    "pref_disable_polling",
+    "pref_disable_new_entities",
+)
 # The keys of an entity of an entry that a record keeps.
 ENTITY_KEYS: tuple[str, ...] = (
     "entity_id",
@@ -137,3 +144,27 @@ def check_title(now: str, new: str) -> str:
             f"The entry has the title {new!r} already, so the call changes nothing."
         )
     return new
+
+
+def check_changes(now: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the values that a call changes, in the order of UPDATE_FIELDS.
+
+    A call gives at least one field. A title passes check_title. A system option must
+    differ from its value now, because core changes nothing for the value that an entry
+    holds (config_entries.py, `_async_update_entry` in 2026.12.2).
+    """
+    changes = {field: given[field] for field in UPDATE_FIELDS if field in given}
+    if not changes:
+        raise TitleRefused(
+            "The call gives no change: give at least one of "
+            f"{', '.join(UPDATE_FIELDS)}."
+        )
+    for field, value in changes.items():
+        if field == "title":
+            check_title(now[field], value)
+        elif value == now[field]:
+            raise TitleRefused(
+                f"The entry has {field} {value} already, so the call changes nothing "
+                "for it. Leave it out, or give the other value."
+            )
+    return changes

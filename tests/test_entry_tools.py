@@ -160,11 +160,11 @@ class DryRunTest(EntryToolCase):
         self.assertIn("source system", result.data["error"])
 
     def test_system_entry_true_gives_a_dry_run_that_warns_of_the_source(self) -> None:
-        # An integration such as voice_support makes its entry with the source system
-        # only while it holds no entry, so a caller can replace that entry.
+        # An integration with a preview feature can make its entry with the source
+        # system only while it holds no entry, so a caller can replace that entry.
         voice = "01JVOICE00000000000000001"
         self.hass.entries.append(
-            ConfigEntry(voice, "voice_support", "Voice Support", "system")
+            ConfigEntry(voice, "example_preview", "Example Preview", "system")
         )
         result = self.call(entry_id=voice, system_entry=True)
         self.assertFalse(result.error, result.data)
@@ -276,7 +276,7 @@ class DeleteTest(EntryToolCase):
     def test_system_entry_true_deletes_an_entry_with_the_source_system(self) -> None:
         voice = "01JVOICE00000000000000001"
         self.hass.entries.append(
-            ConfigEntry(voice, "voice_support", "Voice Support", "system")
+            ConfigEntry(voice, "example_preview", "Example Preview", "system")
         )
         code = self.call(entry_id=voice, system_entry=True).data["change_code"]
         result = self.call(entry_id=voice, change_code=code, system_entry=True)
@@ -292,7 +292,7 @@ class DeleteTest(EntryToolCase):
         # The change code alone does not lift the refusal: each call names the source.
         voice = "01JVOICE00000000000000001"
         self.hass.entries.append(
-            ConfigEntry(voice, "voice_support", "Voice Support", "system")
+            ConfigEntry(voice, "example_preview", "Example Preview", "system")
         )
         code = self.call(entry_id=voice, system_entry=True).data["change_code"]
         result = self.call(entry_id=voice, change_code=code)
@@ -390,8 +390,9 @@ class TitleDryRunTest(TitleCase):
         self.assertIs(result.data["dry_run"], True)
         self.assertEqual(result.data["entry_id"], FIRST)
         self.assertEqual(result.data["domain"], "template")
-        self.assertEqual(result.data["title_now"], "Zero Reading")
-        self.assertEqual(result.data["title_after"], NEW_TITLE)
+        self.assertEqual(result.data["now"], {"title": "Zero Reading"})
+        self.assertEqual(result.data["new"], {"title": NEW_TITLE})
+        self.assertIs(result.data["reloads"], False)
         self.assertRegex(result.data["change_code"], r"^[0-9a-f]{16}$")
         self.assertTrue(result.data["next"].startswith(const.SHOW_TEXT))
         self.assertIn(result.data["change_code"], result.data["next"])
@@ -457,23 +458,26 @@ class TitleChangeTest(TitleCase):
                 "done": True,
                 "entry_id": FIRST,
                 "domain": "template",
-                "title_before": "Zero Reading",
-                "title": NEW_TITLE,
+                "before": {"title": "Zero Reading"},
+                "after": {"title": NEW_TITLE},
+                "reloaded": False,
+                "require_restart": False,
             },
         )
         self.assertEqual(self.titles(), {**TITLES, FIRST: NEW_TITLE})
         # The UI's command sends only the title, and so does the tool.
         self.assertEqual(self.hass.entry_updates, [(FIRST, {"title": NEW_TITLE})])
+        self.assertEqual(self.hass.entry_reloads, [])
         (path,) = self.record_files()
         self.assertEqual(result.data["record"], str(path))
-        self.assertIn("config_entry_title", path.name)
+        self.assertIn("config_entry_update", path.name)
         kept = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(
             (kept["tool"], kept["user_id"], kept["kind"], kept["id"]),
             (
                 "config_tools__update_config_entry",
                 "user-1",
-                "config_entry_title",
+                "config_entry_update",
                 FIRST,
             ),
         )
@@ -590,6 +594,194 @@ class TitleChangeTest(TitleCase):
         self.assertEqual(len(self.record_files()), 1)
 
 
+LOADED = SimpleNamespace(value="loaded")
+FAILED_UNLOAD = SimpleNamespace(value="failed_unload")
+
+
+class SystemOptionTest(TitleCase):
+    """The update tool with the two system options, alone and with a title."""
+
+    def test_dry_run_of_polling_on_a_loaded_entry_says_that_it_reloads(self) -> None:
+        self.hass.entries[0].state = LOADED
+        result = self.rename(entry_id=FIRST, pref_disable_polling=True)
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(result.data["now"], {"pref_disable_polling": False})
+        self.assertEqual(result.data["new"], {"pref_disable_polling": True})
+        self.assertIs(result.data["reloads"], True)
+        self.assertIn(result.data["change_code"], result.data["next"])
+        self.assertIn("pref_disable_polling True", result.data["next"])
+        self.assertEqual(self.hass.entry_updates, [])
+        self.assertEqual(self.record_files(), [])
+
+    def test_polling_change_reloads_a_loaded_entry_after_the_record(self) -> None:
+        self.hass.entries[0].state = LOADED
+        code = self.rename(entry_id=FIRST, pref_disable_polling=True).data[
+            "change_code"
+        ]
+        result = self.rename(
+            entry_id=FIRST, pref_disable_polling=True, change_code=code
+        )
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(
+            {key: value for key, value in result.data.items() if key != "record"},
+            {
+                "done": True,
+                "entry_id": FIRST,
+                "domain": "template",
+                "before": {"pref_disable_polling": False},
+                "after": {"pref_disable_polling": True},
+                "reloaded": True,
+                "require_restart": False,
+            },
+        )
+        self.assertIs(self.hass.entries[0].pref_disable_polling, True)
+        self.assertEqual(
+            self.hass.entry_updates, [(FIRST, {"pref_disable_polling": True})]
+        )
+        self.assertEqual(self.hass.entry_reloads, [FIRST])
+        self.assertIn(f"config_tools reload config entry {FIRST}", self.hass.task_names)
+        (path,) = self.record_files()
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            (kept["before"], kept["after"]),
+            (
+                {"domain": "template", "pref_disable_polling": False},
+                {"domain": "template", "pref_disable_polling": True},
+            ),
+        )
+
+    def test_polling_change_of_an_entry_that_is_not_loaded_reloads_nothing(
+        self,
+    ) -> None:
+        dry = self.rename(entry_id=FIRST, pref_disable_polling=True)
+        self.assertIs(dry.data["reloads"], False)
+        result = self.rename(
+            entry_id=FIRST,
+            pref_disable_polling=True,
+            change_code=dry.data["change_code"],
+        )
+        self.assertIs(result.data["done"], True)
+        self.assertIs(result.data["reloaded"], False)
+        self.assertEqual(self.hass.entry_reloads, [])
+
+    def test_reload_that_fails_to_unload_asks_for_a_restart(self) -> None:
+        # Core's command answers so when the reload leaves the state failed_unload
+        # (components/config/config_entries.py lines 572 to 580 of 2026.12.2).
+        self.hass.entries[0].state = LOADED
+        self.hass.reload_result = False
+        self.hass.reload_leaves = FAILED_UNLOAD
+        code = self.rename(entry_id=FIRST, pref_disable_polling=True).data[
+            "change_code"
+        ]
+        result = self.rename(
+            entry_id=FIRST, pref_disable_polling=True, change_code=code
+        )
+        self.assertFalse(result.error, result.data)
+        self.assertIs(result.data["require_restart"], True)
+        self.assertIs(result.data["reloaded"], False)
+
+    def test_reload_that_raises_keeps_the_change_and_gives_the_reason(self) -> None:
+        self.hass.entries[0].state = LOADED
+        self.hass.reload_fault = HomeAssistantError("the setup is in progress")
+        code = self.rename(entry_id=FIRST, pref_disable_polling=True).data[
+            "change_code"
+        ]
+        result = self.rename(
+            entry_id=FIRST, pref_disable_polling=True, change_code=code
+        )
+        self.assertTrue(result.error)
+        self.assertEqual(result.data["reload_error"], "the setup is in progress")
+        self.assertIn("holds the change", result.data["error"])
+        self.assertIs(self.hass.entries[0].pref_disable_polling, True)
+        self.assertEqual(len(self.record_files()), 1)
+
+    def test_new_entities_change_reloads_nothing(self) -> None:
+        self.hass.entries[0].state = LOADED
+        dry = self.rename(entry_id=FIRST, pref_disable_new_entities=True)
+        self.assertIs(dry.data["reloads"], False)
+        result = self.rename(
+            entry_id=FIRST,
+            pref_disable_new_entities=True,
+            change_code=dry.data["change_code"],
+        )
+        self.assertIs(result.data["done"], True)
+        self.assertIs(self.hass.entries[0].pref_disable_new_entities, True)
+        self.assertEqual(self.hass.entry_reloads, [])
+
+    def test_title_and_both_options_change_in_one_update(self) -> None:
+        given = {
+            "title": NEW_TITLE,
+            "pref_disable_polling": True,
+            "pref_disable_new_entities": True,
+        }
+        dry = self.rename(entry_id=FIRST, **given)
+        self.assertEqual(
+            dry.data["now"],
+            {
+                "title": "Zero Reading",
+                "pref_disable_polling": False,
+                "pref_disable_new_entities": False,
+            },
+        )
+        self.assertEqual(dry.data["new"], given)
+        result = self.rename(
+            entry_id=FIRST, change_code=dry.data["change_code"], **given
+        )
+        self.assertIs(result.data["done"], True)
+        self.assertEqual(self.hass.entry_updates, [(FIRST, given)])
+        self.assertEqual(result.data["after"], given)
+
+    def test_call_with_no_change_is_refused(self) -> None:
+        result = self.rename(entry_id=FIRST)
+        self.assertTrue(result.error)
+        self.assertIn("at least one", result.data["error"])
+
+    def test_option_that_the_entry_holds_already_is_refused(self) -> None:
+        result = self.rename(entry_id=FIRST, pref_disable_new_entities=False)
+        self.assertTrue(result.error)
+        self.assertIn("pref_disable_new_entities", result.data["error"])
+        self.assertIn("already", result.data["error"])
+
+    def test_option_that_changed_after_the_dry_run_stays(self) -> None:
+        code = self.rename(entry_id=FIRST, title=NEW_TITLE).data["change_code"]
+        self.hass.entries[0].pref_disable_polling = True
+        changed = self.rename(
+            entry_id=FIRST,
+            title=NEW_TITLE,
+            pref_disable_polling=False,
+            change_code=code,
+        )
+        self.assertTrue(changed.error)
+        self.assertIn("not the code of this change", changed.data["error"])
+        code = self.rename(entry_id=FIRST, pref_disable_polling=False).data[
+            "change_code"
+        ]
+        self.hass.entries[0].pref_disable_polling = False
+        result = self.rename(
+            entry_id=FIRST, pref_disable_polling=False, change_code=code
+        )
+        self.assertTrue(result.error)
+        self.assertIn("already", result.data["error"])
+        self.assertEqual(self.record_files(), [])
+
+    def test_option_that_changes_while_the_record_is_written_stays(self) -> None:
+        code = self.rename(entry_id=FIRST, pref_disable_polling=True).data[
+            "change_code"
+        ]
+
+        def change_in_the_ui() -> None:
+            self.hass.entries[0].pref_disable_polling = True
+
+        self.hass.after_executor["write_record"] = change_in_the_ui
+        result = self.rename(
+            entry_id=FIRST, pref_disable_polling=True, change_code=code
+        )
+        self.assertTrue(result.error)
+        self.assertIn("while the tool wrote its record", result.data["error"])
+        self.assertEqual(self.hass.entry_updates, [])
+        self.assertEqual(self.record_files(), [])
+
+
 class ToolTest(unittest.TestCase):
     """What the tools say of themselves."""
 
@@ -630,8 +822,19 @@ class ToolTest(unittest.TestCase):
         keys = {marker.key: type(marker).__name__ for marker in tool.parameters.schema}
         self.assertEqual(
             keys,
-            {"entry_id": "Required", "title": "Required", "change_code": "Optional"},
+            {
+                "entry_id": "Required",
+                "title": "Optional",
+                "pref_disable_polling": "Optional",
+                "pref_disable_new_entities": "Optional",
+                "change_code": "Optional",
+            },
         )
+
+    def test_update_tool_names_both_system_options(self) -> None:
+        description = entry_tools.UpdateConfigEntryTool.description
+        for text in ("pref_disable_polling", "pref_disable_new_entities", "reloads"):
+            self.assertIn(text, description)
 
     def test_title_tool_says_that_it_changes_no_other_name(self) -> None:
         description = entry_tools.UpdateConfigEntryTool.description

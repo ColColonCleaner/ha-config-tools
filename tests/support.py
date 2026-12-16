@@ -983,6 +983,23 @@ class BlueprintFolder:
     async def async_reset_cache(self) -> None:
         self.resets += 1
 
+    async def async_get_blueprints(self) -> dict[str, Any]:
+        """Return each blueprint file in the folder by its path, or the fault of its load.
+
+        Core keys each one by its path in the folder (components/blueprint/models.py,
+        `_load_blueprints`), and a POSIX host writes it with `/`.
+        """
+        folder = self.blueprint_folder
+        found: dict[str, Any] = {}
+        files = sorted(folder.glob("**/*.yaml")) if folder.is_dir() else []
+        for file in files:
+            path = file.relative_to(folder).as_posix()
+            try:
+                found[path] = await self.async_get_blueprint(path)
+            except BlueprintException as error:
+                found[path] = error
+        return found
+
     async def async_get_blueprint(self, path: str) -> Blueprint:
         try:
             text = (self.blueprint_folder / path).read_text(encoding="utf-8")
@@ -1245,6 +1262,7 @@ def install_stand_ins() -> None:
     util_yaml.load_yaml = _load_yaml
     util_yaml.parse_yaml = _parse_yaml
     util_yaml.dump = _dump
+    util_yaml.Input = Input
 
     _module("homeassistant.components.frontend").async_panel_exists = _panel_exists
     blueprint = _module("homeassistant.components.blueprint")
@@ -1325,6 +1343,10 @@ class ConfigEntry:
     options: dict[str, Any] = field(default_factory=dict)
     # Stand-in for ConfigEntryState: an object with `value`, or None.
     state: Any = None
+    # The entry's two system options, which core sets to False for a new entry
+    # (config_entries.py, ConfigEntry.__init__ in 2026.12.2).
+    pref_disable_new_entities: bool = False
+    pref_disable_polling: bool = False
 
 
 @dataclass(slots=True)
@@ -1441,6 +1463,12 @@ class Hass:
         # what an update raises.
         self.entry_updates: list[tuple[str, dict[str, Any]]] = []
         self.update_fault: Exception | None = None
+        # Each reload of a config entry by its entry ID, what a reload returns, the
+        # state that it leaves, and what it raises.
+        self.entry_reloads: list[str] = []
+        self.reload_result = True
+        self.reload_leaves: Any = None
+        self.reload_fault: Exception | None = None
         self.config_entries = SimpleNamespace(
             async_loaded_entries=lambda domain: (
                 [object()] * loaded_entries if domain == PACKAGE_NAME else []
@@ -1449,6 +1477,7 @@ class Hass:
             async_get_entry=self._entry,
             async_remove=self._async_remove,
             async_update_entry=self._update_entry,
+            async_reload=self._async_reload_entry,
         )
 
     async def _user(self, user_id: str) -> Any:
@@ -1476,6 +1505,16 @@ class Hass:
             device for device in self.device_registry.devices if device.config_entries
         ]
         return {"require_restart": False}
+
+    async def _async_reload_entry(self, entry_id: str) -> bool:
+        """Stand-in for the reload of a config entry: an unload, then a setup."""
+        self.entry_reloads.append(entry_id)
+        if self.reload_fault is not None:
+            raise self.reload_fault
+        entry = self._entry(entry_id)
+        if entry is not None and self.reload_leaves is not None:
+            entry.state = self.reload_leaves
+        return self.reload_result
 
     def _update_entry(self, entry: ConfigEntry, **changes: Any) -> bool:
         """Stand-in for the update of a config entry, which is no coroutine.

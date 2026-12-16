@@ -1,7 +1,7 @@
 {
   "domain": "config_tools",
   "name": "Config Tools",
-  "after_dependencies": ["llm", "recorder", "search", "template"],
+  "after_dependencies": ["llm", "recorder", "search", "template", "trace"],
   "categories": ["ai_voice.ai_models"],
   "codeowners": ["@ColColonCleaner"],
   "config_flow": true,

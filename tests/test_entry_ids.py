@@ -175,5 +175,39 @@ class CheckTitleTest(unittest.TestCase):
         self.assertEqual(entry_ids.check_title("demo lamp", "Demo Lamp"), "Demo Lamp")
 
 
+class CheckChangesTest(unittest.TestCase):
+    """The values that a tool changes for an entry: a title and the system options."""
+
+    NOW: ClassVar[dict[str, object]] = {
+        "title": "Demo Lamp",
+        "pref_disable_polling": False,
+        "pref_disable_new_entities": False,
+    }
+
+    def error(self, given: dict[str, object]) -> str:
+        with self.assertRaises(entry_ids.TitleRefused) as caught:
+            entry_ids.check_changes(self.NOW, given)
+        return str(caught.exception)
+
+    def test_each_given_field_in_the_order_of_the_fields(self) -> None:
+        self.assertEqual(
+            entry_ids.check_changes(
+                self.NOW, {"pref_disable_polling": True, "title": "Demo Lamp 2"}
+            ),
+            {"title": "Demo Lamp 2", "pref_disable_polling": True},
+        )
+
+    def test_no_field_is_refused(self) -> None:
+        self.assertIn("at least one", self.error({}))
+
+    def test_option_that_the_entry_holds_already_is_refused(self) -> None:
+        text = self.error({"title": "Demo Lamp 2", "pref_disable_polling": False})
+        self.assertIn("pref_disable_polling", text)
+        self.assertIn("already", text)
+
+    def test_title_keeps_its_own_checks(self) -> None:
+        self.assertIn("a character other than a space", self.error({"title": " "}))
+
+
 if __name__ == "__main__":
     unittest.main()

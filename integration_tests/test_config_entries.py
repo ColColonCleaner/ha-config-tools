@@ -223,7 +223,9 @@ class ConfigEntryTitleTest(unittest.TestCase):
     def test_tool_is_in_the_set_and_says_that_it_writes(self) -> None:
         tool = self.instance.tools()[UPDATE]
         self.assertIs(tool["annotations"]["readOnlyHint"], False)
-        self.assertEqual(sorted(tool["inputSchema"]["required"]), ["entry_id", "title"])
+        self.assertEqual(tool["inputSchema"]["required"], ["entry_id"])
+        for key in ("title", "pref_disable_polling", "pref_disable_new_entities"):
+            self.assertIn(key, tool["inputSchema"]["properties"])
         self.assertNotIn(UPDATE, self.instance.tools("/api/mcp/assist"))
 
     def test_dry_run_shows_both_titles_and_changes_nothing(self) -> None:
@@ -232,10 +234,64 @@ class ConfigEntryTitleTest(unittest.TestCase):
         self.assertIs(reply.data["dry_run"], True)
         self.assertEqual(reply.data["entry_id"], self.entry_id)
         self.assertEqual(reply.data["domain"], "template")
-        self.assertEqual(reply.data["title_now"], TITLE)
-        self.assertEqual(reply.data["title_after"], NEW_TITLE)
+        self.assertEqual(reply.data["now"], {"title": TITLE})
+        self.assertEqual(reply.data["new"], {"title": NEW_TITLE})
+        self.assertIs(reply.data["reloads"], False)
         self.assertRegex(reply.data["change_code"], r"^[0-9a-f]{16}$")
         self.assertEqual(self.title(), TITLE)
+
+    def entry(self) -> dict[str, Any]:
+        """Return this test's entry as the UI's endpoint lists it."""
+        (entry,) = [
+            entry
+            for entry in self.instance.entries("template")
+            if entry["entry_id"] == self.entry_id
+        ]
+        return entry
+
+    def test_system_options_change_and_polling_reloads_the_entry(self) -> None:
+        held = self.entry()
+        self.assertEqual(
+            (held["pref_disable_polling"], held["pref_disable_new_entities"]),
+            (False, False),
+        )
+        dry = self.call(entry_id=self.entry_id, pref_disable_polling=True)
+        self.assertFalse(dry.error, dry.data)
+        self.assertEqual(dry.data["now"], {"pref_disable_polling": False})
+        self.assertIs(dry.data["reloads"], True)
+        self.assertIs(self.entry()["pref_disable_polling"], False)
+        done = self.call(
+            entry_id=self.entry_id,
+            pref_disable_polling=True,
+            change_code=dry.data["change_code"],
+        )
+        self.assertFalse(done.error, done.data)
+        self.assertEqual(
+            (
+                done.data["done"],
+                done.data["after"],
+                done.data["reloaded"],
+                done.data["require_restart"],
+            ),
+            (True, {"pref_disable_polling": True}, True, False),
+        )
+        self.assertIs(self.entry()["pref_disable_polling"], True)
+        state = self.instance.wait_for_state(ENTITY)
+        assert state is not None
+        self.assertEqual(state["state"], "7")
+        new_entities = self.call(entry_id=self.entry_id, pref_disable_new_entities=True)
+        self.assertIs(new_entities.data["reloads"], False)
+        changed = self.call(
+            entry_id=self.entry_id,
+            pref_disable_new_entities=True,
+            change_code=new_entities.data["change_code"],
+        )
+        self.assertFalse(changed.error, changed.data)
+        self.assertIs(changed.data["reloaded"], False)
+        self.assertIs(self.entry()["pref_disable_new_entities"], True)
+        again = self.call(entry_id=self.entry_id, pref_disable_polling=True)
+        self.assertTrue(again.error)
+        self.assertIn("already", again.data["error"])
 
     def test_change_sets_the_title_and_keeps_the_entity(self) -> None:
         registered = self.instance.registry_entry(ENTITY)
@@ -245,8 +301,8 @@ class ConfigEntryTitleTest(unittest.TestCase):
         self.assertFalse(reply.error, reply.data)
         self.assertIs(reply.data["done"], True)
         self.assertEqual(reply.data["entry_id"], self.entry_id)
-        self.assertEqual(reply.data["title_before"], TITLE)
-        self.assertEqual(reply.data["title"], NEW_TITLE)
+        self.assertEqual(reply.data["before"], {"title": TITLE})
+        self.assertEqual(reply.data["after"], {"title": NEW_TITLE})
         self.assertIn(RECORDS, reply.data["record"].replace("\\", "/"))
         self.assertIn(self.entry_id, reply.data["record"])
         self.assertEqual(self.title(), NEW_TITLE)

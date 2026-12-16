@@ -1,7 +1,8 @@
 """The tools for the config entries of Home Assistant.
 
 One tool deletes one config entry: a helper, or one setup of an integration. One tool
-changes the title of one config entry. The module entries holds what the tools do.
+changes one config entry's title and its two system options. The module entries holds
+what the tools do.
 """
 
 from __future__ import annotations
@@ -20,9 +21,10 @@ from .entries import (
     SYSTEM_SOURCE,
     async_delete,
     async_plan_delete,
-    async_plan_title,
-    async_set_title,
+    async_plan_update,
+    async_update,
 )
+from .entry_ids import UPDATE_FIELDS
 from .records import RecordError
 from .tools import CHANGE_CODE_TEXT, WRITES, CheckedTool
 
@@ -50,6 +52,15 @@ TITLE_TEXT = (
     "The entry's new title, which the UI shows for the entry on its integration's "
     "page. It needs a character other than a space, and it must differ from the "
     "title now."
+)
+POLLING_TEXT = (
+    "True to stop the entry's polling, so its entities update only at a push or at "
+    "the action homeassistant.update_entity. False to poll again. A change on a "
+    "loaded entry reloads the entry."
+)
+NEW_ENTITIES_TEXT = (
+    "True so that each new entity that the entry adds starts disabled. False so that "
+    "a new entity starts enabled."
 )
 
 
@@ -145,32 +156,42 @@ class DeleteConfigEntryTool(CheckedTool):
 
 
 class UpdateConfigEntryTool(CheckedTool):
-    """Change the title of one config entry."""
+    """Change the title or the system options of one config entry."""
 
     name = f"{TOOL_PREFIX}update_config_entry"
-    title = "Change a config entry's title"
+    title = "Change a config entry"
     description = (
-        "Changes the title of one config entry: a helper, or one setup of an "
-        "integration, as the UI's menu item Rename for the entry does. The tool "
-        "changes only the title. The change itself changes no device name, no entity "
-        "name and no entity ID: Home Assistant keeps each of them in its registries, "
-        "apart from the entry. An integration that names a device or an entity with "
-        "the entry's title gives it the new title at the entry's next setup, such as "
-        "at a restart, and a name that a user gave it stays. After the change, Home "
-        "Assistant runs the entry's update listeners, and some integrations reload "
-        "their entry then. A call with no change code is a dry run: it changes "
-        "nothing, and returns the title now, the title after, the entry's domain and "
-        "a change code. To make the change, call again with the same entry, the same "
-        "title and that change code. The call is refused when the entry's title "
-        "changed after the dry run. A record file keeps the title from before the "
-        "change. " + SHOW_TEXT
+        "Changes one config entry, a helper or one setup of an integration: its "
+        "title, as the UI's menu item Rename does, and its two system options, as the "
+        "UI's menu item System options does. pref_disable_polling true stops the "
+        "entry's polling, and pref_disable_new_entities true makes each new entity "
+        "that the entry adds start disabled. A call gives a title, an option or more, "
+        "and each given value must differ from the value now. When "
+        "pref_disable_polling changes on a loaded entry, Home Assistant reloads the "
+        "entry, as its own command does, and the result says whether the reload "
+        "passed and whether a restart is needed. A title change changes no device "
+        "name, no entity name and no entity ID: Home Assistant keeps each of them in "
+        "its registries, apart from the entry. An integration that names a device or "
+        "an entity with the entry's title gives it the new title at the entry's next "
+        "setup, such as at a restart, and a name that a user gave it stays. After the "
+        "change, Home Assistant runs the entry's update listeners, and some "
+        "integrations reload their entry then. A call with no change code is a dry "
+        "run: it changes nothing, and returns the given values now and after, the "
+        "entry's domain, whether the change reloads the entry, and a change code. To "
+        "make the change, call again with the same entry, the same values and that "
+        "change code. The call is refused when a given value changed after the dry "
+        "run. A record file keeps the values from before the change. " + SHOW_TEXT
     )
     integration = DOMAIN
     annotations = WRITES
     parameters = probatio.Schema(
         {
             probatio.Required("entry_id", description=ENTRY_TEXT): str,
-            probatio.Required("title", description=TITLE_TEXT): str,
+            probatio.Optional("title", description=TITLE_TEXT): str,
+            probatio.Optional("pref_disable_polling", description=POLLING_TEXT): bool,
+            probatio.Optional(
+                "pref_disable_new_entities", description=NEW_ENTITIES_TEXT
+            ): bool,
             probatio.Optional("change_code", description=CHANGE_CODE_TEXT): str,
         }
     )
@@ -178,45 +199,60 @@ class UpdateConfigEntryTool(CheckedTool):
     async def async_run(
         self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
     ) -> ToolResult:
-        """Plan the title change, and make it when the call holds the plan's code."""
+        """Plan the update, and make it when the call holds the plan's code."""
         given: str = arguments["entry_id"]
-        title: str = arguments["title"]
+        fields = {key: arguments[key] for key in UPDATE_FIELDS if key in arguments}
         code: str | None = arguments.get("change_code")
         try:
             if code is None:
-                change = await async_plan_title(hass, given, title)
+                change = await async_plan_update(hass, given, fields)
+                values = ", ".join(
+                    f"{key} {value!r}" for key, value in change.new.items()
+                )
                 planned: dict[str, Any] = {
                     "dry_run": True,
                     "entry_id": change.entry_id,
                     "domain": change.domain,
-                    "title_now": change.now,
-                    "title_after": change.new,
+                    "now": change.now,
+                    "new": change.new,
+                    "reloads": change.reloads,
                     "change_code": change.code,
                     "next": f"{SHOW_TEXT} To make this change, call this tool again "
-                    f"with the entry_id {change.entry_id!r}, the same title and "
+                    f"with the entry_id {change.entry_id!r}, {values} and "
                     f"change_code {change.code!r}.",
                 }
                 return ToolResult(data=planned)
-            applied = await async_set_title(
-                hass, given, title, code, tool=self.name, context=llm_context.context
+            applied = await async_update(
+                hass, given, fields, code, tool=self.name, context=llm_context.context
             )
         except (WriteRefused, RecordError) as error:
             return _refused(error)
-        as_asked = applied.after == title
+        as_asked = applied.after == fields
         done: dict[str, Any] = {
             "done": as_asked,
             "entry_id": applied.entry_id,
             "domain": applied.domain,
-            "title_before": applied.before,
-            "title": applied.after,
+            "before": applied.before,
+            "after": applied.after,
+            "reloaded": applied.reloaded,
+            "require_restart": applied.require_restart,
             "record": applied.record_path,
         }
+        errors: list[str] = []
         if not as_asked:
-            done["error"] = (
-                "Home Assistant holds another title for the entry than this call set. "
-                "The record holds the title from before."
+            errors.append(
+                "Home Assistant holds other values for the entry than this call set. "
+                "The record holds the values from before."
             )
-        return ToolResult(data=done, error=not as_asked)
+        if applied.reload_error is not None:
+            done["reload_error"] = applied.reload_error
+            errors.append(
+                "The entry holds the change, and its reload after the change failed, "
+                "so the entry can still poll as before. Reload the entry in the UI."
+            )
+        if errors:
+            done["error"] = " ".join(errors)
+        return ToolResult(data=done, error=bool(errors))
 
 
 def entry_tools() -> list[llm.Tool]:

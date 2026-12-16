@@ -25,7 +25,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__prove_conversion` | Makes the helpers of a YAML filter sensor beside that sensor, so that both run side by side for a comparison. |
 | `config_tools__convert_entities` | Makes the helpers of a plan, each with the entity ID and the settings of its YAML entity. |
 | `config_tools__delete_config_entry` | Deletes one config entry: a helper, or one setup of an integration, with each entity of it. |
-| `config_tools__update_config_entry` | Changes the title of one config entry, as the UI's menu item **Rename** does. It changes no device name and no entity name. |
+| `config_tools__update_config_entry` | Changes one config entry's title, as the UI's menu item **Rename** does, and its two system options, polling and new entities, as the menu item **System options** does. It changes no device name and no entity name. |
 | `config_tools__set_exposure` | Exposes entities to one assistant, or hides them from it. Its dry run reads the exposure of each entity. |
 | `config_tools__set_category` | Sets the category of one automation, script, scene or helper, and makes a category of a new name. |
 | `config_tools__list_helpers` | Returns each helper of one kind that has no config entry: a counter, a timer, a schedule, or an input helper, which has six kinds. It only reads. |
@@ -42,10 +42,18 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__list_entities` | Returns the entities in the entity registry that pass filters, such as an integration, an area, a device class or a unit, each with its device and its area. On request, it adds the deleted entries that core keeps, and the ID that core would give each entity now. It only reads. |
 | `config_tools__get_logbook` | Returns the logbook entries in a span of time as CSV text, each with its cause: a user, an automation or an action. On request, it adds each action call with its data. A value that looks like a secret shows as `***`. It only reads. |
 | `config_tools__rank_state_rows` | Ranks entities by their state rows in the recorder's database, largest first: over the whole database with their bytes, or in a span of time. It only reads. |
+| `config_tools__find_config_parts` | Finds the triggers, conditions, actions, choose options, script fields, scene entities and blueprint inputs across the automations, scripts, scenes and blueprints that hold given entity IDs, domains, actions, keys or text, each with its JSON Pointer. It only reads. |
+| `config_tools__get_trace_steps` | Returns chosen steps from one stored run of an automation or a script, by their paths or by the variables that they changed, in the form of Home Assistant's own tool `trace__get_trace`. It only reads. |
 
 The tools for automations, scripts and scenes find only an item that a UI editor holds. An item in another YAML file, such as a package, is not in the editor's file.
 
-Home Assistant's own tools `blueprint__list_blueprints` and `blueprint__get_blueprint` list the blueprints and read one, so this integration has no tool that reads a blueprint.
+Home Assistant's own tools `blueprint__list_blueprints` and `blueprint__get_blueprint` list the blueprints and read one, so this integration has no tool that reads a whole blueprint. `config_tools__find_config_parts` finds parts in them, as it does in the automations, scripts and scenes.
+
+### How a tool finds parts of an item
+
+`config_tools__find_config_parts` searches the items in the UI editors' files and the blueprints, with the rules of `config_tools__find_dashboard_parts`. A part is the item itself, a trigger, a condition, an action, an option in a `choose` action, a script's field, a scene's entity, or a blueprint's input. A part matches on its own content, without the parts inside it, so a `choose` action does not match for the actions in its options. Each match names its item, its JSON Pointer in the item, its part kind and its type, such as `state` for a trigger or `light.turn_on` for an action. The filter `actions` takes an action, such as `hassio.host_reboot`, or a domain, such as `hassio`. A blueprint's `!input` tag reads as the text `!input` and the input's name.
+
+`config_tools__get_trace_steps` calls Home Assistant's own tool `trace__get_trace`, so a trace ID and each step's fields are the same there. It returns only the steps at given paths, such as `action/2` with each step inside it, or only the steps that changed given variables, each with only those variables. A run with a large trigger can exceed 200,000 characters in the whole form.
 
 ### How a tool names a part of a dashboard
 
@@ -100,7 +108,7 @@ For a dashboard's settings, the record holds the settings before and after. The 
 
 Home Assistant makes some entries itself, with the source `system`, and the UI shows no **Delete** for them. Core makes some of them again at each start, such as the backup entry, so the tool refuses such an entry by default. An integration can also make such an entry only while it holds no entry, such as the Voice support integration when its preview feature turns on. To replace that entry with an entry that you set up yourself, set `system_entry` to `true` in both calls. The dry run then warns that the integration can make the entry again, such as at the next start, unless another entry of that integration exists then.
 
-`config_tools__update_config_entry` also works in two calls. It takes the entry in the same two forms, and the new title. Its dry run returns the title now, the title after, the entry's domain and a change code. The change sets the title as the UI's menu item **Rename** does, and its record keeps the title from before the change. The tool refuses a title with no character other than a space, and the title that the entry holds already.
+`config_tools__update_config_entry` also works in two calls. It takes the entry in the same two forms, and one or more new values: the title, `pref_disable_polling` and `pref_disable_new_entities`. The two options are what the UI's menu item **System options** changes: `pref_disable_polling` true stops the entry's polling, and `pref_disable_new_entities` true makes each new entity that the entry adds start disabled. Its dry run returns the given values now and after, the entry's domain, whether the change reloads the entry, and a change code. The change sets the values as Home Assistant's own command does, and its record keeps the values from before the change. The tool refuses a title with no character other than a space, and each value that the entry holds already. When `pref_disable_polling` changes on a loaded entry, Home Assistant's command reloads the entry, and so does the tool. Its result then says whether the reload passed, and whether Home Assistant needs a restart because the entry did not unload.
 
 A title change changes no device name, no entity name and no entity ID. Home Assistant keeps each of them in its registries, apart from the entry. Some integrations name a device or an entity with the entry's title when they set up the entry. Such a device or entity gets the new title at the entry's next setup, such as at a restart. A name that you gave it stays. After the change, Home Assistant runs the entry's update listeners, as after a rename in the UI, and some integrations reload their entry then.
 

@@ -50,6 +50,7 @@ from homeassistant.util.yaml import dump, load_yaml
 from .const import DOMAIN
 from .items import (
     AUTOMATION_KEY_ORDER,
+    ID_KEY,
     SCENE_KEY_ORDER,
     find_by_id,
     find_by_key,
@@ -212,6 +213,31 @@ def _write_if_unchanged(path: str, keyed: bool, expected: Any, content: Any) -> 
 async def _async_content(hass: HomeAssistant, kind: Kind, strict: bool = False) -> Any:
     path = hass.config.path(kind.path)
     return await hass.async_add_executor_job(_read_content, path, kind.keyed, strict)
+
+
+async def async_items(
+    hass: HomeAssistant, kind: Kind
+) -> list[tuple[str | None, dict[str, Any]]]:
+    """Return each item in the kind's UI file, with its key, in the file's order.
+
+    The key is an item's ID, or its object ID in a keyed file. An item with no ID has
+    the key None. A file that does not parse raises WriteRefused.
+    """
+    content = await _async_content(hass, kind)
+    if kind.keyed:
+        return [
+            (str(key), item) for key, item in content.items() if isinstance(item, dict)
+        ]
+    return [
+        (str(item[ID_KEY]) if ID_KEY in item else None, item)
+        for item in content
+        if isinstance(item, dict)
+    ]
+
+
+def entity_id_of(hass: HomeAssistant, kind: Kind, key: str) -> str | None:
+    """Return the entity ID that the entity registry holds for an item, or None."""
+    return _entity_id(hass, kind, key)
 
 
 def _find(kind: Kind, content: Any, key: str) -> dict[str, Any] | None:

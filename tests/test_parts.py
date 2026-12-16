@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any, ClassVar
 import unittest
 
 from support import load
@@ -175,6 +176,94 @@ class FilterTest(unittest.TestCase):
 
     def test_no_filter_matches_each_part(self) -> None:
         self.assertEqual(len(self._find()), 11)
+
+
+class LayoutTest(unittest.TestCase):
+    """The search over a layout other than a dashboard's, as the item search uses it."""
+
+    LAYOUT = parts.Layout(
+        lists={"steps": "step"},
+        ones={"step": "step"},
+        keyed={"members": "member"},
+        within={"member": parts.Layout(keyed={"members": "member"})},
+    )
+    CONFIG: ClassVar[dict[str, Any]] = {
+        "mode": "queued",
+        "steps": [
+            {"call": "light.turn_on", "target": {"entity_id": "light.example_lamp"}},
+            {"wait": 5, "step": {"call": "fan.turn_off"}},
+        ],
+        "members": {
+            "light.example_lamp": {"state": "on"},
+            "group_one": {"members": {"fan.example_fan": "off"}, "steps": [1]},
+        },
+    }
+
+    def walk(self) -> list[Any]:
+        return list(parts.walk(self.CONFIG, self.LAYOUT, "item"))
+
+    def test_walk_names_each_part_with_its_kind_and_its_key(self) -> None:
+        self.assertEqual(
+            [(part.pointer, part.kind, part.name) for part in self.walk()],
+            [
+                ("", "item", None),
+                ("/steps/0", "step", None),
+                ("/steps/1", "step", None),
+                ("/steps/1/step", "step", None),
+                ("/members/light.example_lamp", "member", "light.example_lamp"),
+                ("/members/group_one", "member", "group_one"),
+                (
+                    "/members/group_one/members/fan.example_fan",
+                    "member",
+                    "fan.example_fan",
+                ),
+            ],
+        )
+
+    def test_layout_within_a_kind_holds_only_its_own_part_keys(self) -> None:
+        # Inside a member, a list "steps" is content, not parts.
+        group = next(part for part in self.walk() if part.name == "group_one")
+        self.assertEqual(parts.content(group, self.LAYOUT), {"steps": [1]})
+
+    def test_own_content_of_the_item_leaves_out_each_part(self) -> None:
+        (item,) = [part for part in self.walk() if part.kind == "item"]
+        self.assertEqual(parts.content(item, self.LAYOUT), {"mode": "queued"})
+
+    def test_a_part_key_matches_the_entity_filter_and_the_text(self) -> None:
+        filters = parts.Filters(entities=frozenset({"fan.example_fan"}))
+        found = [
+            part.pointer
+            for part in self.walk()
+            if parts.matches(part, filters, self.LAYOUT)
+        ]
+        self.assertEqual(found, ["/members/group_one/members/fan.example_fan"])
+        text = parts.Filters(text="EXAMPLE_LAMP")
+        self.assertEqual(
+            [
+                part.pointer
+                for part in self.walk()
+                if parts.matches(part, text, self.LAYOUT)
+            ],
+            ["/steps/0", "/members/light.example_lamp"],
+        )
+
+    def test_key_value_and_domain_on_the_own_content(self) -> None:
+        mode = parts.Filters(key="mode", has_value=True, value="queued")
+        self.assertEqual(
+            [p.pointer for p in self.walk() if parts.matches(p, mode, self.LAYOUT)],
+            [""],
+        )
+        domain = parts.Filters(domains=frozenset({"fan"}))
+        self.assertEqual(
+            [p.pointer for p in self.walk() if parts.matches(p, domain, self.LAYOUT)],
+            ["/steps/1/step", "/members/group_one/members/fan.example_fan"],
+        )
+
+    def test_pairs_gives_each_key_and_value_at_any_depth(self) -> None:
+        self.assertEqual(
+            list(parts.pairs({"a": {"b": 1}, "c": [{"d": 2}]})),
+            [("a", {"b": 1}), ("b", 1), ("c", [{"d": 2}]), ("d", 2)],
+        )
 
 
 class ValueTest(unittest.TestCase):

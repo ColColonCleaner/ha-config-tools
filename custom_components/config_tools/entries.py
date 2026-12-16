@@ -1,11 +1,13 @@
 """The config entries of Home Assistant: what a tool shows of one, how it deletes one,
-and how it changes the title of one.
+and how it changes one's title and system options.
 
 A config entry is one helper, or one setup of an integration. Home Assistant removes an
 entry with each of its entities, and with each device that no other entry holds, as
 the UI's menu item Delete does. A new title changes only the entry, as the UI's menu
-item Rename does. The module entry_ids holds how a caller names an entry, what a tool
-shows of it, and which title a tool sets.
+item Rename does. The two system options, pref_disable_polling and
+pref_disable_new_entities, are what the UI's dialog System options changes. The module
+entry_ids holds how a caller names an entry, what a tool shows of it, and which values a
+tool sets.
 """
 
 from __future__ import annotations
@@ -24,9 +26,10 @@ from homeassistant.loader import IntegrationNotFound, async_get_integration
 from .const import DOMAIN
 from .definitions import WriteRefused
 from .entry_ids import (
+    UPDATE_FIELDS,
     EntryNotFound,
     TitleRefused,
-    check_title,
+    check_changes,
     described,
     find_entry,
     recorded,
@@ -38,8 +41,14 @@ from .records import RECORD_FOLDER, record, record_name, remove_record, write_re
 MCP_SERVER = "mcp_server"
 # The kind of item in a record file and in its name.
 RECORD_KIND = "config_entry"
-# The kind of item in the record of a title change.
-TITLE_KIND = "config_entry_title"
+# The kind of item in the record of an update: a title or a system option.
+UPDATE_KIND = "config_entry_update"
+# The field whose change reloads a loaded entry, and the two entry states that core's
+# command reads for it (components/config/config_entries.py lines 563 to 580 of
+# 2026.12.2, and ConfigEntryState in config_entries.py).
+RELOAD_FIELD = "pref_disable_polling"
+LOADED = "loaded"
+FAILED_UNLOAD = "failed_unload"
 # The source of an entry that Home Assistant makes itself.
 SYSTEM_SOURCE = "system"
 SYSTEM_REFUSED = (
@@ -81,28 +90,37 @@ class EntryRemoved:
 
 
 @dataclass(frozen=True, slots=True)
-class TitleChange:
-    """What a title change of one config entry would change."""
+class EntryChange:
+    """What an update of one config entry would change: its title or a system option."""
 
     entry_id: str
     domain: str
-    # The entry's title now, and the title after the change.
-    now: str
-    new: str
+    # The given fields' values now, and their values after the change.
+    now: dict[str, Any]
+    new: dict[str, Any]
+    # True when the change reloads the entry, as core's command does.
+    reloads: bool
     # The change code of this change.
     code: str
 
 
 @dataclass(frozen=True, slots=True)
-class TitleApplied:
-    """A title change that is made."""
+class EntryApplied:
+    """An update that is made."""
 
     entry_id: str
     domain: str
-    before: str
-    # The title that Home Assistant holds after the change, or None with no entry.
-    after: str | None
+    before: dict[str, Any]
+    # The given fields' values that Home Assistant holds after the change, or None
+    # with no entry.
+    after: dict[str, Any] | None
     record_path: str
+    # True when the entry's reload ran and returned success.
+    reloaded: bool = False
+    # True when the reload left the entry in the state failed_unload.
+    require_restart: bool = False
+    # The reload's fault, or None.
+    reload_error: str | None = None
 
 
 def _lock(hass: HomeAssistant) -> asyncio.Lock:
@@ -151,10 +169,10 @@ async def _async_removal(
         # Core makes such an entry at each start, such as the backup entry
         # (components/backup/__init__.py), and offers no setup form for it (finding C4).
         # An integration can also make one at an event and only while it holds no
-        # entry, such as voice_support when its preview feature turns on
-        # (components/voice_support/__init__.py, _async_provision). Another entry of
-        # that integration then takes its place only after a delete, so system_entry
-        # lets a caller make that delete.
+        # entry, such as core's integration for voice support when its preview
+        # feature turns on (its function _async_provision). Another entry of that
+        # integration then takes its place only after a delete, so system_entry lets
+        # a caller make that delete.
         raise WriteRefused(SYSTEM_REFUSED)
     try:
         kind: str | None = (
@@ -274,55 +292,67 @@ async def async_delete(
     )
 
 
-async def async_plan_title(hass: HomeAssistant, given: str, title: str) -> TitleChange:
-    """Return the entry's title now and after the change, and change nothing.
+def _values(entry: ConfigEntry, fields: Any) -> dict[str, Any]:
+    """Return an entry's values now for the named fields."""
+    return {field: getattr(entry, field) for field in fields}
 
-    The code holds the entry and its title, and no option, because the change sets
-    only the title.
+
+def _loaded(entry: ConfigEntry) -> bool:
+    return getattr(entry.state, "value", None) == LOADED
+
+
+async def async_plan_update(
+    hass: HomeAssistant, given: str, fields: dict[str, Any]
+) -> EntryChange:
+    """Return the given fields' values now and after the change, and change nothing.
+
+    The code holds the entry and the given fields' values now and after, and no
+    option, because the change sets only these fields.
     """
     entry = _find(hass, given)
     try:
-        new = check_title(entry.title, title)
+        new = check_changes(_values(entry, UPDATE_FIELDS), fields)
     except TitleRefused as error:
         raise WriteRefused(str(error)) from error
-    code = write_code(
-        {"entry_id": entry.entry_id, "domain": entry.domain, "title": entry.title},
-        {"title": new},
-    )
-    return TitleChange(
+    now = _values(entry, new)
+    code = write_code({"entry_id": entry.entry_id, "domain": entry.domain, **now}, new)
+    return EntryChange(
         entry_id=entry.entry_id,
         domain=entry.domain,
-        now=entry.title,
+        now=now,
         new=new,
+        reloads=RELOAD_FIELD in new and _loaded(entry),
         code=code,
     )
 
 
-async def async_set_title(
+async def async_update(
     hass: HomeAssistant,
     given: str,
-    title: str,
+    fields: dict[str, Any],
     code: str,
     *,
     tool: str,
     context: Context | None,
-) -> TitleApplied:
-    """Set the entry's title, when the code is the change code of this change.
+) -> EntryApplied:
+    """Set the given fields, when the code is the change code of this change.
 
-    The UI's rename sends the command config_entries/update with the title alone
-    (components/config/config_entries.py lines 537 to 565 of 2026.12.0), and that
-    command calls async_update_entry with the title. Its reload runs only for a change
-    of pref_disable_polling (lines 572 to 580). So this call of async_update_entry
-    does what the command does for a title. Core then saves the entries and runs the
-    entry's update listeners (config_entries.py lines 2849 to 2908).
+    The UI's rename and its system options dialog send the command
+    config_entries/update with the fields to change (components/config/config_entries.py
+    lines 537 to 582 of 2026.12.2). That command calls async_update_entry with them, and
+    then reloads the entry when pref_disable_polling changed on an entry that was
+    loaded. A reload that returns False on an entry in the state failed_unload asks for
+    a restart. So this call of async_update_entry, and the reload after it, do what the
+    command does. Core saves the entries and runs the entry's update listeners at the
+    update (config_entries.py, `_async_update_entry`).
     """
     async with _lock(hass):
-        change = await async_plan_title(hass, given, title)
+        change = await async_plan_update(hass, given, fields)
         if code != change.code:
             raise WriteRefused(
                 "The change code is not the code of this change. Either the entry's "
-                "title changed after the dry run, or this call names another entry or "
-                "another title than the dry run. Make a new dry run, and use its "
+                "values changed after the dry run, or this call names another entry or "
+                "other values than the dry run. Make a new dry run, and use its "
                 "change code."
             )
         time = datetime.datetime.now(datetime.UTC)
@@ -330,40 +360,64 @@ async def async_set_title(
             time=time,
             tool=tool,
             user_id=context.user_id if context else None,
-            kind=TITLE_KIND,
+            kind=UPDATE_KIND,
             key=change.entry_id,
-            before={"domain": change.domain, "title": change.now},
-            after={"domain": change.domain, "title": change.new},
+            before={"domain": change.domain, **change.now},
+            after={"domain": change.domain, **change.new},
         )
         record_path: str = await hass.async_add_executor_job(
             write_record,
             hass.config.path(*RECORD_FOLDER),
-            record_name(time, TITLE_KIND, change.entry_id),
+            record_name(time, UPDATE_KIND, change.entry_id),
             content,
         )
         # The record write waits in the executor, and the UI can change the entry
         # meanwhile (finding C1). From this read to the update, no step waits.
         entry = hass.config_entries.async_get_entry(change.entry_id)
-        if entry is None or entry.title != change.now:
+        if entry is None or _values(entry, change.now) != change.now:
             await hass.async_add_executor_job(remove_record, record_path)
             raise WriteRefused(
-                "The entry or its title changed while the tool wrote its record, so "
+                "The entry or its values changed while the tool wrote its record, so "
                 "the tool changed nothing. Make a new dry run, and use its change code."
             )
+        reload = RELOAD_FIELD in change.new and _loaded(entry)
         try:
-            hass.config_entries.async_update_entry(entry, title=change.new)
+            hass.config_entries.async_update_entry(entry, **change.new)
         except UnknownEntry as error:
-            # Core raises it before it changes anything (config_entries.py lines
-            # 2817 to 2818), so the record goes.
+            # Core raises it before it changes anything (config_entries.py,
+            # `_async_update_entry`), so the record goes.
             await hass.async_add_executor_job(remove_record, record_path)
             raise WriteRefused(
                 f"Home Assistant holds no config entry {change.entry_id} any more."
             ) from error
+    reloaded = restart = False
+    reload_error: str | None = None
+    if reload:
+        # Home Assistant must end a reload that it started, also when this call ends
+        # first, so the reload is a task of Home Assistant.
+        task = hass.async_create_task(
+            hass.config_entries.async_reload(change.entry_id),
+            f"{DOMAIN} reload config entry {change.entry_id}",
+        )
+        try:
+            reloaded = bool(await asyncio.shield(task))
+        except HomeAssistantError as error:
+            reload_error = str(error) or type(error).__name__
         held = hass.config_entries.async_get_entry(change.entry_id)
-    return TitleApplied(
+        restart = (
+            not reloaded
+            and reload_error is None
+            and held is not None
+            and getattr(held.state, "value", None) == FAILED_UNLOAD
+        )
+    held = hass.config_entries.async_get_entry(change.entry_id)
+    return EntryApplied(
         entry_id=change.entry_id,
         domain=change.domain,
         before=change.now,
-        after=held.title if held else None,
+        after=None if held is None else _values(held, change.new),
         record_path=record_path,
+        reloaded=reloaded,
+        require_restart=restart,
+        reload_error=reload_error,
     )
