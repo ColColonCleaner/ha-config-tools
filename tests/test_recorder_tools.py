@@ -1,4 +1,4 @@
-"""The logbook read and the state row ranking, against stand-ins for core's commands.
+"""The logbook read and the recorder usage, against stand-ins for core's commands.
 
 The stand-ins answer the commands logbook/get_events, logbook/get_action_calls and
 recorder/database_usage with the result shapes of components/logbook/processor.py and
@@ -48,8 +48,10 @@ def _mask(line: str) -> str:
     return line.replace(SECRET, "***")
 
 
-def _rows(result: Any) -> list[dict[str, str]]:
-    return list(csv.DictReader(io.StringIO(result.data["csv"])))
+def _rows(result: Any, part: str | None = None) -> list[dict[str, str]]:
+    """Return the CSV rows of a result, or of one part of it, such as entities."""
+    data = result.data if part is None else result.data[part]
+    return list(csv.DictReader(io.StringIO(data["csv"])))
 
 
 class ToolCase(unittest.TestCase):
@@ -129,7 +131,7 @@ class FrameTest(unittest.TestCase):
         tools = recorder_tools.recorder_tools()
         self.assertEqual(
             [tool.name for tool in tools],
-            ["config_tools__get_logbook", "config_tools__rank_state_rows"],
+            ["config_tools__get_logbook", "config_tools__get_recorder_usage"],
         )
         for tool in tools:
             self.assertEqual(tool.integration, const.DOMAIN)
@@ -373,8 +375,19 @@ class LogbookTest(ToolCase):
         self.assertIn("logbook/get_action_calls", result.data["error"])
 
 
-class RankTest(ToolCase):
-    """The state row ranking, from core's database report or from a count in a span."""
+USAGE = recorder_tools.GetRecorderUsageTool
+STATISTIC_COLUMNS = [
+    "statistic_id",
+    "source",
+    "statistics",
+    "statistics_short_term",
+    "statistics_bytes",
+    "statistics_short_term_bytes",
+]
+
+
+class UsageTest(ToolCase):
+    """The recorder usage, from core's database report or from a count in a span."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -382,15 +395,15 @@ class RankTest(ToolCase):
             "generated_at": "2026-12-11T22:00:00+00:00",
             "duration": 0.5,
             "total_bytes": 90000,
-            "free_bytes": 0,
-            "wal_bytes": 0,
+            "free_bytes": 1000,
+            "wal_bytes": 4000,
             "tables": [{"table": "states", "bytes": 80000}],
             "entities": [
                 {
                     "entity_id": "light.example_lamp",
                     "states": 20,
                     "states_bytes": 200,
-                    "attributes_bytes": 10,
+                    "attributes_bytes": 9000,
                 },
                 {
                     "entity_id": "sensor.example_power",
@@ -411,7 +424,42 @@ class RankTest(ToolCase):
                     "attributes_bytes": 0,
                 },
             ],
-            "statistics": [],
+            # The rows rank the meter, the voltage, the power. The bytes rank the
+            # power, the meter, the voltage.
+            "statistics": [
+                {
+                    "statistic_id": "sensor.example_power",
+                    "source": "recorder",
+                    "statistics": 100,
+                    "statistics_short_term": 900,
+                    "statistics_bytes": 1000,
+                    "statistics_short_term_bytes": 39000,
+                },
+                {
+                    "statistic_id": "sensor.example_voltage",
+                    "source": "recorder",
+                    "statistics": 50,
+                    "statistics_short_term": 2000,
+                    "statistics_bytes": 500,
+                    "statistics_short_term_bytes": 15000,
+                },
+                {
+                    "statistic_id": "example_meter:energy",
+                    "source": "example_meter",
+                    "statistics": 3000,
+                    "statistics_short_term": 0,
+                    "statistics_bytes": 30000,
+                    "statistics_short_term_bytes": 0,
+                },
+                {
+                    "statistic_id": None,
+                    "source": None,
+                    "statistics": 4,
+                    "statistics_short_term": 6,
+                    "statistics_bytes": 40,
+                    "statistics_short_term_bytes": 60,
+                },
+            ],
         }
         attributes = {
             "light.example_lamp": {},
@@ -460,17 +508,22 @@ class RankTest(ToolCase):
         _install("config_tools.recorder_counts", count_state_rows=count_state_rows)
 
     def ids(self, **arguments: Any) -> list[str]:
-        result = self.call(recorder_tools.RankStateRowsTool, **arguments)
+        result = self.call(USAGE, **arguments)
         self.assertFalse(result.error, result.data)
-        return [row["entity_id"] for row in _rows(result)]
+        return [row["entity_id"] for row in _rows(result, "entities")]
+
+    def statistic_ids(self, **arguments: Any) -> list[str]:
+        result = self.call(USAGE, include="statistics", **arguments)
+        self.assertFalse(result.error, result.data)
+        return [row["statistic_id"] for row in _rows(result, "statistics")]
 
     def test_database_report_largest_first(self) -> None:
-        result = self.call(recorder_tools.RankStateRowsTool)
+        result = self.call(USAGE)
         self.assertFalse(result.error, result.data)
         self.assertEqual(
             [message.get("refresh") for message in self.sent], [False, True]
         )
-        rows = _rows(result)
+        rows = _rows(result, "entities")
         self.assertEqual(
             rows[0],
             {
@@ -486,8 +539,98 @@ class RankTest(ToolCase):
         )
         self.assertEqual(result.data["source"], "recorder/database_usage")
         self.assertEqual(result.data["generated_at"], "2026-12-11T22:00:00+00:00")
-        self.assertEqual(result.data["rows_without_entity"], 7)
-        self.assertEqual((result.data["count"], result.data["limited"]), (3, False))
+        self.assertEqual(
+            (
+                result.data["total_bytes"],
+                result.data["free_bytes"],
+                result.data["wal_bytes"],
+            ),
+            (90000, 1000, 4000),
+        )
+        self.assertEqual(result.data["tables"], [{"table": "states", "bytes": 80000}])
+        entities = result.data["entities"]
+        self.assertEqual(entities["rows_without_entity"], 7)
+        self.assertEqual((entities["count"], entities["limited"]), (3, False))
+
+    def test_both_parts_by_default_with_the_statistics_by_rows(self) -> None:
+        result = self.call(USAGE)
+        self.assertEqual(
+            set(result.data) & {"entities", "statistics"}, {"entities", "statistics"}
+        )
+        rows = _rows(result, "statistics")
+        self.assertEqual(list(rows[0]), STATISTIC_COLUMNS)
+        self.assertEqual(
+            [row["statistic_id"] for row in rows],
+            ["example_meter:energy", "sensor.example_voltage", "sensor.example_power"],
+        )
+        self.assertEqual(
+            rows[2],
+            {
+                "statistic_id": "sensor.example_power",
+                "source": "recorder",
+                "statistics": "100",
+                "statistics_short_term": "900",
+                "statistics_bytes": "1000",
+                "statistics_short_term_bytes": "39000",
+            },
+        )
+        statistics = result.data["statistics"]
+        self.assertEqual(statistics["rows_without_statistic"], 10)
+        self.assertEqual((statistics["count"], statistics["limited"]), (3, False))
+
+    def test_include_picks_one_part(self) -> None:
+        entities = self.call(USAGE, include="entities")
+        self.assertIn("entities", entities.data)
+        self.assertNotIn("statistics", entities.data)
+        statistics = self.call(USAGE, include="statistics")
+        self.assertIn("statistics", statistics.data)
+        self.assertNotIn("entities", statistics.data)
+
+    def test_order_by_bytes(self) -> None:
+        self.assertEqual(
+            self.ids(order_by="bytes"),
+            ["light.example_lamp", "sensor.example_power", "sensor.example_voltage"],
+        )
+        self.assertEqual(
+            self.statistic_ids(order_by="bytes"),
+            ["sensor.example_power", "example_meter:energy", "sensor.example_voltage"],
+        )
+
+    def test_each_filter_on_the_statistics(self) -> None:
+        self.assertEqual(
+            self.statistic_ids(domain="example_meter"), ["example_meter:energy"]
+        )
+        self.assertEqual(
+            self.statistic_ids(domain="sensor"),
+            ["sensor.example_voltage", "sensor.example_power"],
+        )
+        # An external statistic's integration is its source, and a statistic that the
+        # recorder makes for an entity takes its entity's integration.
+        self.assertEqual(
+            self.statistic_ids(integration="example_meter"), ["example_meter:energy"]
+        )
+        self.assertEqual(
+            self.statistic_ids(integration="esphome"),
+            ["sensor.example_voltage", "sensor.example_power"],
+        )
+        self.assertEqual(self.statistic_ids(unit="W"), ["sensor.example_power"])
+        self.assertEqual(
+            self.statistic_ids(device_class="voltage"), ["sensor.example_voltage"]
+        )
+        self.assertEqual(
+            self.statistic_ids(entity_ids=["sensor.example_power"]),
+            ["sensor.example_power"],
+        )
+
+    def test_the_limit_holds_for_each_part(self) -> None:
+        result = self.call(USAGE, limit=1)
+        for part, count in (("entities", 3), ("statistics", 3)):
+            with self.subTest(part=part):
+                self.assertEqual(len(_rows(result, part)), 1)
+                self.assertEqual(
+                    (result.data[part]["count"], result.data[part]["limited"]),
+                    (count, True),
+                )
 
     def test_a_report_in_core_cache_needs_no_new_run(self) -> None:
         self.usage = self.report
@@ -511,14 +654,9 @@ class RankTest(ToolCase):
         )
         self.assertEqual(self.ids(domain="sensor", unit="W"), ["sensor.example_power"])
 
-    def test_the_limit_keeps_the_count(self) -> None:
-        result = self.call(recorder_tools.RankStateRowsTool, limit=1)
-        self.assertEqual(len(_rows(result)), 1)
-        self.assertEqual((result.data["count"], result.data["limited"]), (3, True))
-
     def test_a_span_counts_rows_in_the_recorder(self) -> None:
         result = self.call(
-            recorder_tools.RankStateRowsTool,
+            USAGE,
             start="2026-12-11T21:00:00Z",
             end="2026-12-11T23:00:00Z",
             only_states=["unavailable"],
@@ -527,7 +665,10 @@ class RankTest(ToolCase):
         self.assertEqual(self.sent, [])
         start = datetime.datetime(2026, 12, 11, 21, tzinfo=UTC).timestamp()
         self.assertEqual(self.counted, [(start, start + 7200, ["unavailable"])])
-        rows = _rows(result)
+        # A span counts the state rows only, so the result holds no statistics.
+        self.assertNotIn("statistics", result.data)
+        self.assertNotIn("rows_without_entity", result.data["entities"])
+        rows = _rows(result, "entities")
         self.assertEqual(
             rows[0],
             {
@@ -544,28 +685,61 @@ class RankTest(ToolCase):
         )
 
     def test_a_start_alone_counts_to_now(self) -> None:
-        self.call(recorder_tools.RankStateRowsTool, start="2026-12-11T21:00:00Z")
+        result = self.call(USAGE, start="2026-12-11T21:00:00Z", include="entities")
+        self.assertFalse(result.error, result.data)
         self.assertEqual(len(self.counted), 1)
         self.assertEqual(self.counted[0][2], [])
 
     def test_refusals(self) -> None:
+        span = {"start": "2026-12-11T21:00:00Z"}
         for arguments in (
             {"only_states": ["unavailable"]},
             {"end": "2026-12-11T23:00:00Z"},
             {"start": "not a time"},
             {"start": "2026-12-11T23:00:00Z", "end": "2026-12-11T22:00:00Z"},
-            {"start": "2026-12-11T21:00:00Z", "refresh": True},
+            {**span, "refresh": True},
+            {**span, "include": "statistics"},
+            {**span, "include": "both"},
+            {**span, "order_by": "bytes"},
+            {"include": "widgets"},
+            {"order_by": "size"},
         ):
             with self.subTest(arguments=arguments):
-                result = self.call(recorder_tools.RankStateRowsTool, **arguments)
+                result = self.call(USAGE, **arguments)
                 self.assertTrue(result.error)
         self.assertEqual((self.sent, self.counted), ([], []))
         self.hass.config.components = {"logbook"}
-        self.assertTrue(self.call(recorder_tools.RankStateRowsTool).error)
+        self.assertTrue(self.call(USAGE).error)
+
+    def test_description_names_each_part_and_each_input(self) -> None:
+        tool = USAGE()
+        for text in ("statistics", "short-term", "bytes", "recorder/database_usage"):
+            self.assertIn(text, tool.description)
+        keys = {marker.key for marker in tool.parameters.schema}
+        self.assertEqual(
+            keys,
+            {
+                "include",
+                "order_by",
+                "start",
+                "end",
+                "domain",
+                "integration",
+                "unit",
+                "device_class",
+                "entity_ids",
+                "only_states",
+                "refresh",
+                "limit",
+            },
+        )
+        for marker in tool.parameters.schema:
+            with self.subTest(key=marker.key):
+                self.assertTrue(marker.description)
 
     def test_a_user_who_is_no_administrator_gets_no_report(self) -> None:
         self.llm_context = SimpleNamespace(context=Context(user_id="user-2"))
-        result = self.call(recorder_tools.RankStateRowsTool)
+        result = self.call(USAGE)
         self.assertTrue(result.error)
         self.assertIn("recorder/database_usage", result.data["error"])
 
@@ -573,7 +747,7 @@ class RankTest(ToolCase):
         self.report_runs_long = True
         recorder_tools.REPORT_TIMEOUT = 0.05
         self.addCleanup(setattr, recorder_tools, "REPORT_TIMEOUT", 45)
-        result = self.call(recorder_tools.RankStateRowsTool)
+        result = self.call(USAGE)
         self.assertTrue(result.error)
         self.assertIn("did not end in 0.05 seconds", result.data["error"])
         self.assertIn("call with no refresh", result.data["error"])

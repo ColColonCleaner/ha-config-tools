@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from typing import Any, ClassVar
 import unittest
 
-from support import ConfigEntry, Context, Hass, ToolInput, load
+from support import ConfigEntry, Context, Hass, RegistryEntry, ToolInput, load
 
 const = load("const")
 lookup_tools = load("lookup_tools")
@@ -160,6 +160,54 @@ class RelatedTest(ToolCase):
                 "device": [{"id": "d-gone", "name": None}],
             },
         )
+        self.assertEqual(result.data["missing_entities"], 0)
+
+    def test_marks_each_entity_that_registry_and_states_lack(self) -> None:
+        # Core's search lists each entity ID that an automation names, also one that
+        # Home Assistant no longer holds (components/search/__init__.py, 2026.12.2).
+        self.hass.entity_registry.entries.append(
+            RegistryEntry("sensor.example_disabled", "u-1", "template")
+        )
+        Searcher.results = {
+            "automation": {"automation.porch"},
+            "entity": {
+                "automation.porch",
+                "light.example_gone",
+                "sensor.example_disabled",
+                "switch.example_gone",
+            },
+            "script": {"script.example_gone"},
+        }
+        result = self.call(
+            lookup_tools.FindRelatedTool,
+            item_type="automation",
+            item_id="automation.example_rule",
+        )
+        self.assertFalse(result.error, result.data)
+        related = result.data["related"]
+        self.assertEqual(
+            related["entity"],
+            [
+                {"id": "automation.porch", "name": "Porch lights"},
+                {"id": "light.example_gone", "name": None, "missing": True},
+                {"id": "sensor.example_disabled", "name": None},
+                {"id": "switch.example_gone", "name": None, "missing": True},
+            ],
+        )
+        self.assertEqual(
+            related["script"],
+            [{"id": "script.example_gone", "name": None, "missing": True}],
+        )
+        self.assertEqual(
+            related["automation"], [{"id": "automation.porch", "name": "Porch lights"}]
+        )
+        # Each entity ID counts once, also when two item types list it.
+        self.assertEqual(result.data["missing_entities"], 3)
+
+    def test_description_names_the_mark_and_the_count(self) -> None:
+        description = lookup_tools.FindRelatedTool().description
+        self.assertIn("missing", description)
+        self.assertIn("missing_entities", description)
 
     def test_refuses_an_unknown_item_type(self) -> None:
         result = self.call(

@@ -1,9 +1,10 @@
-"""The logbook read, the state row ranking and the entity list on a test instance.
+"""The logbook read, the recorder usage and the entity list on a test instance.
 
 The logbook test writes a logbook message through the action logbook.log, whose text
 holds a key and a value in the form that core's log mask hides, and reads it back
-with its action call. The ranking test writes states for an entity ID that no
-integration holds, and counts them in a span, and it reads core's database report.
+with its action call. The usage test writes states for an entity ID that no
+integration holds, and counts them in a span, and it reads core's database report for
+the entities and the statistics, ranked by rows and by bytes.
 The entity list test makes a template sensor helper, lists it with its automatic ID,
 deletes it, and finds its deleted entry. Each test removes what it made.
 """
@@ -18,11 +19,20 @@ import unittest
 
 from client import Instance, from_environment
 
+USAGE = "config_tools__get_recorder_usage"
 READ_TOOLS = (
     "config_tools__get_logbook",
-    "config_tools__rank_state_rows",
+    USAGE,
     "config_tools__list_entities",
 )
+STATISTIC_COLUMNS = [
+    "statistic_id",
+    "source",
+    "statistics",
+    "statistics_short_term",
+    "statistics_bytes",
+    "statistics_short_term_bytes",
+]
 LOGBOOK_NAME = "Config Tools Logbook Test"
 # A value in the form that core's log mask hides: a key that names a secret, then =.
 SECRET = "example-not-a-secret"
@@ -128,14 +138,15 @@ class ReadToolsTest(unittest.TestCase):
             return bool(rows) and rows[0]["rows"] == str(len(RANK_STATES))
 
         found = self.wait_for(
-            "config_tools__rank_state_rows",
-            counted,
+            USAGE,
+            lambda data: counted(data["entities"]),
             start=start,
             entity_ids=[RANK_ENTITY],
         )
         self.assertEqual(found["source"], "count")
+        self.assertNotIn("statistics", found)
         self.assertEqual(
-            _rows(found),
+            _rows(found["entities"]),
             [
                 {
                     "entity_id": RANK_ENTITY,
@@ -146,19 +157,52 @@ class ReadToolsTest(unittest.TestCase):
             ],
         )
         only = self.call(
-            "config_tools__rank_state_rows",
+            USAGE,
             start=start,
             entity_ids=[RANK_ENTITY],
             only_states=["unavailable"],
         )
-        self.assertEqual([row["rows"] for row in _rows(only)], ["1"])
-        report = self.call("config_tools__rank_state_rows", domain="sun")
+        self.assertEqual([row["rows"] for row in _rows(only["entities"])], ["1"])
+        report = self.call(USAGE, domain="sun", include="entities")
         self.assertEqual(report["source"], "recorder/database_usage")
-        rows = _rows(report)
+        self.assertNotIn("statistics", report)
+        self.assertGreater(report["total_bytes"], 0)
+        entities = report["entities"]
+        rows = _rows(entities)
         self.assertIn("sun.sun", [row["entity_id"] for row in rows])
         self.assertTrue(all(row["entity_id"].startswith("sun.") for row in rows))
-        self.assertEqual(report["count"], len(rows))
+        self.assertEqual(entities["count"], len(rows))
         self.assertGreater(int(rows[0]["rows"]), 0)
+
+    def test_statistics_in_core_database_report_by_rows_and_by_bytes(self) -> None:
+        both = self.call(USAGE, limit=1000)
+        self.assertEqual(
+            set(both) & {"entities", "statistics"}, {"entities", "statistics"}
+        )
+        statistics = both["statistics"]
+        header = statistics["csv"].splitlines()[0]
+        self.assertEqual(header.split(","), STATISTIC_COLUMNS)
+        rows = _rows(statistics)
+        # The test instance can hold more statistics than the limit.
+        self.assertEqual(len(rows), min(statistics["count"], 1000))
+        self.assertIs(statistics["limited"], statistics["count"] > 1000)
+        self.assertGreaterEqual(statistics["rows_without_statistic"], 0)
+        totals = [
+            int(row["statistics"]) + int(row["statistics_short_term"]) for row in rows
+        ]
+        self.assertEqual(totals, sorted(totals, reverse=True))
+        by_bytes = self.call(USAGE, include="statistics", order_by="bytes", limit=1000)
+        self.assertNotIn("entities", by_bytes)
+        sizes = [
+            int(row["statistics_bytes"] or 0)
+            + int(row["statistics_short_term_bytes"] or 0)
+            for row in _rows(by_bytes["statistics"])
+        ]
+        self.assertEqual(sizes, sorted(sizes, reverse=True))
+        refused = self.instance.call_tool(
+            USAGE, {"start": self.instance.now(), "include": "statistics"}
+        )
+        self.assertTrue(refused.error)
 
     def test_entity_list_with_its_automatic_id_and_deleted_entry(self) -> None:
         entry_id = self.instance.make_template_sensor(ENTITY_NAME, "1")

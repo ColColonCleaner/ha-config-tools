@@ -1,7 +1,9 @@
 """Two tools that look things up across Home Assistant: related items and state history.
 
 The related search runs core's own search, the one that the UI's related view and the
-websocket command search/related use. The state history reads the recorder's states,
+websocket command search/related use. Core's search lists each entity ID that an
+automation, a script or a scene names, also one that Home Assistant no longer holds, so
+the tool marks each such entity as missing. The state history reads the recorder's states,
 which no other tool reads: Home Assistant's history__get_history reads long-term
 statistics only. Both tools load core's modules inside the call, because the search and
 the recorder are optional components.
@@ -21,6 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
+    entity_registry as er,
     floor_registry as fr,
     label_registry as lr,
     llm,
@@ -46,7 +49,8 @@ ITEM_TYPES = (
     "script",
     "script_blueprint",
 )
-# The item types whose items are entity IDs, so a state gives each one its name.
+# The item types whose items are entity IDs, so a state gives each one its name. An
+# item of these types that neither the entity registry nor the states hold is missing.
 ENTITY_TYPES = frozenset({"automation", "entity", "group", "person", "scene", "script"})
 RELATED_TEXTS = {
     "item_type": "The kind of item: " + ", ".join(ITEM_TYPES) + ".",
@@ -129,8 +133,12 @@ class FindRelatedTool(CheckedTool):
         "each automation, script, scene and group that names it, its device, its area, "
         "its config entry and more. For a device, an area, a floor, a label, a config "
         "entry, an integration or a blueprint, it holds what uses or holds that item. "
-        "Each related item has its ID and its name where one exists. Which part of an "
-        "automation names the item comes from automation__get_config."
+        "Each related item has its ID and its name where one exists. Core's search "
+        "also lists each entity ID that an automation, a script or a scene names when "
+        "Home Assistant no longer holds that entity. Such an item, which neither the "
+        "entity registry nor the states hold, has missing true, and the result's "
+        "missing_entities counts these entity IDs. Which part of an automation names "
+        "the item comes from automation__get_config."
     )
     integration = DOMAIN
     annotations = READS
@@ -167,10 +175,23 @@ class FindRelatedTool(CheckedTool):
             str(kind): [_item_name(hass, str(kind), item) for item in sorted(items)]
             for kind, items in sorted(found.items(), key=lambda pair: str(pair[0]))
         }
+        registry = er.async_get(hass)
+        missing: set[str] = set()
+        for kind, rows in related.items():
+            if kind not in ENTITY_TYPES:
+                continue
+            for row in rows:
+                if (
+                    registry.async_get(row["id"]) is None
+                    and hass.states.get(row["id"]) is None
+                ):
+                    row["missing"] = True
+                    missing.add(row["id"])
         data: dict[str, Any] = {
             "item_type": item_type,
             "item_id": arguments["item_id"],
             "related": related,
+            "missing_entities": len(missing),
         }
         return ToolResult(data=data)
 

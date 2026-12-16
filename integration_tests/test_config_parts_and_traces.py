@@ -3,8 +3,11 @@
 The test class makes one automation through the UI automation editor's endpoint, as the
 UI does, finds its parts by action, entity, key and item, and runs it through its event
 trigger. It then reads the run's steps through the trace step tool and compares them
-with Home Assistant's own tool trace__get_trace. One test reads the inputs of an
-automation blueprint that the instance holds. The class deletes its automation.
+with Home Assistant's own tool trace__get_trace. The run ends at a stop with an error,
+which the variable filter keeps. One test reads the inputs of an automation blueprint
+that the instance holds. One test makes a second automation that names an entity that
+the instance does not hold, and finds that entity marked as missing by the related
+search. The class deletes its automations.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ KEY = "config_tools_test_parts"
 EDITOR = "/api/config/automation/config/"
 EVENT = "config_tools_test_parts"
 VARIABLE = "config_tools_level"
+STOP = "Config Tools test stop"
 CONFIG: dict[str, Any] = {
     "alias": "Config Tools test parts",
     "description": "An integration test of ha-config-tools made this automation.",
@@ -37,6 +41,24 @@ CONFIG: dict[str, Any] = {
                 "entity_id": "sun.sun",
             },
         },
+        # A stop with an error ends the run, and its step holds the error.
+        {"stop": STOP, "error": True},
+    ],
+}
+# A second automation names an entity that the instance does not hold, so core's
+# related search lists an entity that is missing. Its trigger never fires.
+MISSING_KEY = "config_tools_test_missing"
+MISSING_ENTITY = "sensor.config_tools_missing_probe"
+MISSING_CONFIG: dict[str, Any] = {
+    "alias": "Config Tools test missing entity",
+    "description": "An integration test of ha-config-tools made this automation.",
+    "triggers": [{"trigger": "event", "event_type": "config_tools_test_missing"}],
+    "conditions": [],
+    "actions": [
+        {
+            "action": "homeassistant.update_entity",
+            "target": {"entity_id": ["sun.sun", MISSING_ENTITY]},
+        }
     ],
 }
 # How long the test waits for the automation's run to end, in seconds.
@@ -116,9 +138,9 @@ class ConfigPartsTest(unittest.TestCase):
         each = self.call(FIND, items=[KEY])
         self.assertEqual(
             [match["part"] for match in each["matches"]],
-            ["item", "trigger", "action", "action"],
+            ["item", "trigger", "action", "action", "action"],
         )
-        self.assertEqual((each["count"], each["limited"]), (4, False))
+        self.assertEqual((each["count"], each["limited"]), (5, False))
 
     def test_inputs_of_an_automation_blueprint(self) -> None:
         listed = self.instance.blueprints("automation")
@@ -160,11 +182,33 @@ class ConfigPartsTest(unittest.TestCase):
             )
         )
         by_variable = self.call(STEPS, trace_id=trace_id, variables=[VARIABLE])
+        # The step that set the variable, and the stop's step, which holds an error
+        # and changed no named variable.
         self.assertEqual(
-            [step["changed_variables"] for step in by_variable["steps"]],
-            [{VARIABLE: 7}],
+            [
+                (step["path"], step.get("changed_variables"))
+                for step in by_variable["steps"]
+            ],
+            [("action/0", {VARIABLE: 7}), ("action/2", None)],
         )
-        self.assertEqual(by_variable["steps"][0]["path"], "action/0")
+        self.assertEqual(by_variable["steps"][1]["error"], STOP)
+
+    def test_related_search_marks_an_entity_that_the_instance_lacks(self) -> None:
+        self.instance.delete_automation_if_present(MISSING_KEY)
+        self.addCleanup(self.instance.delete_automation_if_present, MISSING_KEY)
+        status, body = self.instance.request(
+            "POST", EDITOR + MISSING_KEY, MISSING_CONFIG
+        )
+        self.assertEqual(status, 200, body)
+        entity_id = self.instance.automation_entity(MISSING_KEY)
+        self.assertIsNotNone(entity_id)
+        found = self.call(
+            "config_tools__find_related", item_type="automation", item_id=entity_id
+        )
+        rows = {row["id"]: row for row in found["related"]["entity"]}
+        self.assertIs(rows[MISSING_ENTITY]["missing"], True)
+        self.assertNotIn("missing", rows["sun.sun"])
+        self.assertEqual(found["missing_entities"], 1)
 
 
 if __name__ == "__main__":

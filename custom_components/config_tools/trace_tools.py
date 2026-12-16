@@ -27,6 +27,9 @@ STEP_LIMIT = 100
 CORE_TOOL = "trace__get_trace"
 # The step key that holds the variables that a step changed.
 VARIABLES = "changed_variables"
+# The step keys that hold a step's error and its template errors
+# (helpers/trace.py TraceElement.as_dict of 2026.12.2).
+ERRORS = ("error", "template_errors")
 TEXTS = {
     "trace_id": (
         "The run's trace ID, as trace__list_traces returns it, such as automation:3f2a."
@@ -38,7 +41,8 @@ TEXTS = {
     ),
     "variables": (
         "Variable names, such as trigger or level. Only the steps that changed one of "
-        "them match, and each such step keeps only these variables."
+        "them match, and each step with an error or a template error, also when it "
+        "changed none of them. Each step keeps only these variables."
     ),
     "limit": (
         f"The most steps to return, from 1 to 1000. The default is {STEP_LIMIT}."
@@ -61,7 +65,11 @@ def path_wanted(path: Any, paths: Sequence[str]) -> bool:
 def wanted_steps(
     steps: Sequence[dict[str, Any]], paths: Sequence[str], variables: Sequence[str]
 ) -> list[dict[str, Any]]:
-    """Return the steps that pass both filters, each with only the named variables."""
+    """Return the steps that pass both filters, each with only the named variables.
+
+    With variables, a step with an error or a template error passes that filter also
+    when it changed no named variable, because an error is a usual reason to read a run.
+    """
     kept: list[dict[str, Any]] = []
     for step in steps:
         if not path_wanted(step.get("path"), paths):
@@ -73,9 +81,11 @@ def wanted_steps(
                 if isinstance(changed, dict)
                 else {}
             )
-            if not named:
+            if not named and not any(step.get(key) for key in ERRORS):
                 continue
-            step = {**step, VARIABLES: named}
+            step = {key: value for key, value in step.items() if key != VARIABLES}
+            if named:
+                step[VARIABLES] = named
         kept.append(step)
     return kept
 
@@ -91,8 +101,10 @@ class GetTraceStepsTool(CheckedTool):
         "variables, result, error and child trace ID, in the order that they ran, "
         "with the run's summary. Filters take step paths and variable names, and "
         "combine with AND. With paths, only the steps at those paths or inside them "
-        "match. With variables, only the steps that changed one of them match, each "
-        "with only those variables. The result holds count, the number of matching "
+        "match. With variables, only the steps that changed one of them match, and "
+        "each step with an error or a template error, also when it changed none of "
+        "them. Each such step keeps only those variables. The result holds count, the "
+        "number of matching "
         "steps, total_steps, the run's number of steps, and limited, which is true "
         "when the limit cut steps. Use trace__list_traces to find the trace ID."
     )

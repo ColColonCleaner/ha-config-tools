@@ -37,13 +37,13 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__list_users` | Returns the users with their flags, their groups and their person entities, with no credential and no token. It only reads. |
 | `config_tools__clear_registry_fields` | Clears named fields of entities or devices, as the UI does when a field is emptied: an area, a name, an icon, a device class, a disabled or hidden state, or the labels. |
 | `config_tools__delete_device` | Deletes devices with their entities, as the UI's **Delete** on a device's page does, when the device's integration agrees. |
-| `config_tools__find_related` | Returns what core's related search relates to one item, such as each automation, script and scene that names an entity. It only reads. |
+| `config_tools__find_related` | Returns what core's related search relates to one item, such as each automation, script and scene that names an entity. It marks each named entity that Home Assistant no longer holds as missing, and counts them. It only reads. |
 | `config_tools__get_state_history` | Returns the recorder's state changes of entities in a span of time as CSV text, with filters that leave out states and merge runs of one state. It only reads. |
 | `config_tools__list_entities` | Returns the entities in the entity registry that pass filters, such as an integration, an area, a device class or a unit, each with its device and its area. On request, it adds the deleted entries that core keeps, and the ID that core would give each entity now. It only reads. |
 | `config_tools__get_logbook` | Returns the logbook entries in a span of time as CSV text, each with its cause: a user, an automation or an action. On request, it adds each action call with its data. A value that looks like a secret shows as `***`. It only reads. |
-| `config_tools__rank_state_rows` | Ranks entities by their state rows in the recorder's database, largest first: over the whole database with their bytes, or in a span of time. It only reads. |
+| `config_tools__get_recorder_usage` | Ranks the entities by their state rows and bytes, and the statistics by their rows, short-term rows and bytes, in the recorder's database, largest first, from core's database report. In a span of time, it counts each entity's state rows. It only reads. |
 | `config_tools__find_config_parts` | Finds the triggers, conditions, actions, choose options, script fields, scene entities and blueprint inputs across the automations, scripts, scenes and blueprints that hold given entity IDs, domains, actions, keys or text, each with its JSON Pointer. It only reads. |
-| `config_tools__get_trace_steps` | Returns chosen steps from one stored run of an automation or a script, by their paths or by the variables that they changed, in the form of Home Assistant's own tool `trace__get_trace`. It only reads. |
+| `config_tools__get_trace_steps` | Returns chosen steps from one stored run of an automation or a script, by their paths or by the variables that they changed, with each step that holds an error, in the form of Home Assistant's own tool `trace__get_trace`. It only reads. |
 | `config_tools__get_mqtt_debug_info` | Returns what the UI's MQTT device page shows for each named device: each MQTT entity's discovery topic and payload, and the topics that it subscribes and sends to, with the messages that Home Assistant keeps on request. It only reads. |
 | `config_tools__read_mqtt_messages` | Subscribes to an MQTT topic filter for at most 30 seconds and returns each message with its topic, payload, QoS and retain flag, so a short read gives the retained messages. It only reads. |
 | `config_tools__read_bluetooth_advertisements` | Listens to the Bluetooth advertisements that Home Assistant receives for at most 30 seconds, and returns one row for each device address and scanner, or a count for each scanner, with filters for addresses, scanners, manufacturer data and RSSI. It only reads. |
@@ -57,7 +57,17 @@ Home Assistant's own tools `blueprint__list_blueprints` and `blueprint__get_blue
 
 `config_tools__find_config_parts` searches the items in the UI editors' files and the blueprints, with the rules of `config_tools__find_dashboard_parts`. A part is the item itself, a trigger, a condition, an action, an option in a `choose` action, a script's field, a scene's entity, or a blueprint's input. A part matches on its own content, without the parts inside it, so a `choose` action does not match for the actions in its options. Each match names its item, its JSON Pointer in the item, its part kind and its type, such as `state` for a trigger or `light.turn_on` for an action. The filter `actions` takes an action, such as `hassio.host_reboot`, or a domain, such as `hassio`. A blueprint's `!input` tag reads as the text `!input` and the input's name.
 
-`config_tools__get_trace_steps` calls Home Assistant's own tool `trace__get_trace`, so a trace ID and each step's fields are the same there. It returns only the steps at given paths, such as `action/2` with each step inside it, or only the steps that changed given variables, each with only those variables. A run with a large trigger can exceed 200,000 characters in the whole form.
+`config_tools__get_trace_steps` calls Home Assistant's own tool `trace__get_trace`, so a trace ID and each step's fields are the same there. It returns only the steps at given paths, such as `action/2` with each step inside it, or only the steps that changed given variables, each with only those variables. The variable filter also keeps each step with an error or a template error, because an error is a usual reason to read a run. A run with a large trigger can exceed 200,000 characters in the whole form.
+
+### The recorder's usage
+
+`config_tools__get_recorder_usage` reads core's database report through core's command `recorder/database_usage`. The report counts the rows of each entity and each statistic over the whole database, and estimates their bytes. Core keeps its last report for one hour, and `refresh` asks for a new one. `include` picks the entities, the statistics or both, and `order_by` ranks by rows or by bytes.
+
+The recorder makes a statistic from an entity's states with the entity ID as its ID. So the filters for the integration, the unit and the device class read that entity. An external statistic, such as `domain:name`, takes its source as its integration. With a `start`, the tool counts each entity's state rows in that span of time instead, optionally only the rows with given states, such as `unavailable`. A count in a span gives no bytes and no statistics.
+
+### Related items
+
+`config_tools__find_related` runs core's related search. That search lists each entity ID that an automation, a script or a scene names, also an entity that Home Assistant no longer holds. Each such item, which neither the entity registry nor the states hold, has `missing: true`, and `missing_entities` counts these entity IDs. So one call finds an automation that names a removed entity.
 
 ### How a tool names a part of a dashboard
 

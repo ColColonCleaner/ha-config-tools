@@ -59,6 +59,18 @@ STEPS = [
         "timestamp": "2026-12-11T21:00:02+00:00",
         "changed_variables": {"level": 50},
     },
+    {
+        "path": "action/11",
+        "timestamp": "2026-12-11T21:00:02.500000+00:00",
+        "changed_variables": {"other": 1},
+        "result": {"stop": "Example stop", "error": True},
+        "error": "Example stop",
+    },
+    {
+        "path": "action/12",
+        "timestamp": "2026-12-11T21:00:03+00:00",
+        "template_errors": ["Example template fault"],
+    },
 ]
 
 
@@ -132,7 +144,7 @@ class FilterTest(TraceCase):
                 result.data["total_steps"],
                 result.data["limited"],
             ),
-            (5, 5, False),
+            (7, 7, False),
         )
         ((tool_input, context),) = CoreTraceTool.calls
         self.assertEqual(tool_input.tool_args, {"trace_id": TRACE_ID})
@@ -146,27 +158,45 @@ class FilterTest(TraceCase):
             self.paths(paths=["trigger", "action/10"]), ["trigger/0", "action/10"]
         )
 
-    def test_variables_keep_only_the_steps_that_set_them(self) -> None:
+    def test_variables_keep_the_steps_that_set_them_and_each_error(self) -> None:
         result = self.call(trace_id=TRACE_ID, variables=["level"])
         self.assertEqual(
             [
-                (step["path"], step["changed_variables"])
+                (step["path"], step.get("changed_variables"))
                 for step in result.data["steps"]
             ],
-            [("action/1/then/0", {"level": 40}), ("action/10", {"level": 50})],
+            [
+                ("action/1/then/0", {"level": 40}),
+                ("action/10", {"level": 50}),
+                ("action/11", None),
+                ("action/12", None),
+            ],
         )
         # The other step fields stay.
         self.assertEqual(result.data["steps"][0]["error"], "Example fault")
+        self.assertEqual(result.data["steps"][2]["error"], "Example stop")
+        self.assertEqual(
+            result.data["steps"][3]["template_errors"], ["Example template fault"]
+        )
+
+    def test_a_step_with_no_error_and_no_named_variable_is_left_out(self) -> None:
+        self.assertEqual(
+            self.paths(variables=["trigger"]),
+            ["trigger/0", "action/1/then/0", "action/11", "action/12"],
+        )
 
     def test_path_and_variables_combine_with_and(self) -> None:
         self.assertEqual(
             self.paths(paths=["action/1"], variables=["level"]), ["action/1/then/0"]
         )
+        self.assertEqual(
+            self.paths(paths=["action/11"], variables=["level"]), ["action/11"]
+        )
 
     def test_limit_cuts_the_steps_and_says_so(self) -> None:
         result = self.call(trace_id=TRACE_ID, limit=2)
         self.assertEqual(len(result.data["steps"]), 2)
-        self.assertEqual((result.data["count"], result.data["limited"]), (5, True))
+        self.assertEqual((result.data["count"], result.data["limited"]), (7, True))
 
 
 class FaultTest(TraceCase):
@@ -214,6 +244,8 @@ class ToolTest(unittest.TestCase):
         )
         for text in ("trace__list_traces", "trace__get_trace", "count", "limited"):
             self.assertIn(text, tool.description)
+        self.assertIn("error", tool.description.partition("With variables")[2])
+        self.assertIn("error", trace_tools.TEXTS["variables"])
 
 
 if __name__ == "__main__":

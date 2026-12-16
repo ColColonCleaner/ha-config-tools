@@ -1,21 +1,25 @@
-"""Two tools that read what the recorder holds: the logbook, and each entity's state rows.
+"""Two tools that read what the recorder holds: the logbook, and the database's usage.
 
 The logbook read sends the UI's commands logbook/get_events and, for an administrator,
 logbook/get_action_calls (components/logbook/websocket_api.py in 2026.12.2), so core's
 own processor builds each entry and its context. Each text in the result passes core's
 log mask, which core's tool hassio__get_logs uses (components/system_log/llm.py),
-because an action's data can hold a key or a code. The ranking sends core's command
-recorder/database_usage, which counts each entity's state rows over the whole
-database, or it counts the rows in a span of time in the recorder's executor.
+because an action's data can hold a key or a code. The usage read sends core's command
+recorder/database_usage (components/recorder/database_usage.py in 2026.12.2), which
+counts each entity's state rows and each statistic's rows and short-term rows over the
+whole database and estimates their bytes. In a span of time, it counts each entity's
+state rows in the recorder's executor instead.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 import csv
+from dataclasses import dataclass
 import datetime
 import io
 import json
+import re
 from typing import Any
 
 import probatio
@@ -63,7 +67,24 @@ LOGBOOK_COLUMNS = (
     "context_name",
     "context_source",
 )
-RANK_COLUMNS = ("entity_id", "rows", "states_bytes", "attributes_bytes")
+ENTITY_COLUMNS = ("entity_id", "rows", "states_bytes", "attributes_bytes")
+# The keys of one statistic in core's report (StatisticUsage in
+# components/recorder/database_usage.py of 2026.12.2), as the CSV columns.
+STATISTIC_COLUMNS = (
+    "statistic_id",
+    "source",
+    "statistics",
+    "statistics_short_term",
+    "statistics_bytes",
+    "statistics_short_term_bytes",
+)
+INCLUDES = ("entities", "statistics", "both")
+ORDERS = ("rows", "bytes")
+# The source of a statistic that the recorder makes from an entity's states. Each
+# other source is the integration that imports an external statistic.
+RECORDER_SOURCE = "recorder"
+# An entity ID has a dot after its domain, and an external statistic's ID a colon.
+DOMAIN_END = re.compile(r"[.:]")
 TIME_TEXT = "A time is ISO 8601 text, such as 2026-12-11T21:00:00Z"
 LOGBOOK_TEXTS = {
     "start": (
@@ -94,28 +115,54 @@ LOGBOOK_TEXTS = {
         f"The most rows to return, from 1 to 2000. The default is {LOGBOOK_LIMIT}."
     ),
 }
-RANK_TEXTS = {
+USAGE_TEXTS = {
+    "include": (
+        "What to rank: entities, statistics or both. The default is both, and with a "
+        "start it is entities, because a span counts the state rows only."
+    ),
+    "order_by": (
+        "rows or bytes, largest first. The default is rows: an entity's state rows, "
+        "or a statistic's rows and short-term rows together. bytes ranks by the sum "
+        "of the byte columns, and it takes no start."
+    ),
     "start": (
-        "The span's start, as ISO 8601 time. With a start, the tool counts the rows in "
-        "the span. With none, it reads core's database report, which counts each "
-        "entity's rows over the whole database and gives their bytes."
+        "The span's start, as ISO 8601 time. With a start, the tool counts each "
+        "entity's state rows in the span. With none, it reads core's database report, "
+        "which counts the rows over the whole database and gives their bytes."
     ),
     "end": "The span's end, as ISO 8601 time, with a start only. The default is now.",
-    "domain": "Only the entities in this domain, such as sensor.",
-    "integration": "Only the entities that this integration gives, such as esphome.",
-    "unit": "Only the entities with this unit of measurement now, such as W.",
-    "device_class": "Only the entities with this device class now, such as voltage.",
-    "entity_ids": "Only these entities, from 1 to 200.",
+    "domain": (
+        "Only the entities in this domain, such as sensor, and only the statistics "
+        "whose ID starts with it before a dot or a colon."
+    ),
+    "integration": (
+        "Only the entities that this integration gives, such as esphome. A statistic "
+        "of an entity takes its entity's integration, and an external statistic takes "
+        "its source."
+    ),
+    "unit": (
+        "Only the entities with this unit of measurement now, such as W, and only the "
+        "statistics of such entities."
+    ),
+    "device_class": (
+        "Only the entities with this device class now, such as voltage, and only the "
+        "statistics of such entities."
+    ),
+    "entity_ids": (
+        "Only these entities, and only the statistics with these IDs, from 1 to 200. "
+        "The statistic of an entity has the entity ID as its ID."
+    ),
     "only_states": (
-        "Count only the rows with one of these states, such as unavailable. It needs "
-        "a start."
+        "Count only the state rows with one of these states, such as unavailable. It "
+        "needs a start."
     ),
     "refresh": (
         "True to ask core for a new database report. Core keeps its last report for "
         "one hour, and gives a report younger than one minute again. It takes no start."
     ),
     "limit": (
-        f"The most entities to return, from 1 to 1000. The default is {RANK_LIMIT}."
+        f"The most rows to return for the entities and for the statistics each, from "
+        f"1 to 1000. The default is {RANK_LIMIT}."
     ),
 }
 
@@ -362,40 +409,53 @@ def _call_row(call: dict[str, Any], names: dict[str, str]) -> list[str]:
     ]
 
 
-class RankStateRowsTool(CheckedTool):
-    """Rank entities by their state rows in the recorder's database."""
+class GetRecorderUsageTool(CheckedTool):
+    """Rank the entities and the statistics by what they use in the recorder's database."""
 
-    name = f"{TOOL_PREFIX}rank_state_rows"
-    title = "Rank state rows"
+    name = f"{TOOL_PREFIX}get_recorder_usage"
+    title = "Get recorder usage"
     description = (
-        "Ranks entities by their count of state rows in the recorder's database, "
-        "largest first, as CSV text with the columns entity_id, rows, states_bytes and "
-        "attributes_bytes. With no start, it reads core's database report, which counts "
-        "each entity's rows over the whole database and estimates their bytes. With a "
-        "start, it counts each entity's rows in that span, optionally only the rows "
-        "with given states such as unavailable, and gives no bytes. Filters take a "
-        "domain, an integration, a unit, a device class and entity IDs, and combine "
-        "with AND. The result holds the count of entities before the limit."
+        "Ranks what uses the recorder's database, largest first, as CSV text: the "
+        "entities by their state rows and bytes, and the statistics by their rows, "
+        "short-term rows and bytes. With no start, it reads core's database report "
+        "recorder/database_usage, which counts the rows over the whole database and "
+        "estimates their bytes, and the result also holds the database's total_bytes, "
+        "free_bytes and wal_bytes, and the bytes of each table. With a start, it "
+        "counts each entity's state rows in that span, optionally only the rows with "
+        "given states such as unavailable, and gives no bytes and no statistics. The "
+        "entities' CSV has the columns entity_id, rows, states_bytes and "
+        "attributes_bytes. The statistics' CSV has the columns statistic_id, source, "
+        "statistics, statistics_short_term, statistics_bytes and "
+        "statistics_short_term_bytes. include picks entities, statistics or both, and "
+        "order_by picks rows or bytes. Filters take a domain, an integration, a unit, "
+        "a device class and IDs, and combine with AND. Each part holds its count "
+        "before the limit, and limited, which is true when the limit cut rows."
     )
     integration = DOMAIN
     annotations = READS
     parameters = probatio.Schema(
         {
             **{
-                probatio.Optional(key, description=RANK_TEXTS[key]): str
-                for key in ("start", "end", "domain", "integration", "unit")
+                probatio.Optional(key, description=USAGE_TEXTS[key]): str
+                for key in (
+                    "include",
+                    "order_by",
+                    "start",
+                    "end",
+                    "domain",
+                    "integration",
+                    "unit",
+                    "device_class",
+                )
             },
             probatio.Optional(
-                "device_class", description=RANK_TEXTS["device_class"]
-            ): str,
-            probatio.Optional(
-                "entity_ids", description=RANK_TEXTS["entity_ids"]
+                "entity_ids", description=USAGE_TEXTS["entity_ids"]
             ): probatio.All([str], probatio.Length(min=1, max=200)),
             probatio.Optional(
-                "only_states", description=RANK_TEXTS["only_states"]
+                "only_states", description=USAGE_TEXTS["only_states"]
             ): probatio.All([str], probatio.Length(min=1, max=20)),
-            probatio.Optional("refresh", description=RANK_TEXTS["refresh"]): bool,
-            probatio.Optional("limit", description=RANK_TEXTS["limit"]): probatio.All(
+            probatio.Optional("refresh", description=USAGE_TEXTS["refresh"]): bool,
+            probatio.Optional("limit", description=USAGE_TEXTS["limit"]): probatio.All(
                 int, probatio.Range(min=1, max=1000)
             ),
         }
@@ -409,13 +469,29 @@ class RankStateRowsTool(CheckedTool):
             return _refused(
                 "Home Assistant runs no recorder, so it holds no state row."
             )
+        span = "start" in arguments
+        include: str = arguments.get("include", "entities" if span else "both")
+        if include not in INCLUDES:
+            return _refused(f"include is one of {', '.join(INCLUDES)}.")
+        order: str = arguments.get("order_by", "rows")
+        if order not in ORDERS:
+            return _refused(f"order_by is one of {', '.join(ORDERS)}.")
+        limit: int = arguments.get("limit", RANK_LIMIT)
         data: dict[str, Any]
-        counts: dict[str, tuple[int, Any, Any]]
-        if "start" in arguments:
+        if span:
             if arguments.get("refresh") is True:
                 return _refused(
                     "refresh asks for core's report over the whole database, and a "
                     "span counts its rows at each call. Give no start, or no refresh."
+                )
+            if include != "entities":
+                return _refused(
+                    "A span counts the entities' state rows only, and core counts no "
+                    "statistic rows in a span. With a start, include takes entities."
+                )
+            if order != "rows":
+                return _refused(
+                    "A count in a span gives no bytes. Give no start to rank by bytes."
                 )
             try:
                 start = _utc(arguments["start"])
@@ -440,67 +516,154 @@ class RankStateRowsTool(CheckedTool):
                 end.timestamp(),
                 list(arguments.get("only_states", [])),
             )
-            counts = {key: (rows, None, None) for key, rows in found.items()}
+            items = [
+                Ranked(entity_id, [entity_id, rows, "", ""], rows, 0)
+                for entity_id, rows in found.items()
+                if usage_wanted(hass, entity_id, arguments)
+            ]
             data = {
                 "source": "count",
                 "start": start.isoformat(),
                 "end": end.isoformat(),
+                "entities": ranked_part(ENTITY_COLUMNS, items, order, limit, {}),
             }
-        else:
-            if "end" in arguments:
-                return _refused("An end needs a start.")
-            if "only_states" in arguments:
-                return _refused(
-                    "only_states needs a start: core's database report counts each "
-                    "entity's rows with no regard to their states."
-                )
-            try:
-                report = await _async_report(
-                    hass, _user_id(llm_context), arguments.get("refresh") is True
-                )
-            except WriteRefused as error:
-                return _refused(str(error))
-            counts = {}
-            without_entity = 0
-            for row in report.get("entities") or []:
-                if row.get("entity_id") is None:
-                    without_entity += int(row.get("states") or 0)
-                    continue
-                counts[row["entity_id"]] = (
-                    int(row.get("states") or 0),
-                    row.get("states_bytes"),
-                    row.get("attributes_bytes"),
-                )
-            data = {
-                "source": "recorder/database_usage",
-                "generated_at": report.get("generated_at"),
-                "total_bytes": report.get("total_bytes"),
-                "rows_without_entity": without_entity,
-            }
-        ranked = sorted(
-            (
-                (entity_id, values)
-                for entity_id, values in counts.items()
-                if rank_wanted(hass, entity_id, arguments)
-            ),
-            key=lambda pair: (-pair[1][0], pair[0]),
-        )
-        limit: int = arguments.get("limit", RANK_LIMIT)
-        text = io.StringIO()
-        writer = csv.writer(text, lineterminator="\n")
-        writer.writerow(RANK_COLUMNS)
-        for entity_id, (rows, states_bytes, attributes_bytes) in ranked[:limit]:
-            writer.writerow(
-                [entity_id, rows, _text(states_bytes), _text(attributes_bytes)]
+            return ToolResult(data=data)
+        if "end" in arguments:
+            return _refused("An end needs a start.")
+        if "only_states" in arguments:
+            return _refused(
+                "only_states needs a start: core's database report counts each "
+                "entity's rows with no regard to their states."
             )
-        data.update(
-            {
-                "count": len(ranked),
-                "limited": len(ranked) > limit,
-                "csv": text.getvalue(),
-            }
-        )
+        try:
+            report = await _async_report(
+                hass, _user_id(llm_context), arguments.get("refresh") is True
+            )
+        except WriteRefused as error:
+            return _refused(str(error))
+        data = {
+            "source": "recorder/database_usage",
+            **{
+                key: report.get(key)
+                for key in (
+                    "generated_at",
+                    "total_bytes",
+                    "free_bytes",
+                    "wal_bytes",
+                    "tables",
+                )
+            },
+        }
+        if include in ("entities", "both"):
+            data["entities"] = _entity_part(hass, report, arguments, order, limit)
+        if include in ("statistics", "both"):
+            data["statistics"] = _statistic_part(hass, report, arguments, order, limit)
         return ToolResult(data=data)
+
+
+@dataclass(frozen=True, slots=True)
+class Ranked:
+    """One row of a ranking: its ID, its CSV cells, its row count and its bytes."""
+
+    key: str
+    cells: list[Any]
+    rows: int
+    bytes: int
+
+
+def _number(value: Any) -> int:
+    """Return a count or a byte figure of core's report, with None as 0."""
+    return int(value or 0)
+
+
+def ranked_part(
+    columns: tuple[str, ...],
+    items: list[Ranked],
+    order: str,
+    limit: int,
+    extra: dict[str, Any],
+) -> dict[str, Any]:
+    """Return one part of the result: its count, its extra keys, and its CSV text."""
+    ordered = sorted(
+        items,
+        key=lambda item: (-(item.rows if order == "rows" else item.bytes), item.key),
+    )
+    text = io.StringIO()
+    writer = csv.writer(text, lineterminator="\n")
+    writer.writerow(columns)
+    for item in ordered[:limit]:
+        writer.writerow([_text(cell) for cell in item.cells])
+    return {
+        "count": len(ordered),
+        "limited": len(ordered) > limit,
+        **extra,
+        "csv": text.getvalue(),
+    }
+
+
+def _entity_part(
+    hass: HomeAssistant,
+    report: dict[str, Any],
+    arguments: dict[str, Any],
+    order: str,
+    limit: int,
+) -> dict[str, Any]:
+    """Return the entities of core's report that pass the filters, ranked."""
+    items: list[Ranked] = []
+    without_entity = 0
+    for row in report.get("entities") or []:
+        entity_id = row.get("entity_id")
+        rows = _number(row.get("states"))
+        if entity_id is None:
+            without_entity += rows
+            continue
+        if not usage_wanted(hass, entity_id, arguments):
+            continue
+        cells = [
+            entity_id,
+            rows,
+            row.get("states_bytes"),
+            row.get("attributes_bytes"),
+        ]
+        size = _number(row.get("states_bytes")) + _number(row.get("attributes_bytes"))
+        items.append(Ranked(entity_id, cells, rows, size))
+    return ranked_part(
+        ENTITY_COLUMNS, items, order, limit, {"rows_without_entity": without_entity}
+    )
+
+
+def _statistic_part(
+    hass: HomeAssistant,
+    report: dict[str, Any],
+    arguments: dict[str, Any],
+    order: str,
+    limit: int,
+) -> dict[str, Any]:
+    """Return the statistics of core's report that pass the filters, ranked."""
+    items: list[Ranked] = []
+    without_statistic = 0
+    for row in report.get("statistics") or []:
+        statistic_id = row.get("statistic_id")
+        rows = _number(row.get("statistics")) + _number(
+            row.get("statistics_short_term")
+        )
+        if statistic_id is None:
+            without_statistic += rows
+            continue
+        if not usage_wanted(hass, statistic_id, arguments, row.get("source")):
+            continue
+        size = _number(row.get("statistics_bytes")) + _number(
+            row.get("statistics_short_term_bytes")
+        )
+        cells = [row.get(column) for column in STATISTIC_COLUMNS]
+        items.append(Ranked(statistic_id, cells, rows, size))
+    return ranked_part(
+        STATISTIC_COLUMNS,
+        items,
+        order,
+        limit,
+        {"rows_without_statistic": without_statistic},
+    )
 
 
 async def _async_report(
@@ -536,16 +699,28 @@ async def _async_report(
     return report or {}
 
 
-def rank_wanted(hass: HomeAssistant, entity_id: str, arguments: dict[str, Any]) -> bool:
-    """Return whether one entity passes each filter that the call sets."""
-    if "entity_ids" in arguments and entity_id not in arguments["entity_ids"]:
+def usage_wanted(
+    hass: HomeAssistant,
+    item_id: str,
+    arguments: dict[str, Any],
+    source: str | None = None,
+) -> bool:
+    """Return whether one entity or statistic passes each filter that the call sets.
+
+    `item_id` is an entity ID or a statistic ID, and `source` is a statistic's source.
+    A statistic that the recorder makes from an entity's states has the entity ID as
+    its ID, so the entity's integration, unit and device class hold for it. An
+    external statistic's ID has a colon after its domain, such as `domain:name`, and
+    its source names the integration that imports it.
+    """
+    if "entity_ids" in arguments and item_id not in arguments["entity_ids"]:
         return False
-    if "domain" in arguments and entity_id.partition(".")[0] != arguments["domain"]:
+    if "domain" in arguments and DOMAIN_END.split(item_id, 1)[0] != arguments["domain"]:
         return False
     if not {"integration", "unit", "device_class"} & set(arguments):
         return True
-    entry = er.async_get(hass).async_get(entity_id)
-    state = hass.states.get(entity_id)
+    entry = er.async_get(hass).async_get(item_id)
+    state = hass.states.get(item_id)
     attributes = state.attributes if state is not None else {}
     unit = attributes.get("unit_of_measurement") or getattr(
         entry, "unit_of_measurement", None
@@ -555,8 +730,13 @@ def rank_wanted(hass: HomeAssistant, entity_id: str, arguments: dict[str, Any]) 
         or getattr(entry, "device_class", None)
         or getattr(entry, "original_device_class", None)
     )
+    integration = (
+        source
+        if source not in (None, RECORDER_SOURCE)
+        else getattr(entry, "platform", None)
+    )
     checks = [
-        arguments.get("integration") in (None, getattr(entry, "platform", None)),
+        arguments.get("integration") in (None, integration),
         arguments.get("unit") in (None, unit),
         arguments.get("device_class") in (None, device_class),
     ]
@@ -565,4 +745,4 @@ def rank_wanted(hass: HomeAssistant, entity_id: str, arguments: dict[str, Any]) 
 
 def recorder_tools() -> list[llm.Tool]:
     """Return one instance of each tool that reads what the recorder holds."""
-    return [GetLogbookTool(), RankStateRowsTool()]
+    return [GetLogbookTool(), GetRecorderUsageTool()]
