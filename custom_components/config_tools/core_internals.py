@@ -9,6 +9,8 @@ core version, where the MCP server would give a protocol error (finding C2).
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from homeassistant.const import __version__ as HA_VERSION
 
 from .converter.mapping import TESTED_VERSION
@@ -16,6 +18,19 @@ from .definitions import WriteRefused
 
 # What a changed object raises: a missing attribute, key or item, or another signature.
 INTERNAL_FAULTS: tuple[type[Exception], ...] = (AttributeError, LookupError, TypeError)
+
+
+def core_log_mask() -> Callable[[str], str]:
+    """Return core's log mask, which core's tool hassio__get_logs uses.
+
+    The mask hides the value after a key that names a secret, such as password, and an
+    authorization's credentials (components/system_log/llm.py of 2026.12.2). It is a
+    private function of core, so a missing name raises ImportError.
+    """
+    from homeassistant.components.system_log.llm import _mask_secrets
+
+    mask: Callable[[str], str] = _mask_secrets
+    return mask
 
 
 def internal_refusal(part: str, error: Exception) -> WriteRefused:

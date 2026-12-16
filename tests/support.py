@@ -326,6 +326,9 @@ class ActiveConnection:
         self.hass, self.user, self._send = hass, user, send_message
         hass.connections.append(self)
         self.closed = False
+        # A subscription command keeps its end function here, by its message ID, as in
+        # core (components/websocket_api/connection.py).
+        self.subscriptions: dict[Any, Any] = {}
 
     def async_handle(self, message: dict[str, Any]) -> None:
         registered = self.hass.data.get(WEBSOCKET_KEY, {}).get(message["type"])
@@ -352,7 +355,16 @@ class ActiveConnection:
             }
         )
 
+    def send_message(self, message: Any) -> None:
+        """Send a message as core does: a closed connection sends nothing more."""
+        if not self.closed:
+            self._send(message)
+
     def async_handle_close(self) -> None:
+        """End each subscription, as core's _async_unsubscribe_all does."""
+        for key, end in list(self.subscriptions.items()):
+            end()
+            del self.subscriptions[key]
         self.closed = True
 
 

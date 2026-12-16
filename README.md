@@ -44,6 +44,10 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__rank_state_rows` | Ranks entities by their state rows in the recorder's database, largest first: over the whole database with their bytes, or in a span of time. It only reads. |
 | `config_tools__find_config_parts` | Finds the triggers, conditions, actions, choose options, script fields, scene entities and blueprint inputs across the automations, scripts, scenes and blueprints that hold given entity IDs, domains, actions, keys or text, each with its JSON Pointer. It only reads. |
 | `config_tools__get_trace_steps` | Returns chosen steps from one stored run of an automation or a script, by their paths or by the variables that they changed, in the form of Home Assistant's own tool `trace__get_trace`. It only reads. |
+| `config_tools__get_mqtt_debug_info` | Returns what the UI's MQTT device page shows for each named device: each MQTT entity's discovery topic and payload, and the topics that it subscribes and sends to, with the messages that Home Assistant keeps on request. It only reads. |
+| `config_tools__read_mqtt_messages` | Subscribes to an MQTT topic filter for at most 30 seconds and returns each message with its topic, payload, QoS and retain flag, so a short read gives the retained messages. It only reads. |
+| `config_tools__read_bluetooth_advertisements` | Listens to the Bluetooth advertisements that Home Assistant receives for at most 30 seconds, and returns one row for each device address and scanner, or a count for each scanner, with filters for addresses, scanners, manufacturer data and RSSI. It only reads. |
+| `config_tools__app_options` | Reads one app's options, and changes them after the Supervisor validates them, as the app's **Configuration** page does. It can restart the app. |
 
 The tools for automations, scripts and scenes find only an item that a UI editor holds. An item in another YAML file, such as a package, is not in the editor's file.
 
@@ -115,6 +119,12 @@ A title change changes no device name, no entity name and no entity ID. Home Ass
 `config_tools__set_exposure` also works in two calls, for 1 to 100 entities and one assistant. The assistant is `conversation` for Assist, or `cloud.alexa` or `cloud.google_assistant` for Home Assistant Cloud. Its record keeps the exposure of each entity from before the change.
 
 `config_tools__set_category` takes the item's entity ID and the category's name. The UI shows a category on four pages, and each page has its own categories: automations, scripts, scenes and helpers. The tool takes the page from the entity's domain, and you can name it as the `scope`. The empty name takes the item out of its category. The tool deletes no category.
+
+`config_tools__app_options` with only the app reads the app's options, and changes nothing. A change gives `options`, the keys to change, and each other key keeps its value. The Supervisor validates the new options in the dry run. Each value whose key names a credential, such as `password`, `token` or `code`, shows as `***` in each result. In a change, `***` where the read shows `***` keeps the value now, so you never type a credential that the read hid. The tool refuses each other `***`, such as one in a list item that you changed. The record keeps the whole options from before the change, and `restore_record` with the record's name puts them back. `restart` restarts the app after the change, or alone.
+
+### Listening to MQTT and Bluetooth
+
+`config_tools__read_mqtt_messages` and `config_tools__read_bluetooth_advertisements` subscribe through the UI's own commands, `mqtt/subscribe` and `bluetooth/subscribe_advertisements`, for at most 30 seconds, below the 60 seconds that Home Assistant gives one MCP request. The subscription ends at its time, at the tool's limit, and at each other way that the call ends, such as an error. A broker sends each retained message at once, so a read of one second gives the retained messages under a topic filter. Home Assistant first replays the last advertisement that it holds for each Bluetooth address, which can be old, and `max_age` leaves such rows out. An MQTT payload and an MQTT discovery payload pass the same mask as the app options, and Home Assistant's log mask.
 
 ### The helpers with no config entry
 

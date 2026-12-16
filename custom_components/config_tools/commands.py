@@ -15,6 +15,7 @@ integration tests prove each command that the integration sends on a real instan
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import contextvars
 import json
 import logging
@@ -31,6 +32,10 @@ from .records import remove_record
 _LOGGER = logging.getLogger(__name__)
 # How long a call waits for the result of its command, in seconds.
 TIMEOUT = 30
+# How long a subscription waits for core's result before its events, in seconds. With
+# a subscription of at most 30 seconds, a call stays below the 60 seconds that Home
+# Assistant gives one MCP request.
+SUBSCRIBE_TIMEOUT = 10
 # The ID for a connection's one message.
 MESSAGE_ID = 1
 # The error codes that Home Assistant sends before a command changes anything: the
@@ -134,6 +139,92 @@ async def async_command(
         fault = answer.get("error") or {}
         raise CommandError(str(fault.get("code")), str(fault.get("message")))
     return answer.get("result")
+
+
+async def async_subscription(
+    hass: HomeAssistant,
+    user_id: str | None,
+    command: dict[str, Any],
+    seconds: float,
+    take: Callable[[Any], bool],
+) -> bool:
+    """Send one subscription command as the user, and give each event to `take`.
+
+    The subscription runs until `seconds` pass after core's result, or until `take`
+    returns True for an event. The return value says whether `take` ended it. Each way
+    out of this call closes the connection, also an error, a fault of `take` and a
+    cancel. Core's close ends each subscription that the connection holds
+    (`async_handle_close` in components/websocket_api/connection.py). An error answer,
+    or no result in SUBSCRIBE_TIMEOUT seconds, raises WriteRefused with the command's
+    type.
+    """
+    user = await hass.auth.async_get_user(user_id) if user_id else None
+    if user is None:
+        raise WriteRefused(
+            "This call names no user of Home Assistant, and the command needs one."
+        )
+    loop = asyncio.get_running_loop()
+    reply: asyncio.Future[dict[str, Any]] = loop.create_future()
+    ended: asyncio.Future[bool] = loop.create_future()
+
+    def receive(message: bytes | str | dict[str, Any]) -> None:
+        """Keep the result message, and give each event message to `take`."""
+        decoded = message if isinstance(message, dict) else json.loads(message)
+        if decoded.get("id") != MESSAGE_ID:
+            return
+        if decoded.get("type") == "result":
+            if not reply.done():
+                reply.set_result(decoded)
+            return
+        if decoded.get("type") != "event" or ended.done():
+            return
+        try:
+            if take(decoded.get("event")):
+                ended.set_result(True)
+        except Exception as error:  # noqa: BLE001
+            # The fault reaches the caller through the wait below, and not core's
+            # callback that sent the event.
+            ended.set_exception(error)
+
+    context = contextvars.copy_context()
+    try:
+        connection = context.run(
+            websocket_api.ActiveConnection,
+            WebSocketAdapter(_LOGGER, {"connid": f"config_tools-{id(reply)}"}),
+            hass,
+            receive,
+            user,
+            None,
+            None,
+        )
+        context.run(connection.async_handle, {"id": MESSAGE_ID, **command})
+    except INTERNAL_FAULTS as error:
+        raise internal_refusal("The WebSocket API's connection class", error) from error
+    try:
+        try:
+            answer = await asyncio.wait_for(reply, SUBSCRIBE_TIMEOUT)
+        except TimeoutError as error:
+            raise WriteRefused(
+                f"Home Assistant gave no result for the command {command['type']} in "
+                f"{SUBSCRIBE_TIMEOUT:g} seconds."
+            ) from error
+        if not answer.get("success"):
+            fault = answer.get("error") or {}
+            raise WriteRefused(
+                f"Home Assistant refused the command {command['type']}: "
+                f"{fault.get('message')}"
+            ) from CommandError(str(fault.get("code")), str(fault.get("message")))
+        try:
+            return await asyncio.wait_for(asyncio.shield(ended), seconds)
+        except TimeoutError:
+            return False
+    finally:
+        try:
+            context.run(connection.async_handle_close)
+        except INTERNAL_FAULTS as error:
+            _LOGGER.warning("The subscription's connection did not close: %r", error)
+        if not ended.done():
+            ended.cancel()
 
 
 async def async_send(

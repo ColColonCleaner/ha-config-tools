@@ -36,6 +36,9 @@ lookup_tools = load("lookup_tools")
 recorder_tools = load("recorder_tools")
 config_part_tools = load("config_part_tools")
 trace_tools = load("trace_tools")
+mqtt_tools = load("mqtt_tools")
+bluetooth_tools = load("bluetooth_tools")
+app_tools = load("app_tools")
 llm = load("llm")
 
 FILE = """\
@@ -515,12 +518,15 @@ class PlatformTest(unittest.TestCase):
             *recorder_tools.recorder_tools(),
             *config_part_tools.config_part_tools(),
             *trace_tools.trace_tools(),
+            *mqtt_tools.mqtt_tools(),
+            *bluetooth_tools.bluetooth_tools(),
+            *app_tools.app_tools(),
         ]
         self.assertEqual(
             [tool.name for tool in got.tools], [tool.name for tool in expected]
         )
-        self.assertEqual(len(got.tools), 38)
-        self.assertEqual(len({tool.name for tool in got.tools}), 38)
+        self.assertEqual(len(got.tools), 42)
+        self.assertEqual(len({tool.name for tool in got.tools}), 42)
         self.assertIn("config_tools__", got.prompt)
         self.assertIn("dashboards", got.prompt)
         self.assertIn("blueprint", got.prompt)

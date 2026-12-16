@@ -11,7 +11,9 @@ from homeassistant.components import llm
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT, LLMContext
 
+from .app_tools import app_tools
 from .blueprint_tools import blueprint_tools
+from .bluetooth_tools import bluetooth_tools
 from .config_part_tools import config_part_tools
 from .const import DOMAIN
 from .converter_tools import converter_tools
@@ -19,6 +21,7 @@ from .dashboard_tools import dashboard_tools
 from .entry_tools import entry_tools
 from .helper_tools import helper_tools
 from .lookup_tools import lookup_tools
+from .mqtt_tools import mqtt_tools
 from .recorder_tools import recorder_tools
 from .registry_change_tools import registry_change_tools
 from .registry_tools import registry_tools
@@ -62,7 +65,12 @@ PROMPT = (
     "finds the triggers, conditions, actions and other parts that hold given "
     "entities, actions, keys or text across the automations, scripts, scenes and "
     "blueprints. config_tools__get_trace_steps reads chosen steps and variables "
-    "from one stored run of an automation or a script."
+    "from one stored run of an automation or a script. "
+    "config_tools__get_mqtt_debug_info reads the discovery data and topics of MQTT "
+    "devices, and config_tools__read_mqtt_messages and "
+    "config_tools__read_bluetooth_advertisements listen for at most 30 seconds and "
+    "return what arrives. config_tools__app_options reads and changes an app's "
+    "options, and restarts the app."
 )
 
 
@@ -92,5 +100,8 @@ def async_get_tools(
         *recorder_tools(),
         *config_part_tools(),
         *trace_tools(),
+        *mqtt_tools(),
+        *bluetooth_tools(),
+        *app_tools(),
     ]
     return llm.LLMTools(tools=tools, prompt=PROMPT)
