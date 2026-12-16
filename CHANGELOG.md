@@ -2,10 +2,14 @@
 
 ## Unreleased
 
-Two new tools on the tool set **Home Assistant**, 33 in all. Each one changes Home Assistant through the UI's own command, with a dry run, a change code and a record file.
+## 0.8.0 - 2026-12-15
+
+Two new tools on the tool set **Home Assistant**, 33 in all. Each one changes Home Assistant through the UI's own command, with a dry run, a change code and a record file. Home Assistant 2026.12.2 is the version that the tests ran against.
 
 - **`config_tools__clear_registry_fields`.** It clears named fields of entities or devices: for an entity its area, device class, disabled state, hidden state, icon, labels and name, and for a device its area, disabled state, labels and name. An MCP client can send a JSON null as the text `null`, so Home Assistant's own settings tools cannot clear a field.
 - **`config_tools__delete_device`.** It deletes devices with their entities, as the UI's Delete on a device's page does. Home Assistant deletes a device only when its integration supports a device removal and agrees, and the tool gives a refusal in its dry run or its result.
+
+The 33 tools on the tool set **Home Assistant** are: `config_tools__clear_registry_fields`, `config_tools__convert_entities`, `config_tools__create_dashboard`, `config_tools__delete_automation`, `config_tools__delete_blueprint`, `config_tools__delete_config_entry`, `config_tools__delete_dashboard`, `config_tools__delete_device`, `config_tools__delete_helper`, `config_tools__delete_scene`, `config_tools__delete_script`, `config_tools__find_dashboard_parts`, `config_tools__find_related`, `config_tools__get_dashboard`, `config_tools__get_state_history`, `config_tools__list_dashboard_resources`, `config_tools__list_dashboards`, `config_tools__list_devices`, `config_tools__list_helpers`, `config_tools__list_users`, `config_tools__list_yaml_entities`, `config_tools__plan_conversion`, `config_tools__prove_conversion`, `config_tools__save_automation`, `config_tools__save_blueprint`, `config_tools__save_dashboard`, `config_tools__save_helper`, `config_tools__save_scene`, `config_tools__save_script`, `config_tools__set_category`, `config_tools__set_exposure`, `config_tools__update_config_entry`, `config_tools__update_dashboard`.
 
 ## 0.7.0 - 2026-12-15
 
