@@ -35,6 +35,8 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__delete_blueprint` | Deletes one blueprint file that no entity uses. |
 | `config_tools__list_devices` | Returns the devices in the device registry that pass filters, such as a connection, a model, an area or a label, also devices with no entity. It only reads. |
 | `config_tools__list_users` | Returns the users with their flags, their groups and their person entities, with no credential and no token. It only reads. |
+| `config_tools__clear_registry_fields` | Clears named fields of entities or devices, as the UI does when a field is emptied: an area, a name, an icon, a device class, a disabled or hidden state, or the labels. |
+| `config_tools__delete_device` | Deletes devices with their entities, as the UI's **Delete** on a device's page does, when the device's integration agrees. |
 | `config_tools__find_related` | Returns what core's related search relates to one item, such as each automation, script and scene that names an entity. It only reads. |
 | `config_tools__get_state_history` | Returns the recorder's state changes of entities in a span of time as CSV text, with filters that leave out states and merge runs of one state. It only reads. |
 

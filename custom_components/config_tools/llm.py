@@ -18,6 +18,7 @@ from .dashboard_tools import dashboard_tools
 from .entry_tools import entry_tools
 from .helper_tools import helper_tools
 from .lookup_tools import lookup_tools
+from .registry_change_tools import registry_change_tools
 from .registry_tools import registry_tools
 from .setting_tools import setting_tools
 from .tools import all_tools
@@ -74,6 +75,7 @@ def async_get_tools(
         *helper_tools(),
         *blueprint_tools(),
         *registry_tools(),
+        *registry_change_tools(),
         *lookup_tools(),
     ]
     return llm.LLMTools(tools=tools, prompt=PROMPT)

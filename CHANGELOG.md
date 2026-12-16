@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Two new tools on the tool set **Home Assistant**, 33 in all. Each one changes Home Assistant through the UI's own command, with a dry run, a change code and a record file.
+
+- **`config_tools__clear_registry_fields`.** It clears named fields of entities or devices: for an entity its area, device class, disabled state, hidden state, icon, labels and name, and for a device its area, disabled state, labels and name. An MCP client can send a JSON null as the text `null`, so Home Assistant's own settings tools cannot clear a field.
+- **`config_tools__delete_device`.** It deletes devices with their entities, as the UI's Delete on a device's page does. Home Assistant deletes a device only when its integration supports a device removal and agrees, and the tool gives a refusal in its dry run or its result.
+
 ## 0.7.0 - 2026-12-15
 
 Five new tools on the tool set **Home Assistant**, 31 in all. Each one reads only, and each one takes filter criteria, so it serves more than one job. Home Assistant 2026.12.2 is the version that the tests ran against. The converter takes Home Assistant 2026.12.2, and the Marketplace offers this version to Home Assistant 2026.12.2 and later.
