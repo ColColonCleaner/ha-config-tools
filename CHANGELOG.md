@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-17
+
+One new tool on the tool set **Home Assistant**, 43 in all, and one tool that does more. The new tool reads the setup of config entries, with each credential masked, and the app options tool also changes an app's boot, auto update, watchdog and sidebar settings. Home Assistant 2026.12.2 is the version that the tests ran against.
+
 - **`config_tools__get_config_entry_data`.** It reads the setup of config entries, which core's tool `config__get_config_entries` does not give: each entry's data, such as a host, a port or a broker, its options, and each subentry with its type, title, unique ID and data, beside the entry's state, source and count of devices. A call names the entries by domain, by entry ID, or both, and an entry ID's short form names its entry too. Each value whose key names a credential shows as `***`, and each other text passes the log mask of core's tool `hassio__get_logs`.
 - **`config_tools__app_options` changes the app's settings.** Beside the options, it reads and changes `boot`, `auto_update`, `watchdog` and `ingress_panel`, in the same Supervisor call, with the same dry run, change code and record. A record of a settings change puts the settings back too. The tool refuses `boot` `auto` for an app whose `boot_config` is `manual_only`, and `ingress_panel` for an app with no ingress.
+
+The 43 tools on the tool set **Home Assistant** are: `config_tools__app_options`, `config_tools__clear_registry_fields`, `config_tools__convert_entities`, `config_tools__create_dashboard`, `config_tools__delete_automation`, `config_tools__delete_blueprint`, `config_tools__delete_config_entry`, `config_tools__delete_dashboard`, `config_tools__delete_device`, `config_tools__delete_helper`, `config_tools__delete_scene`, `config_tools__delete_script`, `config_tools__find_config_parts`, `config_tools__find_dashboard_parts`, `config_tools__find_related`, `config_tools__get_config_entry_data`, `config_tools__get_dashboard`, `config_tools__get_logbook`, `config_tools__get_mqtt_debug_info`, `config_tools__get_recorder_usage`, `config_tools__get_state_history`, `config_tools__get_trace_steps`, `config_tools__list_dashboard_resources`, `config_tools__list_dashboards`, `config_tools__list_devices`, `config_tools__list_entities`, `config_tools__list_helpers`, `config_tools__list_users`, `config_tools__list_yaml_entities`, `config_tools__plan_conversion`, `config_tools__prove_conversion`, `config_tools__read_bluetooth_advertisements`, `config_tools__read_mqtt_messages`, `config_tools__save_automation`, `config_tools__save_blueprint`, `config_tools__save_dashboard`, `config_tools__save_helper`, `config_tools__save_scene`, `config_tools__save_script`, `config_tools__set_category`, `config_tools__set_exposure`, `config_tools__update_config_entry`, `config_tools__update_dashboard`.
 
 ## 0.10.1 - 2026-12-16
 
