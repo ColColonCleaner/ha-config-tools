@@ -32,9 +32,15 @@ from .commands import CommandError, async_send
 from .const import DOMAIN, TOOL_PREFIX
 from .core_internals import internal_refusal
 from .definitions import WriteRefused
+from .spans import ALLOW_KEY, ALLOW_TEXT, span_refusal, span_text
 from .tools import READS, CheckedTool
 
 LOGBOOK_SPAN = datetime.timedelta(hours=1)
+# The longest span that one call reads, with an entity, device or context filter and
+# with none, and the longest span of a row count (Projects T0377 P21).
+LOGBOOK_MAX_SPAN = datetime.timedelta(days=1)
+LOGBOOK_MAX_SPAN_UNFILTERED = datetime.timedelta(hours=1)
+COUNT_MAX_SPAN = datetime.timedelta(days=1)
 LOGBOOK_LIMIT = 200
 RANK_LIMIT = 50
 # How long the ranking waits for core's database report, in seconds. Home Assistant
@@ -89,8 +95,12 @@ TIME_TEXT = "A time is ISO 8601 text, such as 2026-12-11T21:00:00Z"
 LOGBOOK_TEXTS = {
     "start": (
         "The span's start, as ISO 8601 time, such as 2026-12-11T21:00:00Z. A time with "
-        "no offset is UTC. The default is one hour before the end."
+        "no offset is UTC. The default is one hour before the end. The span is at "
+        f"most {span_text(LOGBOOK_MAX_SPAN)} with entity IDs, device IDs or a context "
+        f"ID, and {span_text(LOGBOOK_MAX_SPAN_UNFILTERED)} with none, unless "
+        f"{ALLOW_KEY} is true."
     ),
+    ALLOW_KEY: ALLOW_TEXT,
     "end": "The span's end, as ISO 8601 time. The default is now.",
     "entity_ids": (
         "Only the entries of these entities, from 1 to 50. Core's logbook leaves out "
@@ -117,18 +127,26 @@ LOGBOOK_TEXTS = {
 }
 USAGE_TEXTS = {
     "include": (
-        "What to rank: entities, statistics or both. The default is both, and with a "
-        "start it is entities, because a span counts the state rows only."
+        "What to rank: entities, statistics or both. The default is both with "
+        "whole_database, and entities with a start, because a span counts the state "
+        "rows only."
     ),
     "order_by": (
         "rows or bytes, largest first. The default is rows: an entity's state rows, "
         "or a statistic's rows and short-term rows together. bytes ranks by the sum "
-        "of the byte columns, and it takes no start."
+        "of the byte columns, and it needs whole_database."
     ),
     "start": (
-        "The span's start, as ISO 8601 time. With a start, the tool counts each "
-        "entity's state rows in the span. With none, it reads core's database report, "
-        "which counts the rows over the whole database and gives their bytes."
+        "The span's start, as ISO 8601 time. The tool counts each entity's state rows "
+        "in the span. A call needs a start or whole_database. The span is at most "
+        f"{span_text(COUNT_MAX_SPAN)}, unless {ALLOW_KEY} is true."
+    ),
+    ALLOW_KEY: ALLOW_TEXT,
+    "whole_database": (
+        "True to read core's database report, which counts the rows over the whole "
+        "database and gives their bytes, the tables' bytes and the statistics. On a "
+        "large database the report can run for minutes, longer than one call waits. "
+        "It takes no start. A call needs a start or whole_database."
     ),
     "end": "The span's end, as ISO 8601 time, with a start only. The default is now.",
     "domain": (
@@ -158,7 +176,8 @@ USAGE_TEXTS = {
     ),
     "refresh": (
         "True to ask core for a new database report. Core keeps its last report for "
-        "one hour, and gives a report younger than one minute again. It takes no start."
+        "one hour, and gives a report younger than one minute again. It needs "
+        "whole_database."
     ),
     "limit": (
         f"The most rows to return for the entities and for the statistics each, from "
@@ -245,7 +264,11 @@ class GetLogbookTool(CheckedTool):
         "include_action_calls, the rows also hold each action call with its data, and "
         "an automation run's context ID finds the calls that it made. Filters take "
         "entity IDs, device IDs or one context ID. Values that look like a secret show "
-        "as ***. The result holds the count of rows before the limit."
+        "as ***. The result holds the count of rows before the limit. A span is at "
+        f"most {span_text(LOGBOOK_MAX_SPAN)} with a filter and "
+        f"{span_text(LOGBOOK_MAX_SPAN_UNFILTERED)} with none, because core reads each "
+        f"entry of the span, and {ALLOW_KEY} lifts that limit only when the user "
+        "explicitly allowed it."
     )
     integration = DOMAIN
     annotations = READS
@@ -253,6 +276,7 @@ class GetLogbookTool(CheckedTool):
         {
             probatio.Optional("start", description=LOGBOOK_TEXTS["start"]): str,
             probatio.Optional("end", description=LOGBOOK_TEXTS["end"]): str,
+            probatio.Optional(ALLOW_KEY, description=LOGBOOK_TEXTS[ALLOW_KEY]): bool,
             probatio.Optional(
                 "entity_ids", description=LOGBOOK_TEXTS["entity_ids"]
             ): probatio.All([str], probatio.Length(min=1, max=50)),
@@ -301,6 +325,12 @@ class GetLogbookTool(CheckedTool):
             return _refused(f"{TIME_TEXT}: {error}")
         if start >= end:
             return _refused("The start must come before the end.")
+        filtered = any(
+            key in arguments for key in ("entity_ids", "device_ids", "context_id")
+        )
+        longest = LOGBOOK_MAX_SPAN if filtered else LOGBOOK_MAX_SPAN_UNFILTERED
+        if refusal := span_refusal(start, end, longest, arguments):
+            return _refused(refusal)
         try:
             from homeassistant.components.system_log.llm import (
                 _mask_secrets as core_mask,
@@ -417,12 +447,16 @@ class GetRecorderUsageTool(CheckedTool):
     description = (
         "Ranks what uses the recorder's database, largest first, as CSV text: the "
         "entities by their state rows and bytes, and the statistics by their rows, "
-        "short-term rows and bytes. With no start, it reads core's database report "
+        "short-term rows and bytes. A call needs a start or whole_database. With a "
+        "start, it counts each entity's state rows in that span, optionally only the "
+        "rows with given states such as unavailable, and gives no bytes and no "
+        "statistics. With whole_database, it reads core's database report "
         "recorder/database_usage, which counts the rows over the whole database and "
         "estimates their bytes, and the result also holds the database's total_bytes, "
-        "free_bytes and wal_bytes, and the bytes of each table. With a start, it "
-        "counts each entity's state rows in that span, optionally only the rows with "
-        "given states such as unavailable, and gives no bytes and no statistics. The "
+        "free_bytes and wal_bytes, and the bytes of each table. On a large database "
+        "that report can run for minutes, so ask for it only when the bytes or the "
+        f"statistics are needed. A span is at most {span_text(COUNT_MAX_SPAN)}, and "
+        f"{ALLOW_KEY} lifts that limit only when the user explicitly allowed it. The "
         "entities' CSV has the columns entity_id, rows, states_bytes and "
         "attributes_bytes. The statistics' CSV has the columns statistic_id, source, "
         "statistics, statistics_short_term, statistics_bytes and "
@@ -454,6 +488,10 @@ class GetRecorderUsageTool(CheckedTool):
             probatio.Optional(
                 "only_states", description=USAGE_TEXTS["only_states"]
             ): probatio.All([str], probatio.Length(min=1, max=20)),
+            probatio.Optional(
+                "whole_database", description=USAGE_TEXTS["whole_database"]
+            ): bool,
+            probatio.Optional(ALLOW_KEY, description=USAGE_TEXTS[ALLOW_KEY]): bool,
             probatio.Optional("refresh", description=USAGE_TEXTS["refresh"]): bool,
             probatio.Optional("limit", description=USAGE_TEXTS["limit"]): probatio.All(
                 int, probatio.Range(min=1, max=1000)
@@ -470,6 +508,18 @@ class GetRecorderUsageTool(CheckedTool):
                 "Home Assistant runs no recorder, so it holds no state row."
             )
         span = "start" in arguments
+        whole = arguments.get("whole_database") is True
+        if span and whole:
+            return _refused(
+                "A start counts the state rows in a span, and whole_database reads "
+                "core's report over the whole database. Give one of them."
+            )
+        if not span and not whole:
+            return _refused(
+                "Give a start, to count each entity's state rows from that time, or "
+                "whole_database true, for core's report over the whole database with "
+                "bytes and statistics, which can run for minutes on a large database."
+            )
         include: str = arguments.get("include", "entities" if span else "both")
         if include not in INCLUDES:
             return _refused(f"include is one of {', '.join(INCLUDES)}.")
@@ -482,7 +532,8 @@ class GetRecorderUsageTool(CheckedTool):
             if arguments.get("refresh") is True:
                 return _refused(
                     "refresh asks for core's report over the whole database, and a "
-                    "span counts its rows at each call. Give no start, or no refresh."
+                    "span counts its rows at each call. Give whole_database in place "
+                    "of the start, or no refresh."
                 )
             if include != "entities":
                 return _refused(
@@ -491,7 +542,8 @@ class GetRecorderUsageTool(CheckedTool):
                 )
             if order != "rows":
                 return _refused(
-                    "A count in a span gives no bytes. Give no start to rank by bytes."
+                    "A count in a span gives no bytes. Give whole_database in place of "
+                    "the start to rank by bytes."
                 )
             try:
                 start = _utc(arguments["start"])
@@ -504,6 +556,8 @@ class GetRecorderUsageTool(CheckedTool):
                 return _refused(f"{TIME_TEXT}: {error}")
             if start >= end:
                 return _refused("The start must come before the end.")
+            if refusal := span_refusal(start, end, COUNT_MAX_SPAN, arguments):
+                return _refused(refusal)
             # The recorder is optional, so its modules load only at a call.
             from homeassistant.helpers.recorder import get_instance
 
@@ -530,6 +584,11 @@ class GetRecorderUsageTool(CheckedTool):
             return ToolResult(data=data)
         if "end" in arguments:
             return _refused("An end needs a start.")
+        if ALLOW_KEY in arguments:
+            return _refused(
+                f"{ALLOW_KEY} lifts the limit of a span, and whole_database reads no "
+                "span. Give it with a start only."
+            )
         if "only_states" in arguments:
             return _refused(
                 "only_states needs a start: core's database report counts each "

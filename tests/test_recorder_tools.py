@@ -211,7 +211,7 @@ class LogbookTest(ToolCase):
     def test_entries_in_time_order_with_their_context(self) -> None:
         result = self.call(
             recorder_tools.GetLogbookTool,
-            start="2026-12-11T21:00:00Z",
+            start="2026-12-11T22:00:00Z",
             end="2026-12-11T23:00:00Z",
         )
         self.assertFalse(result.error, result.data)
@@ -221,7 +221,7 @@ class LogbookTest(ToolCase):
                 {
                     "id": 1,
                     "type": "logbook/get_events",
-                    "start_time": "2026-12-11T21:00:00+00:00",
+                    "start_time": "2026-12-11T22:00:00+00:00",
                     "end_time": "2026-12-11T23:00:00+00:00",
                 }
             ],
@@ -281,6 +281,7 @@ class LogbookTest(ToolCase):
         result = self.call(
             recorder_tools.GetLogbookTool,
             start="2026-12-11T21:00:00Z",
+            end="2026-12-11T22:00:00Z",
             include_action_calls=True,
         )
         self.assertNotIn(SECRET, result.data["csv"])
@@ -290,7 +291,7 @@ class LogbookTest(ToolCase):
     def test_action_calls_with_their_data_and_the_code_masked(self) -> None:
         result = self.call(
             recorder_tools.GetLogbookTool,
-            start="2026-12-11T21:00:00Z",
+            start="2026-12-11T22:00:00Z",
             end="2026-12-11T23:00:00Z",
             include_action_calls=True,
         )
@@ -317,6 +318,7 @@ class LogbookTest(ToolCase):
         result = self.call(
             recorder_tools.GetLogbookTool,
             start="2026-12-11T21:00:00Z",
+            end="2026-12-11T23:00:00Z",
             entity_ids=["switch.example_fan"],
             include_action_calls=True,
         )
@@ -327,6 +329,7 @@ class LogbookTest(ToolCase):
         result = self.call(
             recorder_tools.GetLogbookTool,
             start="2026-12-11T21:00:00Z",
+            end="2026-12-11T23:00:00Z",
             context_id="CTX1",
             include_action_calls=True,
         )
@@ -338,6 +341,7 @@ class LogbookTest(ToolCase):
         result = self.call(
             recorder_tools.GetLogbookTool,
             start="2026-12-11T21:00:00Z",
+            end="2026-12-11T22:00:00Z",
             newest_first=True,
             limit=2,
         )
@@ -352,6 +356,53 @@ class LogbookTest(ToolCase):
     def test_the_default_span_is_the_hour_before_the_end(self) -> None:
         self.call(recorder_tools.GetLogbookTool, end="2026-12-11T23:00:00Z")
         self.assertEqual(self.sent[0]["start_time"], "2026-12-11T22:00:00+00:00")
+
+    def test_a_span_over_the_limit_refuses_unless_allowed(self) -> None:
+        for arguments, sent in (
+            ({"start": "2026-12-11T22:00:00Z", "end": "2026-12-11T23:00:00Z"}, True),
+            ({"start": "2026-12-11T21:59:59Z", "end": "2026-12-11T23:00:00Z"}, False),
+            (
+                {
+                    "start": "2026-12-10T23:00:00Z",
+                    "end": "2026-12-11T23:00:00Z",
+                    "entity_ids": ["light.example_lamp"],
+                },
+                True,
+            ),
+            (
+                {
+                    "start": "2026-12-10T22:59:59Z",
+                    "end": "2026-12-11T23:00:00Z",
+                    "device_ids": ["d1"],
+                },
+                False,
+            ),
+            (
+                {
+                    "start": "2026-12-10T22:59:59Z",
+                    "end": "2026-12-11T23:00:00Z",
+                    "context_id": "CTX1",
+                },
+                False,
+            ),
+            (
+                {
+                    "start": "2026-11-11T23:00:00Z",
+                    "end": "2026-12-11T23:00:00Z",
+                    "allow_long_span": True,
+                },
+                True,
+            ),
+        ):
+            with self.subTest(arguments=arguments):
+                self.sent.clear()
+                result = self.call(recorder_tools.GetLogbookTool, **arguments)
+                self.assertEqual(result.error, not sent, result.data)
+                self.assertEqual(bool(self.sent), sent)
+                if not sent:
+                    self.assertIn("allow_long_span", result.data["error"])
+                    limit = "1 day" if len(arguments) == 3 else "1 hour"
+                    self.assertIn(limit, result.data["error"])
 
     def test_refusals(self) -> None:
         for arguments in (
@@ -384,6 +435,10 @@ STATISTIC_COLUMNS = [
     "statistics_bytes",
     "statistics_short_term_bytes",
 ]
+
+
+# A call that reads core's report over the whole database names it.
+WHOLE = {"whole_database": True}
 
 
 class UsageTest(ToolCase):
@@ -508,17 +563,17 @@ class UsageTest(ToolCase):
         _install("config_tools.recorder_counts", count_state_rows=count_state_rows)
 
     def ids(self, **arguments: Any) -> list[str]:
-        result = self.call(USAGE, **arguments)
+        result = self.call(USAGE, **WHOLE, **arguments)
         self.assertFalse(result.error, result.data)
         return [row["entity_id"] for row in _rows(result, "entities")]
 
     def statistic_ids(self, **arguments: Any) -> list[str]:
-        result = self.call(USAGE, include="statistics", **arguments)
+        result = self.call(USAGE, **WHOLE, include="statistics", **arguments)
         self.assertFalse(result.error, result.data)
         return [row["statistic_id"] for row in _rows(result, "statistics")]
 
     def test_database_report_largest_first(self) -> None:
-        result = self.call(USAGE)
+        result = self.call(USAGE, **WHOLE)
         self.assertFalse(result.error, result.data)
         self.assertEqual(
             [message.get("refresh") for message in self.sent], [False, True]
@@ -553,7 +608,7 @@ class UsageTest(ToolCase):
         self.assertEqual((entities["count"], entities["limited"]), (3, False))
 
     def test_both_parts_by_default_with_the_statistics_by_rows(self) -> None:
-        result = self.call(USAGE)
+        result = self.call(USAGE, **WHOLE)
         self.assertEqual(
             set(result.data) & {"entities", "statistics"}, {"entities", "statistics"}
         )
@@ -579,10 +634,10 @@ class UsageTest(ToolCase):
         self.assertEqual((statistics["count"], statistics["limited"]), (3, False))
 
     def test_include_picks_one_part(self) -> None:
-        entities = self.call(USAGE, include="entities")
+        entities = self.call(USAGE, **WHOLE, include="entities")
         self.assertIn("entities", entities.data)
         self.assertNotIn("statistics", entities.data)
-        statistics = self.call(USAGE, include="statistics")
+        statistics = self.call(USAGE, **WHOLE, include="statistics")
         self.assertIn("statistics", statistics.data)
         self.assertNotIn("entities", statistics.data)
 
@@ -623,7 +678,7 @@ class UsageTest(ToolCase):
         )
 
     def test_the_limit_holds_for_each_part(self) -> None:
-        result = self.call(USAGE, limit=1)
+        result = self.call(USAGE, **WHOLE, limit=1)
         for part, count in (("entities", 3), ("statistics", 3)):
             with self.subTest(part=part):
                 self.assertEqual(len(_rows(result, part)), 1)
@@ -685,35 +740,85 @@ class UsageTest(ToolCase):
         )
 
     def test_a_start_alone_counts_to_now(self) -> None:
-        result = self.call(USAGE, start="2026-12-11T21:00:00Z", include="entities")
+        start = datetime.datetime.now(UTC) - datetime.timedelta(hours=1)
+        result = self.call(USAGE, start=start.isoformat(), include="entities")
         self.assertFalse(result.error, result.data)
         self.assertEqual(len(self.counted), 1)
         self.assertEqual(self.counted[0][2], [])
 
-    def test_refusals(self) -> None:
-        span = {"start": "2026-12-11T21:00:00Z"}
+    def test_a_call_with_no_start_and_no_whole_database_refuses(self) -> None:
         for arguments in (
-            {"only_states": ["unavailable"]},
+            {},
+            {"whole_database": False},
+            {"refresh": True},
+            {"include": "statistics"},
+            {"order_by": "bytes"},
+        ):
+            with self.subTest(arguments=arguments):
+                result = self.call(USAGE, **arguments)
+                self.assertTrue(result.error)
+                self.assertIn("start", result.data["error"])
+                self.assertIn("whole_database", result.data["error"])
+        self.assertEqual((self.sent, self.counted), ([], []))
+
+    def test_a_span_over_one_day_refuses_unless_allowed(self) -> None:
+        for arguments, counted in (
+            ({"start": "2026-12-10T23:00:00Z", "end": "2026-12-11T23:00:00Z"}, True),
+            ({"start": "2026-12-10T22:59:59Z", "end": "2026-12-11T23:00:00Z"}, False),
+            (
+                {
+                    "start": "2026-11-11T23:00:00Z",
+                    "end": "2026-12-11T23:00:00Z",
+                    "allow_long_span": True,
+                },
+                True,
+            ),
+        ):
+            with self.subTest(arguments=arguments):
+                self.counted.clear()
+                result = self.call(USAGE, **arguments)
+                self.assertEqual(result.error, not counted, result.data)
+                self.assertEqual(bool(self.counted), counted)
+                if not counted:
+                    self.assertIn("1 day", result.data["error"])
+                    self.assertIn("allow_long_span", result.data["error"])
+        result = self.call(USAGE, **WHOLE, allow_long_span=True)
+        self.assertTrue(result.error)
+        self.assertIn("allow_long_span", result.data["error"])
+
+    def test_refusals(self) -> None:
+        span = {"start": "2026-12-11T21:00:00Z", "end": "2026-12-11T22:00:00Z"}
+        for arguments in (
+            {**WHOLE, "only_states": ["unavailable"]},
+            {**WHOLE, "end": "2026-12-11T23:00:00Z"},
             {"end": "2026-12-11T23:00:00Z"},
             {"start": "not a time"},
             {"start": "2026-12-11T23:00:00Z", "end": "2026-12-11T22:00:00Z"},
+            {**span, **WHOLE},
             {**span, "refresh": True},
             {**span, "include": "statistics"},
             {**span, "include": "both"},
             {**span, "order_by": "bytes"},
-            {"include": "widgets"},
-            {"order_by": "size"},
+            {**WHOLE, "include": "widgets"},
+            {**WHOLE, "order_by": "size"},
         ):
             with self.subTest(arguments=arguments):
                 result = self.call(USAGE, **arguments)
                 self.assertTrue(result.error)
         self.assertEqual((self.sent, self.counted), ([], []))
         self.hass.config.components = {"logbook"}
-        self.assertTrue(self.call(USAGE).error)
+        self.assertTrue(self.call(USAGE, **WHOLE).error)
 
     def test_description_names_each_part_and_each_input(self) -> None:
         tool = USAGE()
-        for text in ("statistics", "short-term", "bytes", "recorder/database_usage"):
+        for text in (
+            "statistics",
+            "short-term",
+            "bytes",
+            "recorder/database_usage",
+            "whole_database",
+            "minutes",
+        ):
             self.assertIn(text, tool.description)
         keys = {marker.key for marker in tool.parameters.schema}
         self.assertEqual(
@@ -722,6 +827,8 @@ class UsageTest(ToolCase):
                 "include",
                 "order_by",
                 "start",
+                "whole_database",
+                "allow_long_span",
                 "end",
                 "domain",
                 "integration",
@@ -739,7 +846,7 @@ class UsageTest(ToolCase):
 
     def test_a_user_who_is_no_administrator_gets_no_report(self) -> None:
         self.llm_context = SimpleNamespace(context=Context(user_id="user-2"))
-        result = self.call(USAGE)
+        result = self.call(USAGE, **WHOLE)
         self.assertTrue(result.error)
         self.assertIn("recorder/database_usage", result.data["error"])
 
@@ -747,7 +854,7 @@ class UsageTest(ToolCase):
         self.report_runs_long = True
         recorder_tools.REPORT_TIMEOUT = 0.05
         self.addCleanup(setattr, recorder_tools, "REPORT_TIMEOUT", 45)
-        result = self.call(USAGE)
+        result = self.call(USAGE, **WHOLE)
         self.assertTrue(result.error)
         self.assertIn("did not end in 0.05 seconds", result.data["error"])
         self.assertIn("call with no refresh", result.data["error"])

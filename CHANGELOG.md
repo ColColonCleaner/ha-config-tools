@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`config_tools__get_recorder_usage` reads the whole database only on request.** A call needs a `start` or `whole_database: true`, and a call with neither refuses. With `whole_database`, the tool reads core's database report as before. On a large database that report can run for minutes, longer than one call waits, so a call no longer starts it by default. `whole_database` with a `start` refuses.
+- **A span of the recorder has a limit in each tool that reads one.** A read in a span takes each row of the span before the tool cuts the rows, and an early end of the call does not stop it. So each tool refuses a longer span before any read: `config_tools__get_state_history` 7 days, `config_tools__get_logbook` 1 day with entity IDs, device IDs or a context ID and 1 hour with none of them, and `config_tools__get_recorder_usage` with a `start` 1 day. The refusal names the limit. `allow_long_span: true` lifts the limit for one call, and its description says to set it only when the user explicitly allowed that long span.
 - **The MQTT integration tests can require a broker.** With `CONFIG_TOOLS_TEST_REQUIRE_BROKER` set to `1`, each MQTT integration test fails, and does not skip, when the test instance holds no loaded MQTT entry. `CONTRIBUTING.md` and `scripts/validate.py` describe the variable.
 
 ## 0.9.0 - 2026-12-16

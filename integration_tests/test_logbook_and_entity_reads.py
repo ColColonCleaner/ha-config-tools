@@ -163,7 +163,7 @@ class ReadToolsTest(unittest.TestCase):
             only_states=["unavailable"],
         )
         self.assertEqual([row["rows"] for row in _rows(only["entities"])], ["1"])
-        report = self.call(USAGE, domain="sun", include="entities")
+        report = self.call(USAGE, whole_database=True, domain="sun", include="entities")
         self.assertEqual(report["source"], "recorder/database_usage")
         self.assertNotIn("statistics", report)
         self.assertGreater(report["total_bytes"], 0)
@@ -175,7 +175,7 @@ class ReadToolsTest(unittest.TestCase):
         self.assertGreater(int(rows[0]["rows"]), 0)
 
     def test_statistics_in_core_database_report_by_rows_and_by_bytes(self) -> None:
-        both = self.call(USAGE, limit=1000)
+        both = self.call(USAGE, whole_database=True, limit=1000)
         self.assertEqual(
             set(both) & {"entities", "statistics"}, {"entities", "statistics"}
         )
@@ -191,7 +191,13 @@ class ReadToolsTest(unittest.TestCase):
             int(row["statistics"]) + int(row["statistics_short_term"]) for row in rows
         ]
         self.assertEqual(totals, sorted(totals, reverse=True))
-        by_bytes = self.call(USAGE, include="statistics", order_by="bytes", limit=1000)
+        by_bytes = self.call(
+            USAGE,
+            whole_database=True,
+            include="statistics",
+            order_by="bytes",
+            limit=1000,
+        )
         self.assertNotIn("entities", by_bytes)
         sizes = [
             int(row["statistics_bytes"] or 0)
@@ -203,6 +209,21 @@ class ReadToolsTest(unittest.TestCase):
             USAGE, {"start": self.instance.now(), "include": "statistics"}
         )
         self.assertTrue(refused.error)
+        # A call with no start and no whole_database reads nothing.
+        unbounded = self.instance.call_tool(USAGE, {"include": "entities"})
+        self.assertTrue(unbounded.error)
+        # A span over a tool's limit refuses before core reads it.
+        for name, arguments in (
+            ("config_tools__get_logbook", {"start": "2020-01-01T00:00:00Z"}),
+            (USAGE, {"start": "2020-01-01T00:00:00Z"}),
+            (
+                "config_tools__get_state_history",
+                {"entity_ids": ["sun.sun"], "start": "2020-01-01T00:00:00Z"},
+            ),
+        ):
+            with self.subTest(tool=name):
+                long_span = self.instance.call_tool(name, arguments)
+                self.assertTrue(long_span.error)
 
     def test_entity_list_with_its_automatic_id_and_deleted_entry(self) -> None:
         entry_id = self.instance.make_template_sensor(ENTITY_NAME, "1")

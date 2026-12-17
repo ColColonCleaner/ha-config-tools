@@ -41,7 +41,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__get_state_history` | Returns the recorder's state changes of entities in a span of time as CSV text, with filters that leave out states and merge runs of one state. It only reads. |
 | `config_tools__list_entities` | Returns the entities in the entity registry that pass filters, such as an integration, an area, a device class or a unit, each with its device and its area. On request, it adds the deleted entries that core keeps, and the ID that core would give each entity now. It only reads. |
 | `config_tools__get_logbook` | Returns the logbook entries in a span of time as CSV text, each with its cause: a user, an automation or an action. On request, it adds each action call with its data. A value that looks like a secret shows as `***`. It only reads. |
-| `config_tools__get_recorder_usage` | Ranks the entities by their state rows and bytes, and the statistics by their rows, short-term rows and bytes, in the recorder's database, largest first, from core's database report. In a span of time, it counts each entity's state rows. It only reads. |
+| `config_tools__get_recorder_usage` | Ranks the entities by their state rows and bytes, and the statistics by their rows, short-term rows and bytes, in the recorder's database, largest first, from core's database report on request. In a span of time, it counts each entity's state rows. It only reads. |
 | `config_tools__find_config_parts` | Finds the triggers, conditions, actions, choose options, script fields, scene entities and blueprint inputs across the automations, scripts, scenes and blueprints that hold given entity IDs, domains, actions, keys or text, each with its JSON Pointer. It only reads. |
 | `config_tools__get_trace_steps` | Returns chosen steps from one stored run of an automation or a script, by their paths or by the variables that they changed, with each step that holds an error, in the form of Home Assistant's own tool `trace__get_trace`. It only reads. |
 | `config_tools__get_mqtt_debug_info` | Returns what the UI's MQTT device page shows for each named device: each MQTT entity's discovery topic and payload, and the topics that it subscribes and sends to, with the messages that Home Assistant keeps on request. It only reads. |
@@ -61,9 +61,22 @@ Home Assistant's own tools `blueprint__list_blueprints` and `blueprint__get_blue
 
 ### The recorder's usage
 
-`config_tools__get_recorder_usage` reads core's database report through core's command `recorder/database_usage`. The report counts the rows of each entity and each statistic over the whole database, and estimates their bytes. Core keeps its last report for one hour, and `refresh` asks for a new one. `include` picks the entities, the statistics or both, and `order_by` ranks by rows or by bytes.
+`config_tools__get_recorder_usage` needs a `start` or `whole_database: true`. With a `start`, it counts each entity's state rows from that time. With `whole_database`, it reads core's database report through core's command `recorder/database_usage`. On a large database that report can run for minutes, longer than one call waits. The report counts the rows of each entity and each statistic over the whole database, and estimates their bytes. Core keeps its last report for one hour, and `refresh` asks for a new one. `include` picks the entities, the statistics or both, and `order_by` ranks by rows or by bytes.
 
 The recorder makes a statistic from an entity's states with the entity ID as its ID. So the filters for the integration, the unit and the device class read that entity. An external statistic, such as `domain:name`, takes its source as its integration. With a `start`, the tool counts each entity's state rows in that span of time instead, optionally only the rows with given states, such as `unavailable`. A count in a span gives no bytes and no statistics.
+
+### The span limits of the recorder reads
+
+A read of the recorder in a span of time takes each row of the span before a tool cuts the rows, and an early end of the call does not stop that read. So each tool that reads a span refuses a longer span than its limit before any read, and the refusal names the limit:
+
+| Tool | Longest span |
+|---|---|
+| `config_tools__get_state_history` | 7 days |
+| `config_tools__get_logbook`, with entity IDs, device IDs or a context ID | 1 day |
+| `config_tools__get_logbook`, with none of them | 1 hour |
+| `config_tools__get_recorder_usage`, with a `start` | 1 day |
+
+`allow_long_span: true` lifts the limit for one call. Its description tells the model to set it only when the user explicitly allowed that long span.
 
 ### Related items
 

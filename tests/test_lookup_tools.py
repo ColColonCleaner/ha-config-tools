@@ -261,6 +261,7 @@ class HistoryTest(ToolCase):
                 lookup_tools.GetStateHistoryTool,
                 entity_ids=["binary_sensor.door"],
                 start="2026-12-11T21:00:00Z",
+                end="2026-12-11T23:00:00Z",
                 exclude_states=["unavailable", "unknown"],
                 merge_repeats=True,
                 newest_first=True,
@@ -275,6 +276,7 @@ class HistoryTest(ToolCase):
                 lookup_tools.GetStateHistoryTool,
                 entity_ids=["binary_sensor.door"],
                 start="2026-12-11T21:00:00Z",
+                end="2026-12-11T23:00:00Z",
                 exclude_states=["unavailable"],
                 merge_repeats=True,
             )
@@ -286,6 +288,7 @@ class HistoryTest(ToolCase):
             lookup_tools.GetStateHistoryTool,
             entity_ids=["sensor.power"],
             start="2026-12-11T21:00:00Z",
+            end="2026-12-11T23:00:00Z",
             attributes=["unit_of_measurement"],
         )
         lines = self.rows(result)
@@ -301,12 +304,37 @@ class HistoryTest(ToolCase):
             lookup_tools.GetStateHistoryTool,
             entity_ids=["binary_sensor.door", "sensor.power"],
             start="2026-12-11T21:00:00Z",
+            end="2026-12-11T23:00:00Z",
             limit=2,
         )
         self.assertEqual(
             result.data["counts"], {"binary_sensor.door": 5, "sensor.power": 1}
         )
         self.assertEqual(len(self.rows(result)), 4)
+
+    def test_a_span_over_seven_days_refuses_unless_allowed(self) -> None:
+        tool = lookup_tools.GetStateHistoryTool
+        for arguments, read in (
+            ({}, True),
+            ({"start": "2026-12-04T23:00:00Z", "end": "2026-12-11T23:00:00Z"}, True),
+            ({"start": "2026-12-04T22:59:59Z", "end": "2026-12-11T23:00:00Z"}, False),
+            (
+                {
+                    "start": "2026-11-11T23:00:00Z",
+                    "end": "2026-12-11T23:00:00Z",
+                    "allow_long_span": True,
+                },
+                True,
+            ),
+        ):
+            with self.subTest(arguments=arguments):
+                self.reads.clear()
+                result = self.call(tool, entity_ids=["sensor.power"], **arguments)
+                self.assertEqual(result.error, not read, result.data)
+                self.assertEqual(bool(self.reads), read)
+                if not read:
+                    self.assertIn("7 days", result.data["error"])
+                    self.assertIn("allow_long_span", result.data["error"])
 
     def test_refuses_a_bad_time_a_reversed_span_and_no_recorder(self) -> None:
         for arguments in (

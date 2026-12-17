@@ -31,6 +31,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.llm import LLMContext, ToolResult
 
 from .const import DOMAIN, TOOL_PREFIX
+from .spans import ALLOW_KEY, ALLOW_TEXT, span_refusal, span_text
 from .tools import READS, CheckedTool
 
 ITEM_TYPES = (
@@ -63,13 +64,17 @@ RELATED_TEXTS = {
 }
 HISTORY_LIMIT = 100
 HISTORY_SPAN = datetime.timedelta(days=1)
+# The longest span that one call reads (Projects T0377 P21).
+HISTORY_MAX_SPAN = datetime.timedelta(days=7)
 HISTORY_TEXTS = {
     "entity_ids": "The entity IDs, from 1 to 50.",
     "start": (
         "The span's start, as ISO 8601 time, such as 2026-12-11T21:00:00Z. A time "
         "with no offset is UTC. The default is one day before the end. The first row "
-        "of each entity is its state at the start."
+        "of each entity is its state at the start. The span is at most "
+        f"{span_text(HISTORY_MAX_SPAN)}, unless {ALLOW_KEY} is true."
     ),
+    ALLOW_KEY: ALLOW_TEXT,
     "end": "The span's end, as ISO 8601 time. The default is now.",
     "exclude_states": (
         "States to leave out, such as unavailable and unknown. The tool leaves them "
@@ -238,7 +243,9 @@ class GetStateHistoryTool(CheckedTool):
         "so a call finds, for example, when each sensor's current state started. The "
         "result also holds each entity's count of rows after the filters. Home "
         "Assistant's history__get_history reads long-term statistics, and this tool "
-        "reads the states."
+        "reads the states. A span is at most "
+        f"{span_text(HISTORY_MAX_SPAN)}, because the read takes each row of the span, "
+        f"and {ALLOW_KEY} lifts that limit only when the user explicitly allowed it."
     )
     integration = DOMAIN
     annotations = READS
@@ -249,6 +256,7 @@ class GetStateHistoryTool(CheckedTool):
             ): probatio.All([str], probatio.Length(min=1, max=50)),
             probatio.Optional("start", description=HISTORY_TEXTS["start"]): str,
             probatio.Optional("end", description=HISTORY_TEXTS["end"]): str,
+            probatio.Optional(ALLOW_KEY, description=HISTORY_TEXTS[ALLOW_KEY]): bool,
             probatio.Optional(
                 "exclude_states", description=HISTORY_TEXTS["exclude_states"]
             ): [str],
@@ -292,6 +300,8 @@ class GetStateHistoryTool(CheckedTool):
             )
         if start >= end:
             return _refused("The start must come before the end.")
+        if refusal := span_refusal(start, end, HISTORY_MAX_SPAN, arguments):
+            return _refused(refusal)
         entity_ids: list[str] = list(dict.fromkeys(arguments["entity_ids"]))
         names: list[str] = arguments.get("attributes", [])
         # The recorder is optional, so its modules load only at a call.
