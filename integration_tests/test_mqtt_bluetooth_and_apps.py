@@ -29,12 +29,12 @@ from concurrent.futures import ThreadPoolExecutor
 import csv
 import io
 import json
-import os
 import time
 from typing import Any, ClassVar
 import unittest
 import uuid
 
+from broker_gate import need_broker
 from client import Instance, ToolReply, from_environment
 
 DEBUG = "config_tools__get_mqtt_debug_info"
@@ -48,10 +48,6 @@ BROKER_OPTION = "log_type"
 TOPIC_ROOT = "config_tools_test"
 # MQTT discovery's default prefix, which a new MQTT entry uses.
 DISCOVERY_PREFIX = "homeassistant"
-NO_BROKER = "The test instance holds no loaded MQTT entry, so no broker runs for it."
-# With the value 1, a test that needs a broker fails where it would skip, so that a lost
-# MQTT entry on the test instance cannot pass a validation unseen.
-REQUIRE_BROKER_VARIABLE = "CONFIG_TOOLS_TEST_REQUIRE_BROKER"
 # How long a test waits for a change on the instance, in seconds.
 WAIT = 20
 
@@ -83,11 +79,7 @@ class ListeningAndAppTest(unittest.TestCase):
 
     def need_broker(self) -> None:
         """Skip, or fail when the environment requires a broker, if no MQTT entry is loaded."""
-        if self.mqtt_loaded:
-            return
-        if os.environ.get(REQUIRE_BROKER_VARIABLE) == "1":
-            self.fail(f"{NO_BROKER} {REQUIRE_BROKER_VARIABLE} is 1.")
-        self.skipTest(NO_BROKER)
+        need_broker(self, self.mqtt_loaded)
 
     # The tool's name is positional only, so a tool argument `name` reaches the tool.
     def call(self, tool: str, /, **arguments: object) -> ToolReply:
