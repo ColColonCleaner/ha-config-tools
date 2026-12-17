@@ -431,6 +431,80 @@ class ListeningAndAppTest(unittest.TestCase):
         self.assertEqual(self._option(slug), old)
         self.assertEqual(self.call(APP, app=slug).data["options"], before)
 
+    def test_config_entry_data_masks_the_broker_login(self) -> None:
+        self.need_broker()
+        reply = self.call("config_tools__get_config_entry_data", domains=["mqtt"])
+        self.assertFalse(reply.error, reply.data)
+        entries = reply.data["entries"]
+        self.assertEqual({entry["entry_id"] for entry in entries}, self.mqtt_entry_ids)
+        loaded = next(entry for entry in entries if entry["state"] == "loaded")
+        self.assertIn("broker", loaded["data"])
+        for key, value in loaded["data"].items():
+            if key == "password" and value:
+                self.assertEqual(value, "***")
+        self.assertIsInstance(loaded["device_count"], int)
+
+    def _watchdog(self, slug: str) -> Any:
+        """Return the app's watchdog setting now, as the Supervisor holds it."""
+        return self.supervisor(f"/addons/{slug}/info").get("watchdog")
+
+    def _restore_watchdog(self, slug: str, old: Any) -> None:
+        """Set the app's watchdog back to its old value, when it differs."""
+        if self._watchdog(slug) == old:
+            return
+        dry = self.call(APP, app=slug, settings={"watchdog": old})
+        self.assertFalse(dry.error, dry.data)
+        done = self.call(
+            APP,
+            app=slug,
+            settings={"watchdog": old},
+            change_code=dry.data["change_code"],
+        )
+        self.assertFalse(done.error, done.data)
+
+    def test_the_broker_app_watchdog_changes_and_comes_back(self) -> None:
+        # The watchdog setting decides whether the Supervisor restarts the app after a
+        # failure, so a change of it restarts nothing.
+        slug = self._broker_app()
+        if slug is None:
+            self.skipTest("The test instance holds no installed app that offers MQTT.")
+        read = self.call(APP, app=slug)
+        self.assertFalse(read.error, read.data)
+        old = read.data["settings"]["watchdog"]
+        self.assertIsInstance(old, bool)
+        self.addCleanup(self._restore_watchdog, slug, old)
+        options = read.data["options"]
+
+        dry = self.call(APP, app=slug, settings={"watchdog": not old})
+        self.assertFalse(dry.error, dry.data)
+        self.assertEqual(
+            (dry.data["changed_settings"], dry.data["changed_keys"]),
+            (["watchdog"], []),
+        )
+        self.assertEqual(self._watchdog(slug), old)
+        done = self.call(
+            APP,
+            app=slug,
+            settings={"watchdog": not old},
+            change_code=dry.data["change_code"],
+        )
+        self.assertFalse(done.error, done.data)
+        self.assertEqual(done.data["settings_after"]["watchdog"], not old)
+        self.assertEqual(self._watchdog(slug), not old)
+
+        back = self.call(APP, app=slug, restore_record=done.data["record"])
+        self.assertFalse(back.error, back.data)
+        self.assertEqual(back.data["changed_settings"], ["watchdog"])
+        restored = self.call(
+            APP,
+            app=slug,
+            restore_record=done.data["record"],
+            change_code=back.data["change_code"],
+        )
+        self.assertFalse(restored.error, restored.data)
+        self.assertEqual(self._watchdog(slug), old)
+        self.assertEqual(self.call(APP, app=slug).data["options"], options)
+
 
 if __name__ == "__main__":
     unittest.main()

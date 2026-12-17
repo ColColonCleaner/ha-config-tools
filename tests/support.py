@@ -1359,6 +1359,9 @@ class ConfigEntry:
     # (config_entries.py, ConfigEntry.__init__ in 2026.12.2).
     pref_disable_new_entities: bool = False
     pref_disable_polling: bool = False
+    # The entry's subentries by their ID, each with subentry_id, subentry_type, title,
+    # unique_id and data, as ConfigSubentry holds them in config_entries.py of 2026.12.2.
+    subentries: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

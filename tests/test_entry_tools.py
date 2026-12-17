@@ -788,10 +788,14 @@ class ToolTest(unittest.TestCase):
     def tools(self) -> dict[str, Any]:
         return {tool.name: tool for tool in entry_tools.entry_tools()}
 
-    def test_there_are_two_tools(self) -> None:
+    def test_there_are_three_tools(self) -> None:
         self.assertEqual(
             sorted(self.tools()),
-            ["config_tools__delete_config_entry", "config_tools__update_config_entry"],
+            [
+                "config_tools__delete_config_entry",
+                "config_tools__get_config_entry_data",
+                "config_tools__update_config_entry",
+            ],
         )
 
     def test_tool_can_destroy_and_needs_only_the_entry(self) -> None:

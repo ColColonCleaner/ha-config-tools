@@ -68,6 +68,12 @@ class AppCase(unittest.TestCase):
             "version": "1.2.0",
             "options": copy.deepcopy(OPTIONS),
             "schema": [{"name": "port", "type": "integer", "required": True}],
+            "boot": "auto",
+            "boot_config": "auto",
+            "auto_update": False,
+            "watchdog": True,
+            "ingress": True,
+            "ingress_panel": True,
         }
         self.sent: list[dict[str, Any]] = []
         self.validated: list[Any] = []
@@ -129,7 +135,8 @@ class AppCase(unittest.TestCase):
             connection.send_result(number, self._validate(data))
         elif action == "options":
             self.saved.append(copy.deepcopy(data))
-            self.app["options"] = copy.deepcopy(data["options"])
+            for key, value in data.items():
+                self.app[key] = copy.deepcopy(value)
             connection.send_result(number, {})
         elif self.restart_fault is not None:
             connection.send_error(number, "unknown_error", self.restart_fault)
@@ -343,6 +350,101 @@ class RecordTest(AppCase):
                 result = self.call(restore_record=path)
                 self.assertTrue(result.error)
         self.assertEqual(self.validated, [])
+
+
+class SettingsTest(AppCase):
+    """The app's boot, auto update, watchdog and sidebar settings."""
+
+    def test_read_gives_the_settings_and_the_boot_config(self) -> None:
+        data = self.call().data
+        self.assertEqual(
+            data["settings"],
+            {
+                "boot": "auto",
+                "auto_update": False,
+                "watchdog": True,
+                "ingress_panel": True,
+            },
+        )
+        self.assertEqual(data["boot_config"], "auto")
+
+    def test_dry_run_of_a_setting_validates_no_options(self) -> None:
+        result = self.call(settings={"boot": "manual"})
+        self.assertFalse(result.error, result.data)
+        data = result.data
+        self.assertEqual(data["changed_settings"], ["boot"])
+        self.assertEqual(data["changed_keys"], [])
+        self.assertEqual(data["settings_now"]["boot"], "auto")
+        self.assertEqual(data["settings_new"]["boot"], "manual")
+        self.assertEqual((self.validated, self.saved), ([], []))
+
+    def test_a_setting_change_sends_only_the_changed_settings(self) -> None:
+        result = self.change(settings={"boot": "manual", "watchdog": False})
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(self.saved, [{"boot": "manual", "watchdog": False}])
+        self.assertEqual((self.app["boot"], self.app["watchdog"]), ("manual", False))
+        data = result.data
+        self.assertEqual(data["changed_settings"], ["boot", "watchdog"])
+        self.assertEqual(data["settings_after"]["boot"], "manual")
+        record = json.loads(Path(data["record"]).read_text(encoding="utf-8"))
+        self.assertEqual(record["before"]["settings"]["boot"], "auto")
+        self.assertEqual(record["after"]["settings"]["watchdog"], False)
+        self.assertEqual(self.app["options"], OPTIONS)
+
+    def test_options_and_settings_go_in_one_save(self) -> None:
+        self.change(options={"port": 1884}, settings={"auto_update": True})
+        self.assertEqual(
+            self.saved,
+            [{"options": {**OPTIONS, "port": 1884}, "auto_update": True}],
+        )
+
+    def test_a_record_restores_the_settings_from_before(self) -> None:
+        changed = self.change(settings={"boot": "manual"})
+        restored = self.change(restore_record=changed.data["record"])
+        self.assertFalse(restored.error, restored.data)
+        self.assertEqual(self.app["boot"], "auto")
+        self.assertEqual(self.app["options"], OPTIONS)
+
+    def test_settings_that_changed_after_the_dry_run_are_refused(self) -> None:
+        planned = self.call(settings={"boot": "manual"})
+        self.app["watchdog"] = False
+        result = self.call(
+            settings={"boot": "manual"}, change_code=planned.data["change_code"]
+        )
+        self.assertTrue(result.error)
+        self.assertEqual(self.saved, [])
+
+    def test_refusals(self) -> None:
+        for arguments in (
+            {"settings": {}},
+            {"settings": {"network": {}}},
+            {"settings": {"boot": "sometimes"}},
+            {"settings": {"watchdog": "yes"}},
+            {"settings": {"boot": "manual"}, "restore_record": "x-app_options-x.json"},
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertTrue(self.call(**arguments).error)
+        self.assertEqual(self.sent, [])
+        self.app["ingress"] = False
+        self.app["ingress_panel"] = None
+        result = self.call(settings={"ingress_panel": True})
+        self.assertTrue(result.error)
+        self.assertIn("ingress", result.data["error"])
+        self.app["boot"] = "manual"
+        self.app["boot_config"] = "manual_only"
+        result = self.call(settings={"boot": "auto"})
+        self.assertTrue(result.error)
+        self.assertIn("manual_only", result.data["error"])
+        self.assertEqual(self.saved, [])
+
+    def test_no_change_of_a_setting_is_refused(self) -> None:
+        result = self.call(settings={"boot": "auto"})
+        self.assertTrue(result.error)
+
+    def test_description_names_the_settings(self) -> None:
+        tool = TOOL()
+        for word in ("boot", "auto_update", "watchdog", "ingress_panel"):
+            self.assertIn(word, tool.description)
 
 
 class RefusalTest(AppCase):

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`config_tools__get_config_entry_data`.** It reads the setup of config entries, which core's tool `config__get_config_entries` does not give: each entry's data, such as a host, a port or a broker, its options, and each subentry with its type, title, unique ID and data, beside the entry's state, source and count of devices. A call names the entries by domain, by entry ID, or both, and an entry ID's short form names its entry too. Each value whose key names a credential shows as `***`, and each other text passes the log mask of core's tool `hassio__get_logs`.
+- **`config_tools__app_options` changes the app's settings.** Beside the options, it reads and changes `boot`, `auto_update`, `watchdog` and `ingress_panel`, in the same Supervisor call, with the same dry run, change code and record. A record of a settings change puts the settings back too. The tool refuses `boot` `auto` for an app whose `boot_config` is `manual_only`, and `ingress_panel` for an app with no ingress.
+
 ## 0.10.1 - 2026-12-16
 
 No new tool: the tool set **Home Assistant** keeps its 42 tools. This version holds the changes of 0.10.0, which has no release on GitHub, because its unit tests failed in the validation workflow. Each tool that reads the recorder refuses a read with no bound before it starts, so no call starts a long read of the recorder by default. Home Assistant 2026.12.2 is the version that the tests ran against.

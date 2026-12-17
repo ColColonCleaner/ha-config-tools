@@ -26,6 +26,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__convert_entities` | Makes the helpers of a plan, each with the entity ID and the settings of its YAML entity. |
 | `config_tools__delete_config_entry` | Deletes one config entry: a helper, or one setup of an integration, with each entity of it. |
 | `config_tools__update_config_entry` | Changes one config entry's title, as the UI's menu item **Rename** does, and its two system options, polling and new entities, as the menu item **System options** does. It changes no device name and no entity name. |
+| `config_tools__get_config_entry_data` | Returns config entries' data, options and subentries, each credential masked, with each entry's count of devices. It only reads. |
 | `config_tools__set_exposure` | Exposes entities to one assistant, or hides them from it. Its dry run reads the exposure of each entity. |
 | `config_tools__set_category` | Sets the category of one automation, script, scene or helper, and makes a category of a new name. |
 | `config_tools__list_helpers` | Returns each helper of one kind that has no config entry: a counter, a timer, a schedule, or an input helper, which has six kinds. It only reads. |
@@ -47,7 +48,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__get_mqtt_debug_info` | Returns what the UI's MQTT device page shows for each named device: each MQTT entity's discovery topic and payload, and the topics that it subscribes and sends to, with the messages that Home Assistant keeps on request. It only reads. |
 | `config_tools__read_mqtt_messages` | Subscribes to an MQTT topic filter for at most 30 seconds and returns each message with its topic, payload, QoS and retain flag, so a short read gives the retained messages. It only reads. |
 | `config_tools__read_bluetooth_advertisements` | Listens to the Bluetooth advertisements that Home Assistant receives for at most 30 seconds, and returns one row for each device address and scanner, or a count for each scanner, with filters for addresses, scanners, manufacturer data and RSSI. It only reads. |
-| `config_tools__app_options` | Reads one app's options, and changes them after the Supervisor validates them, as the app's **Configuration** page does. It can restart the app. |
+| `config_tools__app_options` | Reads one app's options, and changes them after the Supervisor validates them, as the app's **Configuration** page does. It also reads and changes the app's settings boot, auto update, watchdog and sidebar panel, as the app's **Info** page does. It can restart the app. |
 
 The tools for automations, scripts and scenes find only an item that a UI editor holds. An item in another YAML file, such as a package, is not in the editor's file.
 

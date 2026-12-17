@@ -1,8 +1,9 @@
 """The tools for the config entries of Home Assistant.
 
 One tool deletes one config entry: a helper, or one setup of an integration. One tool
-changes one config entry's title and its two system options. The module entries holds
-what the tools do.
+changes one config entry's title and its two system options. One tool reads the data,
+the options and the subentries of config entries, with each credential masked. The
+module entries holds what the two writing tools do.
 """
 
 from __future__ import annotations
@@ -12,10 +13,11 @@ from typing import Any
 import probatio
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import llm
+from homeassistant.helpers import device_registry as dr, llm
 from homeassistant.helpers.llm import LLMContext, ToolResult
 
 from .const import DOMAIN, SHOW_TEXT, TOOL_PREFIX
+from .core_internals import core_log_mask, internal_refusal
 from .definitions import WriteRefused
 from .entries import (
     SYSTEM_SOURCE,
@@ -24,9 +26,12 @@ from .entries import (
     async_plan_update,
     async_update,
 )
-from .entry_ids import UPDATE_FIELDS
+from .entry_ids import UPDATE_FIELDS, EntryNotFound, find_entry
+from .masks import masked
 from .records import RecordError
-from .tools import CHANGE_CODE_TEXT, WRITES, CheckedTool
+from .tools import CHANGE_CODE_TEXT, READS, WRITES, CheckedTool
+
+DATA_LIMIT = 50
 
 ENTRY_TEXT = (
     "The config entry's ID. An entry ID's short form also names it: the integration's "
@@ -255,6 +260,121 @@ class UpdateConfigEntryTool(CheckedTool):
         return ToolResult(data=done, error=bool(errors))
 
 
+class GetConfigEntryDataTool(CheckedTool):
+    """Read config entries' data, options and subentries, with each credential masked."""
+
+    name = f"{TOOL_PREFIX}get_config_entry_data"
+    title = "Get config entry data"
+    description = (
+        "Returns the setup of config entries, which config__get_config_entries does not "
+        "give: each entry's data, such as a host, a port or a broker, its options, and "
+        "each subentry with its type, title, unique ID and data, beside the entry's ID, "
+        "domain, title, state, source and count of devices. Each value whose key names "
+        "a credential, such as password, token, key or code, shows as ***, and each "
+        "other text passes the log mask of core's tool hassio__get_logs. A call names "
+        "the entries by domain, by entry ID, or both, and an entry ID's short form, "
+        "such as mqtt:8409, names its entry too. The result holds count, the entries "
+        "before the limit, and limited. It only reads."
+    )
+    integration = DOMAIN
+    annotations = READS
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "domains",
+                description="The integrations' domains, such as mqtt, from 1 to 50.",
+            ): probatio.All([str], probatio.Length(min=1, max=50)),
+            probatio.Optional(
+                "entry_ids",
+                description=(
+                    "Entry IDs, from 1 to 50. "
+                    + ENTRY_TEXT.removeprefix("The config entry's ID. ")
+                ),
+            ): probatio.All([str], probatio.Length(min=1, max=50)),
+            probatio.Optional(
+                "limit",
+                description=(
+                    f"The most entries to return, from 1 to 200. The default is "
+                    f"{DATA_LIMIT}."
+                ),
+            ): probatio.All(int, probatio.Range(min=1, max=200)),
+        }
+    )
+
+    async def async_run(
+        self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the named entries' setup, masked."""
+        if "domains" not in arguments and "entry_ids" not in arguments:
+            return _refused(
+                WriteRefused("Give domains, entry_ids or both, to name the entries.")
+            )
+        try:
+            mask = core_log_mask()
+        except ImportError as error:
+            return _refused(
+                WriteRefused(str(internal_refusal("Core's log mask", error)))
+            )
+        entries = {
+            entry.entry_id: entry for entry in hass.config_entries.async_entries()
+        }
+        listed = [
+            {"entry_id": entry_id, "domain": entry.domain}
+            for entry_id, entry in entries.items()
+        ]
+        wanted: list[str] = []
+        try:
+            for given in arguments.get("entry_ids", []):
+                found = find_entry(listed, given)["entry_id"]
+                if found not in wanted:
+                    wanted.append(found)
+        except EntryNotFound as error:
+            return _refused(error)
+        domains = set(arguments.get("domains", []))
+        for entry_id, entry in entries.items():
+            if entry.domain in domains and entry_id not in wanted:
+                wanted.append(entry_id)
+        limit: int = arguments.get("limit", DATA_LIMIT)
+        registry = dr.async_get(hass)
+        rows = [
+            self._row(entries[entry_id], registry, mask) for entry_id in wanted[:limit]
+        ]
+        data: dict[str, Any] = {
+            "entries": rows,
+            "count": len(wanted),
+            "limited": len(wanted) > limit,
+        }
+        return ToolResult(data=data)
+
+    @staticmethod
+    def _row(entry: Any, registry: Any, mask: Any) -> dict[str, Any]:
+        state = getattr(entry, "state", None)
+        subentries = getattr(entry, "subentries", None) or {}
+        return {
+            "entry_id": entry.entry_id,
+            "domain": entry.domain,
+            "title": entry.title,
+            "state": getattr(state, "value", state),
+            "source": entry.source,
+            "disabled_by": getattr(entry.disabled_by, "value", entry.disabled_by),
+            "data": masked(dict(entry.data), mask),
+            "options": masked(dict(entry.options), mask),
+            "subentries": [
+                {
+                    "subentry_id": subentry.subentry_id,
+                    "subentry_type": subentry.subentry_type,
+                    "title": subentry.title,
+                    "unique_id": subentry.unique_id,
+                    "data": masked(dict(subentry.data), mask),
+                }
+                for subentry in subentries.values()
+            ],
+            "device_count": len(
+                dr.async_entries_for_config_entry(registry, entry.entry_id)
+            ),
+        }
+
+
 def entry_tools() -> list[llm.Tool]:
     """Return one instance of each tool for the config entries."""
-    return [DeleteConfigEntryTool(), UpdateConfigEntryTool()]
+    return [DeleteConfigEntryTool(), UpdateConfigEntryTool(), GetConfigEntryDataTool()]
