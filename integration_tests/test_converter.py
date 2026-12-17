@@ -271,6 +271,22 @@ class FixtureTest(ConverterCase):
         # No row holds a part of a definition, such as a state template.
         self.assertNotIn("{{", repr(reply.data))
 
+    def test_all_kinds_counts_each_yaml_only_definition_of_the_fixture(self) -> None:
+        reply = self.instance.call_tool(LIST, {"all_kinds": True})
+        self.assertFalse(reply.error, reply.data)
+        definitions = reply.data["definitions"]
+        counts = reply.data["definition_counts"]
+        self.assertEqual(sum(counts.values()), reply.data["definition_total"])
+        self.assertEqual(len(definitions), reply.data["definition_total"])
+        from_fixture = [row for row in definitions if row["file"] == FIXTURE_PACKAGE]
+        kinds = {row["kind"] for row in from_fixture}
+        self.assertIn("sensor/filter", kinds)
+        self.assertIn("sensor/history_stats", kinds)
+        self.assertIn("sensor/statistics", kinds)
+        self.assertTrue(any(kind.startswith("template") for kind in kinds))
+        self.assertTrue(all(row["line"] > 0 for row in from_fixture))
+        self.assertNotIn("{{", repr(reply.data))
+
     def test_plan_names_the_file_and_the_line_of_each_definition(self) -> None:
         lines = FIXTURE_FILE.read_text(encoding="utf-8").splitlines()
         reply = self.plan(*HELPERS)

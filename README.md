@@ -20,7 +20,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__update_dashboard` | Changes the settings of one dashboard that the UI can edit: its title, its icon, and its two choices for the sidebar and for an administrator. |
 | `config_tools__delete_dashboard` | Deletes one dashboard that the UI can edit, with its configuration. |
 | `config_tools__list_dashboard_resources` | Returns the resources that the dashboards load, such as the module of a custom card. It only reads. |
-| `config_tools__list_yaml_entities` | Returns each entity that a YAML file defines and that the converter knows, with its entity ID, its kind, and the file and the line of its definition. It only reads. |
+| `config_tools__list_yaml_entities` | Returns each entity that a YAML file defines and that the converter knows, with its entity ID, its kind, and the file and the line of its definition. With `all_kinds`, it also lists and counts every other definition that the UI cannot edit, such as an MQTT entity or an automation in a package. It only reads. |
 | `config_tools__plan_conversion` | Plans how YAML entities become UI helpers. It returns the helpers to make for each entity, or the reason why the converter refuses the entity, and a batch code. It makes no helper. |
 | `config_tools__prove_conversion` | Makes the helpers of a YAML filter sensor beside that sensor, so that both run side by side for a comparison. |
 | `config_tools__convert_entities` | Makes the helpers of a plan, each with the entity ID and the settings of its YAML entity. |

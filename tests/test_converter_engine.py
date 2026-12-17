@@ -191,6 +191,9 @@ class Fake:
         self.loads = getattr(self, "loads", 0) + 1
         return self.found
 
+    async def load_definitions(self) -> list[dict[str, Any]]:
+        return copy.deepcopy(getattr(self, "definitions_found", []))
+
     def registry_entries(self) -> list[dict[str, Any]]:
         return [copy.deepcopy(entry) for entry in self.entries.values()]
 

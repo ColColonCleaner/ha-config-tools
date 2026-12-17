@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`config_tools__list_yaml_entities` lists every YAML-only definition on request.** With `all_kinds: true`, it adds each definition in a YAML file that the UI cannot edit, of every kind, with its kind, name, file and line, and the count of each kind: a platform item such as `sensor/filter` or `tts/google_translate`, `template/<domain>` and `template-trigger/<domain>`, `mqtt/<domain>`, `automation`, `script`, `scene`, `zone`, each helper such as `input_boolean`, and `customize`. A definition in `automations.yaml`, `scripts.yaml` or `scenes.yaml` is the UI's, and does not count.
+
 ## 0.11.0 - 2026-12-17
 
 One new tool on the tool set **Home Assistant**, 43 in all, and one tool that does more. The new tool reads the setup of config entries, with each credential masked, and the app options tool also changes an app's boot, auto update, watchdog and sidebar settings. Home Assistant 2026.12.2 is the version that the tests ran against.

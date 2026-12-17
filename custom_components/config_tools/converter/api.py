@@ -87,6 +87,17 @@ class Api:
                 f"the YAML configuration does not load: {error}"
             ) from error
 
+    async def load_definitions(self) -> list[dict[str, Any]]:
+        def read() -> list[dict[str, Any]]:
+            return loader.definitions(loader.load_config(self.config_dir))
+
+        try:
+            return await self.hass.async_add_executor_job(read)
+        except loader.LoadError as error:
+            raise engine.ApiError(
+                f"the YAML configuration does not load: {error}"
+            ) from error
+
     def registry_entries(self) -> list[dict[str, Any]]:
         return [_entry(entry) for entry in self._registry.entities.values()]
 

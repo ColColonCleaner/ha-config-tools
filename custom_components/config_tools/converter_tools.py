@@ -323,12 +323,31 @@ class ListYamlEntitiesTool(CheckedTool):
         "and a filter sensor. The UI cannot edit such an entity. Each row has the "
         "entity ID, the kind, the name, the definition's file and line, and "
         "whether the entity has a trigger. The result also has the number of entities "
-        "of each kind. The tool reads the YAML files with their include tags, and it "
-        "never opens secrets.yaml. It returns no part of a definition."
+        "of each kind. With all_kinds, the result also lists each other definition "
+        "that the UI cannot edit, such as an automation or a script in a package, an "
+        "MQTT entity, a helper, a customize entry or a platform item such as a TTS "
+        "platform, each with its kind, name, file and line, and the count of each "
+        "kind. The tool reads the YAML files with their include tags, and it never "
+        "opens secrets.yaml. It returns no part of a definition."
     )
     integration = DOMAIN
     annotations = READS
-    parameters = probatio.Schema({})
+    parameters = probatio.Schema(
+        {
+            probatio.Optional(
+                "all_kinds",
+                description=(
+                    "True to add each definition in a YAML file that the UI cannot "
+                    "edit, of every kind, beside the entities that the converter "
+                    "knows. A definition in automations.yaml, scripts.yaml or "
+                    "scenes.yaml is the UI's, and does not count. The kinds are "
+                    "<domain>/<platform>, template/<domain>, "
+                    "template-trigger/<domain>, mqtt/<domain>, automation, script, "
+                    "scene, zone, each helper such as input_boolean, and customize."
+                ),
+            ): bool,
+        }
+    )
 
     async def async_run(
         self, hass: HomeAssistant, arguments: dict[str, Any], llm_context: LLMContext
@@ -348,6 +367,17 @@ class ListYamlEntitiesTool(CheckedTool):
             "counts": dict(sorted(counts.items())),
             "with_a_trigger": sum(1 for row in rows if row["has_trigger"]),
         }
+        if arguments.get("all_kinds") is True:
+            try:
+                definitions = await api.load_definitions()
+            except _ERRORS as error:
+                return _refused(error)
+            kinds: dict[str, int] = {}
+            for definition in definitions:
+                kinds[definition["kind"]] = kinds.get(definition["kind"], 0) + 1
+            listed["definitions"] = definitions
+            listed["definition_counts"] = dict(sorted(kinds.items()))
+            listed["definition_total"] = len(definitions)
         return ToolResult(data=listed)
 
 

@@ -72,6 +72,71 @@ BLOCK_KEYS: tuple[str, ...] = (
 )
 # The platforms under the keys `sensor:` and `binary_sensor:` that the converter knows.
 PLATFORMS: tuple[str, ...] = ("filter", "history_stats", "statistics", "template")
+# The files that the UI's automation, script and scene editors write. A definition in
+# one of them is the UI's, and no YAML-only definition.
+UI_FILES: frozenset[str] = frozenset(
+    {"automations.yaml", "scripts.yaml", "scenes.yaml"}
+)
+# The entity domains whose list items take a `platform:` key, as `sensor:` does.
+ENTITY_DOMAINS: frozenset[str] = frozenset(
+    {
+        "air_quality",
+        "alarm_control_panel",
+        "binary_sensor",
+        "button",
+        "calendar",
+        "camera",
+        "climate",
+        "cover",
+        "date",
+        "datetime",
+        "device_tracker",
+        "event",
+        "fan",
+        "geo_location",
+        "humidifier",
+        "image",
+        "image_processing",
+        "lawn_mower",
+        "light",
+        "lock",
+        "media_player",
+        "notify",
+        "number",
+        "remote",
+        "select",
+        "sensor",
+        "siren",
+        "stt",
+        "switch",
+        "text",
+        "time",
+        "todo",
+        "tts",
+        "update",
+        "vacuum",
+        "valve",
+        "wake_word",
+        "water_heater",
+        "weather",
+    }
+)
+# The YAML helpers and groups: a mapping from each ID to its options.
+HELPER_KEYS: frozenset[str] = frozenset(
+    {
+        "counter",
+        "group",
+        "input_boolean",
+        "input_button",
+        "input_datetime",
+        "input_number",
+        "input_select",
+        "input_text",
+        "schedule",
+        "timer",
+        "utility_meter",
+    }
+)
 
 
 class LoadError(Exception):
@@ -252,6 +317,85 @@ def entities(config: Mapping[str, Any]) -> list[dict[str, Any]]:
                                 **_place(definition),
                             }
                         )
+    return found
+
+
+def _row(
+    kind: str, name: Any, definition: Any, parent: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return one definition's row, placed at its mapping or else at its parent's."""
+    place = _place(definition if isinstance(definition, Located) else parent)
+    return {"kind": kind, "name": _text(name), **place}
+
+
+def _from_ui_file(definition: Any) -> bool:
+    return isinstance(definition, Located) and (Path(definition.file).name in UI_FILES)
+
+
+def _platform_items(
+    kind: str, block: Mapping[str, Any], keys: frozenset[str] | None
+) -> list[dict[str, Any]]:
+    """Return a row for each entity of each platform in one template or MQTT block."""
+    rows: list[dict[str, Any]] = []
+    for platform, group in block.items():
+        if keys is not None and platform not in keys:
+            continue
+        rows += [
+            _row(f"{kind}/{platform}", item.get("name"), item, block)
+            for item in _items(group)
+            if isinstance(item, dict)
+        ]
+    return rows
+
+
+def definitions(config: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return each definition that the UI cannot edit, in file order.
+
+    Each one is a dict: `kind`, `name`, `file` and `line`. The kinds follow the
+    workspace's YAML check: `<domain>/<platform>` for a platform item,
+    `template/<domain>` and `template-trigger/<domain>`, `mqtt/<domain>`,
+    `automation`, `script`, `scene`, `zone`, each helper key, and `customize`. A
+    definition in automations.yaml, scripts.yaml or scenes.yaml is the UI's, and
+    does not count.
+    """
+    found: list[dict[str, Any]] = []
+    for part in _parts(config):
+        for key, value in part.items():
+            domain = str(key).split()[0]
+            if domain == "homeassistant":
+                customize = value.get("customize") if isinstance(value, dict) else None
+                if isinstance(customize, dict):
+                    found += [
+                        _row("customize", name, item, customize)
+                        for name, item in customize.items()
+                    ]
+            elif domain == "template":
+                for block in _items(value):
+                    if isinstance(block, dict):
+                        triggered = "trigger" in block or "triggers" in block
+                        kind = "template-trigger" if triggered else "template"
+                        found += _platform_items(kind, block, TEMPLATE_PLATFORMS)
+            elif domain == "mqtt":
+                for block in _items(value):
+                    if isinstance(block, dict):
+                        found += _platform_items("mqtt", block, None)
+            elif domain in ("automation", "scene", "zone"):
+                found += [
+                    _row(domain, item.get("alias") or item.get("name"), item, part)
+                    for item in _items(value)
+                    if isinstance(item, dict) and not _from_ui_file(item)
+                ]
+            elif domain == "script" or domain in HELPER_KEYS:
+                if isinstance(value, dict) and not _from_ui_file(value):
+                    found += [
+                        _row(domain, name, item, value) for name, item in value.items()
+                    ]
+            elif domain in ENTITY_DOMAINS:
+                found += [
+                    _row(f"{domain}/{item['platform']}", item.get("name"), item, part)
+                    for item in _items(value)
+                    if isinstance(item, dict) and item.get("platform")
+                ]
     return found
 
 

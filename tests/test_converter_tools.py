@@ -66,7 +66,9 @@ class FrameTest(unittest.TestCase):
     ) -> None:
         listing, plan, prove, convert = converter_tools.converter_tools()
         self.assertIs(listing.annotations.read_only, True)
-        self.assertEqual(listing.parameters.schema, {})
+        self.assertEqual(
+            [marker.key for marker in listing.parameters.schema], ["all_kinds"]
+        )
         for tool in (plan, prove, convert):
             self.assertIs(tool.annotations.read_only, False, tool.name)
             self.assertIs(tool.annotations.open_world, False, tool.name)
@@ -129,6 +131,23 @@ class ListTest(ToolsCase):
         self.assertEqual(result.data["counts"], {"filter": 2, "template": 4})
         self.assertEqual(result.data["with_a_trigger"], 0)
         self.assertNotIn("{{ 0.0 }}", repr(result.data))
+
+    def test_all_kinds_adds_each_yaml_only_definition_and_its_count(self) -> None:
+        self.api.definitions_found = [
+            {"kind": "mqtt/sensor", "name": "One", "file": "a.yaml", "line": 3},
+            {"kind": "mqtt/sensor", "name": "Two", "file": "a.yaml", "line": 6},
+            {"kind": "customize", "name": "sensor.x", "file": "b.yaml", "line": 1},
+        ]
+        plain = self.run_call(converter_tools.ListYamlEntitiesTool)
+        self.assertNotIn("definitions", plain.data)
+        result = self.run_call(converter_tools.ListYamlEntitiesTool, all_kinds=True)
+        self.assertFalse(result.error, result.data)
+        self.assertEqual(result.data["definitions"], self.api.definitions_found)
+        self.assertEqual(
+            result.data["definition_counts"], {"customize": 1, "mqtt/sensor": 2}
+        )
+        self.assertEqual(result.data["definition_total"], 3)
+        self.assertIn("entities", result.data)
 
     def test_list_makes_nothing_and_writes_no_file(self) -> None:
         self.run_call(converter_tools.ListYamlEntitiesTool)

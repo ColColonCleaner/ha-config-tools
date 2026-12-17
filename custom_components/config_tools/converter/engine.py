@@ -70,6 +70,9 @@ class Api(Protocol):
     async def load_entities(self) -> list[dict[str, Any]]:
         """Return `loader.entities` for the YAML files as they are now."""
 
+    async def load_definitions(self) -> list[dict[str, Any]]:
+        """Return `loader.definitions` for the YAML files as they are now."""
+
     def registry_entries(self) -> list[dict[str, Any]]:
         """Return each registry entry, in the form that the module plan takes."""
 

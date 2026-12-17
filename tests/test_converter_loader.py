@@ -407,5 +407,101 @@ class LoadErrorTest(LoaderCase):
         self.assertIn("no mapping", self.error({"configuration.yaml": "- a\n"}))
 
 
+class DefinitionsTest(LoaderCase):
+    """Each YAML-only definition by its kind, as the workspace's YAML check counts them."""
+
+    def counts(self, extra: dict[str, str] | None = None) -> dict[str, int]:
+        found = loader.definitions(loader.load_config(self.make(extra)))
+        counted: dict[str, int] = {}
+        for row in found:
+            counted[row["kind"]] = counted.get(row["kind"], 0) + 1
+        return counted
+
+    def test_each_kind_of_the_fixture(self) -> None:
+        # The automation of automations.yaml is the UI's, and a group that a list
+        # include gives holds no mapping, so neither counts.
+        self.assertEqual(
+            self.counts(),
+            {
+                "binary_sensor/template": 1,
+                "customize": 1,
+                "scene": 3,
+                "sensor/filter": 1,
+                "sensor/history_stats": 1,
+                "sensor/statistics": 1,
+                "sensor/time_date": 1,
+                "template-trigger/binary_sensor": 1,
+                "template/binary_sensor": 1,
+                "template/sensor": 4,
+            },
+        )
+
+    def test_mqtt_helpers_scripts_automations_and_zones_in_a_package(self) -> None:
+        package = """
+            mqtt:
+              - sensor:
+                  - name: One
+                    state_topic: a/one
+                  - name: Two
+                    state_topic: a/two
+                binary_sensor:
+                  name: Three
+                  state_topic: a/three
+            automation:
+              - alias: In a package
+                triggers: []
+                actions: []
+            automation second: !include ../automations.yaml
+            script:
+              morning:
+                sequence: []
+            input_boolean:
+              example_toggle:
+                name: Example toggle
+              away: null
+            zone:
+              - name: Work
+                latitude: 1
+                longitude: 2
+        """
+        counted = self.counts({"packages/more.yaml": package})
+        self.assertEqual(counted["mqtt/sensor"], 2)
+        self.assertEqual(counted["mqtt/binary_sensor"], 1)
+        self.assertEqual(counted["automation"], 1)
+        self.assertEqual(counted["script"], 1)
+        self.assertEqual(counted["input_boolean"], 2)
+        self.assertEqual(counted["zone"], 1)
+
+    def test_a_ui_file_holds_no_yaml_only_definition(self) -> None:
+        extra = {
+            "scripts.yaml": "evening:\n  sequence: []\n",
+            "scenes.yaml": "- name: UI scene\n  entities: {}\n",
+            "packages/ui.yaml": (
+                "script: !include ../scripts.yaml\nscene: !include ../scenes.yaml\n"
+            ),
+        }
+        counted = self.counts(extra)
+        self.assertNotIn("script", counted)
+        self.assertEqual(counted["scene"], 3)
+
+    def test_each_row_has_its_kind_name_file_and_line(self) -> None:
+        rows = loader.definitions(loader.load_config(self.make()))
+        filter_row = next(row for row in rows if row["kind"] == "sensor/filter")
+        self.assertEqual(
+            filter_row,
+            {
+                "kind": "sensor/filter",
+                "name": "Temp - Node",
+                "file": "configuration.yaml",
+                "line": 38,
+            },
+        )
+        customize = next(row for row in rows if row["kind"] == "customize")
+        self.assertEqual(
+            (customize["name"], customize["file"]), ("sensor.x", "customize.yaml")
+        )
+        self.assertNotIn(SECRET_VALUE, json.dumps(rows))
+
+
 if __name__ == "__main__":
     unittest.main()
