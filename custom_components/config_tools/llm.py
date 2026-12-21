@@ -18,6 +18,7 @@ from .config_part_tools import config_part_tools
 from .const import DOMAIN
 from .converter_tools import converter_tools
 from .dashboard_tools import dashboard_tools
+from .delay_tools import delay_tools
 from .entry_tools import entry_tools
 from .helper_tools import helper_tools
 from .lookup_tools import lookup_tools
@@ -63,6 +64,8 @@ PROMPT = (
     "config_tools__get_logbook reads the logbook with each entry's cause, and the "
     "action calls, as CSV text. config_tools__get_recorder_usage ranks the entities "
     "and the statistics by their rows and bytes in the recorder's database. "
+    "config_tools__get_delay_report reports the delay from each trigger to the "
+    "change of each target, as a percentile for each source, automation and target. "
     "config_tools__find_config_parts "
     "finds the triggers, conditions, actions and other parts that hold given "
     "entities, actions, keys or text across the automations, scripts, scenes and "
@@ -100,6 +103,7 @@ def async_get_tools(
         *registry_change_tools(),
         *lookup_tools(),
         *recorder_tools(),
+        *delay_tools(),
         *config_part_tools(),
         *trace_tools(),
         *mqtt_tools(),

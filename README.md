@@ -43,6 +43,7 @@ Home Assistant brings its own tools in that set. This integration adds only what
 | `config_tools__list_entities` | Returns the entities in the entity registry that pass filters, such as an integration, an area, a device class or a unit, each with its device and its area. On request, it adds the deleted entries that core keeps, and the ID that core would give each entity now. It only reads. |
 | `config_tools__get_logbook` | Returns the logbook entries in a span of time as CSV text, each with its cause: a user, an automation or an action. On request, it adds each action call with its data. A value that looks like a secret shows as `***`. It only reads. |
 | `config_tools__get_recorder_usage` | Ranks the entities by their state rows and bytes, and the statistics by their rows, short-term rows and bytes, in the recorder's database, largest first, from core's database report on request. In a span of time, it counts each entity's state rows. It only reads. |
+| `config_tools__get_delay_report` | Reports how long Home Assistant takes from a trigger until the targets of its actions change, as CSV text from the recorder: one row for each source, automation and target, with the count of runs and the delay's median, 90th percentile and longest in milliseconds, and the slowest single runs. It only reads. |
 | `config_tools__find_config_parts` | Finds the triggers, conditions, actions, choose options, script fields, scene entities and blueprint inputs across the automations, scripts, scenes and blueprints that hold given entity IDs, domains, actions, keys or text, each with its JSON Pointer. It only reads. |
 | `config_tools__get_trace_steps` | Returns chosen steps from one stored run of an automation or a script, by their paths or by the variables that they changed, with each step that holds an error, in the form of Home Assistant's own tool `trace__get_trace`. It only reads. |
 | `config_tools__get_mqtt_debug_info` | Returns what the UI's MQTT device page shows for each named device: each MQTT entity's discovery topic and payload, and the topics that it subscribes and sends to, with the messages that Home Assistant keeps on request. It only reads. |
@@ -66,6 +67,19 @@ Home Assistant's own tools `blueprint__list_blueprints` and `blueprint__get_blue
 
 The recorder makes a statistic from an entity's states with the entity ID as its ID. So the filters for the integration, the unit and the device class read that entity. An external statistic, such as `domain:name`, takes its source as its integration. With a `start`, the tool counts each entity's state rows in that span of time instead, optionally only the rows with given states, such as `unavailable`. A count in a span gives no bytes and no statistics.
 
+### The delay report
+
+`config_tools__get_delay_report` joins, by context ID, each automation run with the action calls that it made and with the state changes of the targets of those calls. The recorder holds the runs as `automation_triggered` events, and each run's context has the trigger's context as its parent.
+
+- **A row** is one source, one automation and one target. The source is the entity whose state change started the run. Where several entities changed under the run's parent context, the entity that the run's trigger description names wins. A run with no such change takes the trigger's description as its source, and a manual action takes its user. A manual action is a call of a user, such as a slider or a button in the UI. The column `automation` of its row reads `manual`.
+- **The delay** runs from the trigger's state change to the target's first change. A change that carries the run's context counts first. Without one, the first change of the target's state within `fallback_seconds` after the call counts, 10 seconds by default. A target that does not change counts in the column `unchanged`.
+- **The columns** `p50_ms`, `p90_ms` and `longest_ms` are the median, the 90th percentile and the longest delay, by the nearest-rank method: the value at rank `ceil(percent / 100 * n)` of the sorted delays. `ha_p90_ms` is the 90th percentile of Home Assistant's part, from the trigger to the call that names the target. `device_p90_ms` is the 90th percentile of the device's part, from that call to the change. The two do not add up to `p90_ms`.
+- **A group and its members, and a switch under a light,** have a row each, because each is a target of a call in the same run.
+- **The slowest runs** come in a second CSV text, each with its time in the instance's time zone.
+- **What the recorder cannot show:** the time from a person's motion to the device's report, and the panel that a person used.
+
+The default span is 1 day, and the longest span is 7 days.
+
 ### The span limits of the recorder reads
 
 A read of the recorder in a span of time takes each row of the span before a tool cuts the rows, and an early end of the call does not stop that read. So each tool that reads a span refuses a longer span than its limit before any read, and the refusal names the limit:
@@ -76,6 +90,7 @@ A read of the recorder in a span of time takes each row of the span before a too
 | `config_tools__get_logbook`, with entity IDs, device IDs or a context ID | 1 day |
 | `config_tools__get_logbook`, with none of them | 1 hour |
 | `config_tools__get_recorder_usage`, with a `start` | 1 day |
+| `config_tools__get_delay_report` | 7 days |
 
 `allow_long_span: true` lifts the limit for one call. Its description tells the model to set it only when the user explicitly allowed that long span.
 

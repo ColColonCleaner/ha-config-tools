@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`config_tools__get_delay_report` reports how long Home Assistant takes from a trigger to its actions.** It reads the recorder in a span of at most 7 days, 1 day by default, and joins each automation run with its action calls and with the state changes of their targets by context ID. A manual action of a user counts as a run too. It returns one row for each source, automation and target as CSV text, with the count of runs, the median, the 90th percentile and the longest delay in milliseconds by the nearest-rank method, and the 90th percentiles of Home Assistant's part and the device's part. A second CSV text lists the slowest single runs with their time in the instance's time zone. Filters take automations, targets and the manual actions, `fallback_seconds` sets how long after a call a change of state still counts, and `allow_long_span` lifts the span limit.
 - **`config_tools__list_yaml_entities` lists every YAML-only definition on request.** With `all_kinds: true`, it adds each definition in a YAML file that the UI cannot edit, of every kind, with its kind, name, file and line, and the count of each kind: a platform item such as `sensor/filter` or `tts/google_translate`, `template/<domain>` and `template-trigger/<domain>`, `mqtt/<domain>`, `automation`, `script`, `scene`, `zone`, each helper such as `input_boolean`, and `customize`. A definition in `automations.yaml`, `scripts.yaml` or `scenes.yaml` is the UI's, and does not count.
 
 ## 0.11.0 - 2026-12-17
